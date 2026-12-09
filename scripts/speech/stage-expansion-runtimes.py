@@ -21,7 +21,7 @@ tools = ndk / 'toolchains/llvm/prebuilt' / host / 'bin'
 pin = re.search(r'HEARTH_TRANSCRIBE_CPP_REVISION "([a-f0-9]{40})"', (repo / 'common-jni/src/main/cpp/speech/expansion/versions.h').read_text()).group(1)
 assert subprocess.check_output(['git', '-C', str(source), 'rev-parse', 'HEAD'], text=True).strip() == pin
 assert not subprocess.check_output(['git', '-C', str(source), 'status', '--porcelain', '--untracked-files=no'], text=True).strip()
-expected_exports = {'hearth_cohere_backend_v1', 'hearth_funasr_backend_v1', 'hearth_voxtral_backend_v1'}
+expected_exports = {'hearth_cohere_backend_v1', 'hearth_cohere_v2_backend_v1', 'hearth_funasr_backend_v1', 'hearth_voxtral_backend_v1'}
 allowed = {'libc++_shared.so','libc.so','libm.so','libdl.so','liblog.so','libandroid.so'}
 artifacts, snapshots = [], []
 for compute in ('cpu', 'vulkan'):
@@ -61,7 +61,7 @@ glslc = Path(next(line.split('=',1)[1] for line in cache if line.startswith('Vul
 metadata = {'abi':2,'architectures':['arm64-v8a'],'sourceRepo':'https://github.com/handy-computer/transcribe.cpp',
     'sourceRevision':pin,'vendoredGgmlUpstreamRevision':'d7cb574130e6f01ad25b3289685489200febcd74',
     'adapterSources':snapshots[0],'artifacts':artifacts,'publicExports':sorted(expected_exports),
-    'backends':['cohere_asr','funasr_mlt_nano','voxtral_realtime'],
+    'backends':['cohere_asr','cohere_v2','funasr_mlt_nano','voxtral_realtime'],
     'selection':'CPU default never loads GPU plugin; explicit Vulkan verifies primary backend, frontend remains CPU; Voxtral bounded windowed partials',
     'shaderCompiler':{'sha256':hashlib.sha256(glslc.read_bytes()).hexdigest(),'version':subprocess.check_output([str(glslc),'--version'],text=True).strip()},
     'dependencies':{'Vulkan-Headers':'19725e4d48082fe78e26622b15d3080ccd54112b','SPIRV-Headers':'01e0577914a75a2569c846778c2f93aa8e6feddd'},

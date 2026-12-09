@@ -12,6 +12,23 @@ is sent to the separately selected text translation provider.
 | Microsoft Azure Translator v3 | Translator resource key; region for regional/multi-service resources | Global official root by default; official Azure API, not a scraped Bing endpoint |
 | DeepL | DeepL API Free or Pro key | Free: `https://api-free.deepl.com/v2`; Pro: `https://api.deepl.com/v2` |
 | LibreTranslate | Depends on the server | Your HTTPS API root; optional key for self-hosted/keyless servers; libretranslate.com requires a key |
+| Google Translate (free) | None | Built-in; no key, no endpoint field, no setup step |
+| Microsoft Translator (free) | None | Built-in; no key, no endpoint field, no setup step |
+
+The two free providers are **undocumented public endpoints**, not contracted APIs.
+Google's is `translate.googleapis.com/translate_a/*` with `client=gtx`; Microsoft's
+is `edge.microsoft.com/translate/translatetext`, the successor to the retired
+`api-edge.cognitive.microsofttranslator.com` token flow. Neither publishes a
+stability guarantee, so either can change shape or be blocked without notice, and
+neither should be treated as a supported replacement for the paid providers above.
+They send no credential of any kind, so there is no key to leak and no billing to
+incur — but the text still leaves the device exactly as it does for a paid provider.
+
+Because these endpoints have no setup step, their language catalogs are captured in
+`CloudTranslationProtocol.builtInLanguages` (9 December 2026) so a fresh install can
+translate immediately. **Check languages** in settings replaces that snapshot with
+whatever the provider advertises today; a provider that changes its catalog will show
+the difference there rather than silently.
 
 Use **Save & check languages**, then **Use provider**. A successful language fetch
 is not a successful paid translation: Azure and Libre discovery can be public,
@@ -33,7 +50,9 @@ model's declared recognition coverage; Type instead only requires translation.
 
 - `CloudTranslationProtocol`: pure request/response codec and directional language
   data. Tests cover escaping, wire language mapping, Google/Microsoft/DeepL auth,
-  Libre directed edges, invalid endpoints and malformed/error responses.
+  Libre directed edges, invalid endpoints and malformed/error responses. The two
+  keyless providers are marked `keyless` on the enum, so no credential header is
+  ever attached and the settings screen hides both the endpoint and key fields.
 - `ConversationTranslationSettings`: per-provider configuration, checked capability
   cache and explicit selection. New translation keys use their own Android Keystore
   AES-256-GCM alias. It never deletes/regenerates an existing key on failure or writes

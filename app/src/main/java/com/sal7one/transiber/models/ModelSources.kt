@@ -37,6 +37,7 @@ internal object ModelSources {
             CaptionEngineChoice.AUDAR -> " Arabic/English short utterance finals. CPU only; decoder and the matching BF16 audio encoder are both required. Phone performance unverified."
             CaptionEngineChoice.OWSM -> " Experimental 102M Arabic/English utterance finals. CPU only; Arabic accuracy was uneven in host smoke tests. No partials or phone speed claim."
             CaptionEngineChoice.COHERE -> " Arabic/English utterance finals; choose the spoken language explicitly. CPU or explicit ARM64 Vulkan; phone speed unverified."
+            CaptionEngineChoice.COHERE_V2 -> " Fourteen-language utterance finals from a 456M GGUF. Upstream advertises automatic detection but has not verified it; choose a known source for reliable output. CPU or explicit ARM64 Vulkan; phone speed unverified."
             CaptionEngineChoice.FUNASR_MLT -> " Multilingual utterance finals including Arabic/English, with ITN enabled. CPU or explicit ARM64 Vulkan; phone speed unverified."
             CaptionEngineChoice.VOXTRAL -> " No recognition language hint; a chosen source labels text for translation. Auto keeps the source unknown. Bounded windowed partials in this adapter; the native partial path reprocesses accumulated audio. CPU or explicit ARM64 Vulkan; phone speed and Arabic quant parity unverified."
             CaptionEngineChoice.TRANSCRIBEPSY -> " Released October 14, 2026. Eight European languages in short utterance windows; no partials or language hints. Translation uses a separate model."

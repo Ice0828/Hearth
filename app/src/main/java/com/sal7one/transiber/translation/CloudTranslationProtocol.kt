@@ -8,10 +8,21 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
+import java.net.URLEncoder
 import java.util.Locale
 
-/** API roots, not individual translate URLs. DeepL Pro uses https://api.deepl.com/v2. */
-enum class TextTranslationProvider(val id: String, val label: String, val defaultEndpoint: String, val sourceUrl: String) {
+/**
+ * API roots, not individual translate URLs. DeepL Pro uses https://api.deepl.com/v2.
+ *
+ * `keyless` marks the built-in no-credential providers. They send no API key, need no
+ * stored connection, and their endpoints are fixed rather than user-editable: the free
+ * Google and Microsoft endpoints are undocumented and can change without notice, so a
+ * stale custom root would silently break them.
+ */
+enum class TextTranslationProvider(
+    val id: String, val label: String, val defaultEndpoint: String, val sourceUrl: String,
+    val keyless: Boolean = false,
+) {
     GOOGLE("google", "Google Cloud Translation", "https://translation.googleapis.com/language/translate/v2",
         "https://docs.cloud.google.com/translate/docs/basic/translating-text"),
     AZURE("azure", "Microsoft Azure Translator", "https://api.cognitive.microsofttranslator.com",
@@ -19,7 +30,11 @@ enum class TextTranslationProvider(val id: String, val label: String, val defaul
     DEEPL("deepl", "DeepL", "https://api-free.deepl.com/v2",
         "https://developers.deepl.com/api-reference/translate/request-translation"),
     LIBRETRANSLATE("libretranslate", "LibreTranslate", "https://libretranslate.com",
-        "https://docs.libretranslate.com/guides/api_usage/");
+        "https://docs.libretranslate.com/guides/api_usage/"),
+    GOOGLE_FREE("google-free", "Google Translate (free)", "https://translate.googleapis.com",
+        "https://translate.googleapis.com/translate_a/single", keyless = true),
+    AZURE_FREE("azure-free", "Microsoft Translator (free)", "https://api-edge.cognitive.microsofttranslator.com",
+        "https://learn.microsoft.com/en-us/azure/ai-services/translator/text-translation/reference/v3/reference", keyless = true);
     companion object { fun fromId(id: String) = entries.firstOrNull { it.id == id } ?: error("Unknown text translation provider: $id") }
 }
 
@@ -62,6 +77,14 @@ data class CloudTranslationLanguages(
  */
 object CloudTranslationProtocol {
     private val jsonType = "application/json; charset=utf-8".toMediaType()
+    /** The free Google endpoint rejects a JSON body; it only accepts form encoding. */
+    private val formType = "application/x-www-form-urlencoded; charset=utf-8".toMediaType()
+    /**
+     * The free Microsoft translate host. It differs from [TextTranslationProvider.AZURE_FREE]'s
+     * configured root, which serves the language catalog; the two are not interchangeable.
+     */
+    private val EDGE_TRANSLATE_URL: HttpUrl =
+        requireNotNull("https://edge.microsoft.com/translate/translatetext".toHttpUrlOrNull())
     private val codePattern = Regex("[a-zA-Z]{2,3}(?:[-_][a-zA-Z0-9]{2,8})*")
     fun normalize(code: String): String {
         require(codePattern.matches(code)) { "Invalid language code: $code" }
@@ -84,10 +107,12 @@ object CloudTranslationProtocol {
         val to = languages?.apiTarget(target) ?: defaultCode(connection.provider, target, true)
         val url = endpoint(connection)
         // The public LibreTranslate instance requires a key even though its language catalog is public.
-        // A self-hosted instance can choose to allow keyless translation.
-        val request = authorized(connection, needsKey = connection.provider != TextTranslationProvider.LIBRETRANSLATE ||
-            url.host == "libretranslate.com")
+        // A self-hosted instance can choose to allow keyless translation. Built-in keyless providers
+        // never need one.
+        val request = authorized(connection, needsKey = !connection.provider.keyless &&
+            (connection.provider != TextTranslationProvider.LIBRETRANSLATE || url.host == "libretranslate.com"))
         val body: String
+        var type = jsonType
         when (connection.provider) {
             TextTranslationProvider.GOOGLE -> {
                 request.url(url)
@@ -107,8 +132,29 @@ object CloudTranslationProtocol {
                 body = JSONObject().put("q", text).put("source", from).put("target", to).put("format", "text")
                     .apply { if (connection.key.isNotBlank()) put("api_key", connection.key.trim()) }.toString()
             }
+            TextTranslationProvider.GOOGLE_FREE -> {
+                // Undocumented free endpoint. It answers with a chunked array rather than the
+                // JSON object the paid v2 API returns, and it rejects a JSON body outright.
+                // The text travels in a form body rather than the query string, keeping it out
+                // of server and proxy access logs.
+                request.url(child(url, "translate_a").newBuilder().addPathSegment("single")
+                    .addQueryParameter("client", "gtx").addQueryParameter("sl", from)
+                    .addQueryParameter("tl", to).addQueryParameter("dt", "t")
+                    .addQueryParameter("strip", "1").addQueryParameter("nonced", "1").build())
+                body = "q=" + URLEncoder.encode(text, "UTF-8").replace("+", "%20")
+                type = formType
+            }
+            TextTranslationProvider.AZURE_FREE -> {
+                // Free successor to api-edge.cognitive.microsofttranslator.com/translate, whose
+                // token endpoint was removed. The body is a bare JSON string array, not the
+                // [{ Text }] shape, and `textType` no longer exists.
+                request.url(EDGE_TRANSLATE_URL.newBuilder()
+                    .addQueryParameter("from", from).addQueryParameter("to", to)
+                    .addQueryParameter("isEnterpriseClient", "false").build())
+                body = JSONArray().put(text).toString()
+            }
         }
-        return request.post(body.toRequestBody(jsonType)).build()
+        return request.post(body.toRequestBody(type)).build()
     }
 
     fun languageRequests(connection: CloudTranslationConnection): List<Request> {
@@ -121,6 +167,10 @@ object CloudTranslationProtocol {
                 deepLLanguagesUrl(connection).newBuilder().addQueryParameter("resource", "translate_text").build()
             ).get().build())
             TextTranslationProvider.LIBRETRANSLATE -> listOf(Request.Builder().url(url).get().build())
+            TextTranslationProvider.GOOGLE_FREE -> listOf(Request.Builder().url(child(endpoint(connection), "translate_a").newBuilder()
+                .addPathSegment("l").addQueryParameter("client", "gtx").build()).get().build())
+            TextTranslationProvider.AZURE_FREE -> listOf(Request.Builder().url(url.newBuilder().addQueryParameter("api-version", "3.0")
+                .addQueryParameter("scope", "translation").build()).get().build()) // Same public catalog as the paid API.
         }
     }
 
@@ -131,6 +181,16 @@ object CloudTranslationProtocol {
             TextTranslationProvider.AZURE -> single(single(JSONArray(body)).getJSONArray("translations")).strictString("text")
             TextTranslationProvider.DEEPL -> single(JSONObject(body).getJSONArray("translations")).strictString("text")
             TextTranslationProvider.LIBRETRANSLATE -> JSONObject(body).strictString("translatedText")
+            TextTranslationProvider.GOOGLE_FREE -> {
+                // [[["Hello","你好",null,null,10]],null,"zh-CN",...] — sentence chunks, not one string.
+                val chunks = JSONArray(body).getJSONArray(0)
+                require(chunks.length() in 1..1000) { "Empty or oversized Google chunk list" }
+                (0 until chunks.length()).mapNotNull { index ->
+                    val chunk = chunks.opt(index) as? JSONArray ?: return@mapNotNull null
+                    chunk.opt(0) as? String
+                }.joinToString("").also { require(it.isNotBlank()) { "Empty translated text" } }
+            }
+            TextTranslationProvider.AZURE_FREE -> single(single(JSONArray(body)).getJSONArray("translations")).strictString("text")
         }
         require(text.isNotBlank()) { "Empty translated text" }
         text
@@ -200,8 +260,92 @@ object CloudTranslationProtocol {
                 }
                 CloudTranslationLanguages(sourceMap, targetMap, edges)
             }
+            TextTranslationProvider.GOOGLE_FREE -> {
+                // {"sl":{...,"auto":"Detect language"},"tl":{...},"al":{}} — "auto" is a mode,
+                // not a language, so it must never become a selectable source.
+                val object_ = JSONObject(bodies.single())
+                val sources = object_.getJSONObject("sl").keys().asSequence().filter { it != "auto" }.toList()
+                val targets = object_.getJSONObject("tl").keys().asSequence().toList()
+                require(sources.isNotEmpty() && targets.isNotEmpty()) { "Empty Google language catalog" }
+                CloudTranslationLanguages(codes(provider, sources, false), codes(provider, targets, true))
+            }
+            TextTranslationProvider.AZURE_FREE -> {
+                val languages = JSONObject(bodies.single()).getJSONObject("translation")
+                require(languages.length() in 1..1000)
+                val raw = languages.keys().asSequence().toList()
+                raw.forEach { languages.getJSONObject(it) }
+                CloudTranslationLanguages(codes(provider, raw, false), codes(provider, raw, true))
+            }
         }
     }
+
+    /**
+     * Language catalogs for the built-in keyless providers, captured from their live endpoints
+     * on 9 December 2026. They let a fresh install translate without a network round trip;
+     * a successful "Check languages" in settings replaces them with whatever the provider
+     * advertises today. Google lists Traditional Chinese as a target only, so its source and
+     * target sets are not identical.
+     */
+    fun builtInLanguages(provider: TextTranslationProvider): CloudTranslationLanguages? = when (provider) {
+        TextTranslationProvider.GOOGLE_FREE -> CloudTranslationLanguages(
+            codes(provider, GOOGLE_FREE_SOURCES.toList().sorted(), false),
+            codes(provider, GOOGLE_FREE_TARGETS.toList().sorted(), true))
+        TextTranslationProvider.AZURE_FREE -> CloudTranslationLanguages(
+            codes(provider, AZURE_FREE_LANGUAGES.toList().sorted(), false),
+            codes(provider, AZURE_FREE_LANGUAGES.toList().sorted(), true))
+        else -> null
+    }
+
+    private val GOOGLE_FREE_SOURCES = listOf(
+        "aa", "ab", "ace", "ach", "af", "ak", "alz", "am", "ar", "as", "av", "awa", "ay", "az", "ba", "bal", "ban",
+        "bbc", "bci", "be", "bem", "ber", "ber-Latn", "bew", "bg", "bho", "bik", "bm", "bm-Nkoo", "bn", "bo", "br",
+        "bs", "bts", "btx", "bua", "ca", "ce", "ceb", "cgg", "ch", "chk", "chm", "ckb", "cnh", "co", "crh",
+        "crh-Latn", "crs", "cs", "cv", "cy", "da", "de", "din", "doi", "dov", "dv", "dyu", "dz", "ee", "el", "en",
+        "eo", "es", "et", "eu", "fa", "fa-AF", "ff", "fi", "fj", "fo", "fon", "fr", "fr-CA", "fur", "fy", "ga",
+        "gaa", "gd", "gl", "gn", "gom", "gu", "gv", "ha", "haw", "hi", "hil", "hmn", "hr", "hrx", "ht", "hu", "hy",
+        "iba", "id", "ig", "ilo", "is", "it", "iu", "iu-Latn", "iw", "ja", "jam", "jw", "ka", "kac", "kek", "kg",
+        "kha", "kk", "kl", "km", "kn", "ko", "kr", "kri", "ktu", "ku", "kv", "ky", "la", "lb", "lg", "li", "lij",
+        "lmo", "ln", "lo", "lt", "ltg", "lua", "luo", "lus", "lv", "mad", "mai", "mak", "mam", "mfe", "mg", "mh",
+        "mi", "min", "mk", "ml", "mn", "mni-Mtei", "mr", "ms", "ms-Arab", "mt", "mwr", "my", "ndc-ZW", "ne", "new",
+        "nhe", "nl", "no", "nr", "nso", "nus", "ny", "oc", "om", "or", "os", "pa", "pa-Arab", "pag", "pam", "pap",
+        "pl", "ps", "pt", "pt-PT", "qu", "rn", "ro", "rom", "ru", "rw", "sa", "sah", "sat", "sat-Latn", "scn", "sd",
+        "se", "sg", "shn", "si", "sk", "sl", "sm", "sn", "so", "sq", "sr", "ss", "st", "su", "sus", "sv", "sw",
+        "szl", "ta", "tcy", "te", "tet", "tg", "th", "ti", "tiv", "tk", "tl", "tn", "to", "tpi", "tr", "trp", "ts",
+        "tt", "tum", "ty", "tyv", "udm", "ug", "uk", "ur", "uz", "ve", "vec", "vi", "war", "wo", "xh", "yi", "yo",
+        "yua", "yue", "zap", "zh-CN", "zu"
+    ).toSet()
+
+    private val GOOGLE_FREE_TARGETS = listOf(
+        "aa", "ab", "ace", "ach", "af", "ak", "alz", "am", "ar", "as", "av", "awa", "ay", "az", "ba", "bal", "ban",
+        "bbc", "bci", "be", "bem", "ber", "ber-Latn", "bew", "bg", "bho", "bik", "bm", "bm-Nkoo", "bn", "bo", "br",
+        "bs", "bts", "btx", "bua", "ca", "ce", "ceb", "cgg", "ch", "chk", "chm", "ckb", "cnh", "co", "crh",
+        "crh-Latn", "crs", "cs", "cv", "cy", "da", "de", "din", "doi", "dov", "dv", "dyu", "dz", "ee", "el", "en",
+        "eo", "es", "et", "eu", "fa", "fa-AF", "ff", "fi", "fj", "fo", "fon", "fr", "fr-CA", "fur", "fy", "ga",
+        "gaa", "gd", "gl", "gn", "gom", "gu", "gv", "ha", "haw", "hi", "hil", "hmn", "hr", "hrx", "ht", "hu", "hy",
+        "iba", "id", "ig", "ilo", "is", "it", "iu", "iu-Latn", "iw", "ja", "jam", "jw", "ka", "kac", "kek", "kg",
+        "kha", "kk", "kl", "km", "kn", "ko", "kr", "kri", "ktu", "ku", "kv", "ky", "la", "lb", "lg", "li", "lij",
+        "lmo", "ln", "lo", "lt", "ltg", "lua", "luo", "lus", "lv", "mad", "mai", "mak", "mam", "mfe", "mg", "mh",
+        "mi", "min", "mk", "ml", "mn", "mni-Mtei", "mr", "ms", "ms-Arab", "mt", "mwr", "my", "ndc-ZW", "ne", "new",
+        "nhe", "nl", "no", "nr", "nso", "nus", "ny", "oc", "om", "or", "os", "pa", "pa-Arab", "pag", "pam", "pap",
+        "pl", "ps", "pt", "pt-PT", "qu", "rn", "ro", "rom", "ru", "rw", "sa", "sah", "sat", "sat-Latn", "scn", "sd",
+        "se", "sg", "shn", "si", "sk", "sl", "sm", "sn", "so", "sq", "sr", "ss", "st", "su", "sus", "sv", "sw",
+        "szl", "ta", "tcy", "te", "tet", "tg", "th", "ti", "tiv", "tk", "tl", "tn", "to", "tpi", "tr", "trp", "ts",
+        "tt", "tum", "ty", "tyv", "udm", "ug", "uk", "ur", "uz", "ve", "vec", "vi", "war", "wo", "xh", "yi", "yo",
+        "yua", "yue", "zap", "zh-CN", "zh-TW", "zu"
+    ).toSet()
+
+    private val AZURE_FREE_LANGUAGES = listOf(
+        "af", "am", "ar", "as", "awa", "az", "ba", "be", "bg", "bho", "bn", "bo", "brx", "bs", "ca", "ce", "ceb",
+        "cs", "cv", "cy", "da", "de", "doi", "dsb", "dv", "dz", "el", "en", "es", "es-MX", "et", "eu", "fa", "fi",
+        "fil", "fj", "fo", "fr", "fr-CA", "ga", "gl", "gom", "gu", "ha", "haw", "he", "hi", "hne", "hr", "hsb",
+        "ht", "hu", "hy", "id", "ig", "ikt", "is", "it", "iu", "iu-Latn", "ja", "jv", "ka", "kha", "kk", "km",
+        "kmr", "kn", "ko", "ks", "ku", "ky", "la", "lb", "ln", "lo", "lt", "lug", "luo", "lus", "lv", "lzh", "mag",
+        "mai", "mg", "mi", "mk", "ml", "mn-Cyrl", "mn-Mong", "mni", "mr", "ms", "mt", "mww", "my", "nb", "ne", "nl",
+        "nso", "nya", "oc", "or", "otq", "pa", "pl", "prs", "ps", "pt", "pt-PT", "ro", "ru", "run", "rw", "sa",
+        "sat", "sd", "si", "sk", "sl", "sm", "sn", "so", "sq", "sr-Cyrl", "sr-Latn", "st", "su", "sv", "sw", "ta",
+        "te", "tet", "tg", "th", "ti", "tk", "tlh-Latn", "tlh-Piqd", "tn", "to", "tr", "tt", "ty", "ug", "uk", "ur",
+        "uz", "vi", "xh", "yo", "yua", "yue", "zh-Hans", "zh-Hant", "zu"
+    ).toSet()
 
     private fun codes(provider: TextTranslationProvider, values: List<String>, target: Boolean): Map<String, String> {
         val map = linkedMapOf<String, String>()
@@ -229,6 +373,9 @@ object CloudTranslationProtocol {
                 "en" -> "EN-US"; "pt" -> "PT-PT"; "zh" -> "ZH-HANS"; else -> code.uppercase(Locale.ROOT)
             } else code.uppercase(Locale.ROOT)
             TextTranslationProvider.LIBRETRANSLATE -> code
+            // The free endpoints accept the same wire codes as their paid siblings.
+            TextTranslationProvider.AZURE_FREE -> when (code) { "zh" -> "zh-Hans"; "sr" -> "sr-Cyrl"; else -> code }
+            TextTranslationProvider.GOOGLE_FREE -> when (code) { "zh" -> "zh-CN"; "nb" -> "no"; else -> code }
         }
     }
     private fun endpoint(connection: CloudTranslationConnection): HttpUrl {
@@ -263,6 +410,8 @@ object CloudTranslationProtocol {
             }
             TextTranslationProvider.DEEPL -> request.header("Authorization", "DeepL-Auth-Key $key")
             TextTranslationProvider.LIBRETRANSLATE -> Unit
+            // Keyless providers send no credential header at all.
+            TextTranslationProvider.GOOGLE_FREE, TextTranslationProvider.AZURE_FREE -> Unit
         }
         return request
     }

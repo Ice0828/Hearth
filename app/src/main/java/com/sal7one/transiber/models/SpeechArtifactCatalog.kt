@@ -57,6 +57,7 @@ internal data class SpeechArtifact(
             "audar" -> CaptionEngineChoice.AUDAR
             "owsm" -> CaptionEngineChoice.OWSM
             "cohere" -> CaptionEngineChoice.COHERE
+            "cohere-v2" -> CaptionEngineChoice.COHERE_V2
             "funasr-mlt" -> CaptionEngineChoice.FUNASR_MLT
             "voxtral-realtime" -> CaptionEngineChoice.VOXTRAL
             "moonshine" -> CaptionEngineChoice.MOONSHINE
@@ -102,6 +103,7 @@ internal object SpeechArtifactCatalog {
             com.sal7one.common_jni.speech.SpeechBackend.AUDAR -> "audar"
             com.sal7one.common_jni.speech.SpeechBackend.OWSM -> "owsm"
             com.sal7one.common_jni.speech.SpeechBackend.COHERE -> "cohere"
+            com.sal7one.common_jni.speech.SpeechBackend.COHERE_V2 -> "cohere-v2"
             com.sal7one.common_jni.speech.SpeechBackend.FUNASR_MLT -> "funasr-mlt"
             com.sal7one.common_jni.speech.SpeechBackend.VOXTRAL_REALTIME -> "voxtral-realtime"
             com.sal7one.common_jni.speech.SpeechBackend.MOONSHINE -> "moonshine"
@@ -114,6 +116,7 @@ internal object SpeechArtifactCatalog {
         val info = when (profile) {
             com.sal7one.common_jni.speech.SpeechProfile.OWSM_V4_BASE_102M -> ArtifactInfo("Q8_0", "661a224e9d9adbd49c01626f85e426f5f425d771", null, "CC-BY-4.0", "https://huggingface.co/espnet/owsm_v4_base_102M", "OWSM v4 Base 102M · Q8_0 · experimental")
             com.sal7one.common_jni.speech.SpeechProfile.COHERE_ARABIC_07_2026 -> ArtifactInfo("Q4_K_M", "11a54d6895f94cce78d0ece142b8e552e7822539", null, "Apache-2.0", "https://huggingface.co/CohereLabs/cohere-transcribe-arabic-07-2026", "Cohere Transcribe Arabic 07-2026 \u00b7 Q4_K_M \u00b7 phone test pending")
+            com.sal7one.common_jni.speech.SpeechProfile.COHERE_TRANSCRIBE_2_NANO -> ArtifactInfo("Q4_K_M", "e964315c3683c5c767418452ccce0819f455ac11", null, "Apache-2.0", "https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano", "Cohere Transcribe 2 Nano \u00b7 Q4_K_M \u00b7 phone test pending")
             com.sal7one.common_jni.speech.SpeechProfile.VOXTRAL_MINI_REALTIME_2602 -> ArtifactInfo("Q4_K_M", "7fd3d424fc558edca2c53808578b0541ef52a81a", null, "Apache-2.0", "https://huggingface.co/mistralai/Voxtral-Mini-4B-Realtime-2602", "Voxtral Mini Realtime 2602 \u00b7 Q4_K_M \u00b7 phone test pending")
             com.sal7one.common_jni.speech.SpeechProfile.FUNASR_MLT_NANO_2512 -> ArtifactInfo("Q8_0", "5db7c5bcebbc70d6c372e825399c3019f6089af7", null, "FunASR Model Open Source License Agreement v1.1 (selected GGUF); upstream HF metadata currently says Apache-2.0", "https://huggingface.co/FunAudioLLM/Fun-ASR-MLT-Nano-2512", "Fun-ASR MLT Nano 2512 \u00b7 Q8_0 \u00b7 phone test pending")
             com.sal7one.common_jni.speech.SpeechProfile.MOONSHINE_TINY_EN -> ArtifactInfo("INT8", "sherpa-onnx/asr-models/2026-02-27", "2026-02-27", "MIT", "https://github.com/moonshine-ai/moonshine", "Moonshine Tiny · English · INT8")
@@ -143,7 +146,7 @@ internal object SpeechArtifactCatalog {
             }, info.artifactDate,
             profile.capabilities.sourceLanguages, info.license, info.publisherUrl,
             installedBytes = installationBytes, archiveRoot = archiveRoot, publisher = this,
-            advanced = family in setOf("cohere", "funasr-mlt", "voxtral-realtime", "owsm"),
-            supportedAbis = if (family in setOf("cohere", "funasr-mlt", "voxtral-realtime", "owsm")) setOf("arm64-v8a") else setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64"))
+            advanced = family in setOf("cohere", "cohere-v2", "funasr-mlt", "voxtral-realtime", "owsm"),
+            supportedAbis = if (family in setOf("cohere", "cohere-v2", "funasr-mlt", "voxtral-realtime", "owsm")) setOf("arm64-v8a") else setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64"))
     }
 }

@@ -195,7 +195,7 @@ internal fun TranslatorChooser(
                 Column(Modifier.selectableGroup()) {
                     TextTranslationProvider.entries.forEach { provider ->
                         val capabilities = remember(revision, provider) { ConversationTranslationSettings.capabilities(context, provider) }
-                        val ready = capabilities != null && (provider == TextTranslationProvider.LIBRETRANSLATE || ConversationTranslationSettings.hasKey(context, provider))
+                        val ready = capabilities != null && (provider.keyless || provider == TextTranslationProvider.LIBRETRANSLATE || ConversationTranslationSettings.hasKey(context, provider))
                         TranslatorRow(provider.label,
                             if (ready) uiText(UiR.string.ui_connection_saved_1_s_source_2_s_target_languages_f7ddd, capabilities!!.sourceLanguages.size, capabilities.targetLanguages.size) + pair(capabilities::supports)
                             else if (provider == TextTranslationProvider.LIBRETRANSLATE) uiText(UiR.string.ui_connect_your_server_key_depends_on_server_dd541) else uiText(UiR.string.ui_set_up_api_key_check_languages_db97d),

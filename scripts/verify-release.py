@@ -11,10 +11,37 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--build-type", choices=["qa", "release"], default="qa")
 parser.add_argument("--allow-unsigned-for-signing", action="store_true",
                     help="Release-only internal pre-sign checks; unsigned APKs are NOT installable delivery artifacts")
+parser.add_argument("--abis", help="Comma-separated subset of the ABIs this delivery ships; default is every ABI the repo builds")
+parser.add_argument("--flavors", help="Comma-separated subset of product flavors; default is play,foss")
 args = parser.parse_args()
 build_type = args.build_type
 if args.allow_unsigned_for_signing and build_type != "release":
     parser.error("--allow-unsigned-for-signing applies only to internal Release signing preparation")
+
+
+def selection(name: str, known: tuple[str, ...]) -> tuple[str, ...]:
+    """Narrow a check to what was actually built. A narrower delivery is verified against
+    the ABIs/flavors it contains; the runtime manifests still have to cover them."""
+    value = getattr(args, name)
+    if value is None:
+        return known
+    chosen = tuple(part.strip() for part in value.split(',') if part.strip())
+    if not chosen or any(part not in known for part in chosen):
+        parser.error(f'--{name} must list a subset of {",".join(known)}; got {value!r}')
+    return tuple(dict.fromkeys(chosen))
+
+
+abis = selection("abis", ABIS)
+flavors = selection("flavors", ("play", "foss"))
+
+
+def covers(available, what):
+    """An unfiltered run demands the manifest match every ABI exactly; a narrowed run
+    only demands it cover what was asked for."""
+    if abis == ABIS:
+        assert set(available) == set(ABIS), what
+    else:
+        assert set(abis) <= set(available), what
 root = Path(__file__).resolve().parents[1]
 expected_identity = configured_identity((root/'app/build.gradle.kts').read_text(), build_type)
 libroot = root / 'common-jni/src/main/jniLibs'
@@ -43,8 +70,10 @@ apksigner = aapt.with_name('apksigner')
 assert apksigner.is_file(), f'Android build-tools apksigner missing: {apksigner}'
 record = json.loads((root/'common-jni/src/main/assets/licenses/translation/runtime-build.json').read_text())
 assert record['llama_revision'] == '64e9bceb2c3a856efed96feda784a50947049feb', 'Translation source pin changed'
-assert set(record['binaries']) == set(ABIS), 'Missing translation ABI'
+covers(record['binaries'], 'Missing translation ABI')
 for abi, binary in record['binaries'].items():
+    if abi not in abis:
+        continue
     assert binary['sourceSetSha256'] == source_set_digest(record['sources']), f'Translation {abi} source snapshot is stale'
     assert binary['bytes'] == (libroot/abi/binary['name']).stat().st_size, abi
     assert binary['sha256'] == hashlib.sha256((libroot/abi/binary['name']).read_bytes()).hexdigest(), abi
@@ -95,9 +124,9 @@ speech_expansion = json.loads((root/'common-jni/src/main/assets/licenses/speech-
 assert speech_expansion['abi'] == 2
 assert speech_expansion['architectures'] == ['arm64-v8a']
 expansion_pin = re.search(r'HEARTH_TRANSCRIBE_CPP_REVISION "([a-f0-9]{40})"', (root/'common-jni/src/main/cpp/speech/expansion/versions.h').read_text()).group(1)
-assert speech_expansion['sourceRevision'] == expansion_pin == '1dc22facfc931e2f8adb43924b0e38b9c46f83c7'
-assert speech_expansion['backends'] == ['cohere_asr', 'funasr_mlt_nano', 'voxtral_realtime']
-assert speech_expansion['publicExports'] == ['hearth_cohere_backend_v1', 'hearth_funasr_backend_v1', 'hearth_voxtral_backend_v1']
+assert speech_expansion['sourceRevision'] == expansion_pin == 'fcdf11ce393741db1bf7a84c9d3b6d74c6684866'
+assert speech_expansion['backends'] == ['cohere_asr', 'cohere_v2', 'funasr_mlt_nano', 'voxtral_realtime']
+assert speech_expansion['publicExports'] == ['hearth_cohere_backend_v1', 'hearth_cohere_v2_backend_v1', 'hearth_funasr_backend_v1', 'hearth_voxtral_backend_v1']
 verify_optional_snapshot(speech_expansion, 'adapterSources', {'libhearth_transcribe_cpp.so': False, 'libhearth_transcribe_cpp_vulkan.so': True})
 
 # OWSM and Audar are isolated CPU-only speech plugins, each with its own build snapshot.
@@ -221,7 +250,11 @@ for name, digest in speech['adapterSources'].items():
 pins = dict(re.findall(r'#define\s+(HEARTH_\w+_REVISION)\s+"([0-9a-f]+)"', (root/'common-jni/src/main/cpp/speech/backend_versions.h').read_text()))
 assert speech['abi'] == 2, 'Speech ABI mismatch'
 assert pins == speech['pins'] == speech_gpu['pins'], 'Speech runtime revision mismatch'
-assert {(r['abi'], r['file']) for r in speech['artifacts']} == {(a, f) for a in ABIS for f in ('libhearth_qwen.so', 'libhearth_nemotron.so', 'libhearth_transcribepsy.so')}, 'Missing speech ABI'
+speech_pairs = {(r['abi'], r['file']) for r in speech['artifacts']}
+if abis == ABIS:
+    assert speech_pairs == {(a, f) for a in ABIS for f in ('libhearth_qwen.so', 'libhearth_nemotron.so', 'libhearth_transcribepsy.so')}, 'Missing speech ABI'
+else:
+    assert {(a, f) for a in abis for f in ('libhearth_qwen.so', 'libhearth_nemotron.so', 'libhearth_transcribepsy.so')} <= speech_pairs, 'Missing speech ABI'
 for artifact in speech['artifacts']:
     assert artifact['sourceSetSha256'] == source_set_digest(speech['adapterSources']), f"Speech {artifact['abi']} source snapshot is stale"
     name = artifact['file']
@@ -252,7 +285,9 @@ arm64_only_libs = {
 platform = {'liblog.so','libandroid.so','libjnigraphics.so','libm.so','libdl.so','libc.so','libz.so'}
 delivery_signers = None
 unsigned_inputs = 0
-for flavor, architecture in [(f, a) for f in ('play','foss') for a in (*ABIS, 'universal')]:
+# A single-ABI delivery has no universal variant for Gradle to produce.
+architectures = (*abis, 'universal') if len(abis) > 1 else abis
+for flavor, architecture in [(f, a) for f in flavors for a in architectures]:
     flavor_libs = expected_libs | ({"libtranslate_jni.so"} if flavor == "play" else set())
     apk = root/f'app/build/outputs/apk/{flavor}/{build_type}/app-{flavor}-{architecture}-{build_type}.apk'
     if build_type == 'release' and not apk.is_file():
@@ -270,7 +305,7 @@ for flavor, architecture in [(f, a) for f in ('play','foss') for a in (*ABIS, 'u
         assert signers == delivery_signers, f'{apk.name}: signer differs from the other delivery APKs; upgrades would fail'
     with zipfile.ZipFile(apk) as archive, tempfile.TemporaryDirectory() as tmp:
         native = [n for n in archive.namelist() if n.startswith('lib/') and n.endswith('.so')]
-        packaged_abis = set(ABIS) if architecture == 'universal' else {architecture}
+        packaged_abis = set(abis) if architecture == 'universal' else {architecture}
         aria_abis = packaged_abis & {'arm64-v8a', 'x86_64'} if flavor == 'play' else set()
         aria_name = 'libhearth_aria2c.so'
         if flavor == 'play':

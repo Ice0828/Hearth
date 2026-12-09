@@ -39,10 +39,11 @@ void initialize() {
         check(transcribe_init_backends_ex(&params));
     });
 }
-enum class Kind { Cohere, Fun, Voxtral };
+enum class Kind { Cohere, CohereV2, Fun, Voxtral };
 struct Spec { const char *id, *arch, *variant, *label; };
 Spec specification(Kind kind) {
     if (kind == Kind::Cohere) return {"cohere_asr", "cohere_asr", "cohere-transcribe-arabic-07-2026", "Cohere Arabic"};
+    if (kind == Kind::CohereV2) return {"cohere_v2", "cohere_v2", "cohere-transcribe-2.0-nano", "Cohere Transcribe 2 Nano"};
     if (kind == Kind::Fun) return {"funasr_mlt_nano", "funasr_nano", "fun-asr-mlt-nano-2512", "Fun-ASR MLT Nano"};
     return {"voxtral_realtime", "voxtral_realtime", "voxtral-mini-4b-realtime-2602", "Voxtral Realtime"};
 }
@@ -81,6 +82,10 @@ struct Recognizer {
             throw std::invalid_argument("transcribe.cpp model, language or acceleration mismatch");
         if (kind == Kind::Cohere && language != "ar" && language != "en")
             throw std::invalid_argument("Cohere Arabic requires ar or en; automatic language detection is unavailable");
+        if (kind == Kind::CohereV2) {
+            const std::string supported = " auto en fr de it es pt el nl pl zh ja ko vi ar ";
+            if (supported.find(" " + language + " ") == std::string::npos) throw std::invalid_argument("Unsupported Cohere Transcribe 2 Nano source declaration");
+        }
         if (kind == Kind::Voxtral) {
             const std::string supported = " auto ar en fr es de ru zh ja it pt nl hi ko ";
             if (supported.find(" " + language + " ") == std::string::npos) throw std::invalid_argument("Unsupported Voxtral source declaration");
@@ -209,6 +214,8 @@ int reset(void* p) { return guarded([&] { engineError.clear(); static_cast<Recog
 const char* execution(void* p) { return static_cast<Recognizer*>(p)->execution.c_str(); }
 const HearthSpeechBackend cohere{HEARTH_SPEECH_ABI_VERSION, sizeof(HearthSpeechBackend), "cohere_asr", HEARTH_TRANSCRIBE_CPP_REVISION,
     create<Kind::Cohere>, destroy, push, next, finish, reset, lastError, execution};
+const HearthSpeechBackend cohereV2{HEARTH_SPEECH_ABI_VERSION, sizeof(HearthSpeechBackend), "cohere_v2", HEARTH_TRANSCRIBE_CPP_REVISION,
+    create<Kind::CohereV2>, destroy, push, next, finish, reset, lastError, execution};
 const HearthSpeechBackend funasr{HEARTH_SPEECH_ABI_VERSION, sizeof(HearthSpeechBackend), "funasr_mlt_nano", HEARTH_TRANSCRIBE_CPP_REVISION,
     create<Kind::Fun>, destroy, push, next, finish, reset, lastError, execution};
 const HearthSpeechBackend voxtral{HEARTH_SPEECH_ABI_VERSION, sizeof(HearthSpeechBackend), "voxtral_realtime", HEARTH_TRANSCRIBE_CPP_REVISION,
@@ -216,5 +223,6 @@ const HearthSpeechBackend voxtral{HEARTH_SPEECH_ABI_VERSION, sizeof(HearthSpeech
 }
 }
 extern "C" __attribute__((visibility("default"))) const HearthSpeechBackend* hearth_cohere_backend_v1() { return &stt::speech::expansion::cohere; }
+extern "C" __attribute__((visibility("default"))) const HearthSpeechBackend* hearth_cohere_v2_backend_v1() { return &stt::speech::expansion::cohereV2; }
 extern "C" __attribute__((visibility("default"))) const HearthSpeechBackend* hearth_funasr_backend_v1() { return &stt::speech::expansion::funasr; }
 extern "C" __attribute__((visibility("default"))) const HearthSpeechBackend* hearth_voxtral_backend_v1() { return &stt::speech::expansion::voxtral; }

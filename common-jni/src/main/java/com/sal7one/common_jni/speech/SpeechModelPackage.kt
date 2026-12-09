@@ -72,7 +72,7 @@ class SpeechModelPackage private constructor(
                 SpeechBackend.PHONON -> setOf("model", "frontend", "encoder", "decoder")
                 SpeechBackend.AUDAR -> setOf("model", "encoder")
                 SpeechBackend.OWSM -> setOf("model")
-                SpeechBackend.NEMOTRON_3_5, SpeechBackend.TRANSCRIBEPSY, SpeechBackend.COHERE, SpeechBackend.FUNASR_MLT, SpeechBackend.VOXTRAL_REALTIME -> setOf("model")
+                SpeechBackend.NEMOTRON_3_5, SpeechBackend.TRANSCRIBEPSY, SpeechBackend.COHERE, SpeechBackend.COHERE_V2, SpeechBackend.FUNASR_MLT, SpeechBackend.VOXTRAL_REALTIME -> setOf("model")
             }
             require(roles.keys == expected) { "${profile.id} requires roles: $expected" }
             if (profile.backend == SpeechBackend.AUDAR)
@@ -84,7 +84,7 @@ class SpeechModelPackage private constructor(
                     }
                 } else require(path in declared) { "Role $role references undeclared asset: $path" }
             }
-            if (profile.backend in setOf(SpeechBackend.NEMOTRON_3_5, SpeechBackend.TRANSCRIBEPSY, SpeechBackend.COHERE, SpeechBackend.FUNASR_MLT, SpeechBackend.VOXTRAL_REALTIME, SpeechBackend.OWSM, SpeechBackend.AUDAR)) {
+            if (profile.backend in setOf(SpeechBackend.NEMOTRON_3_5, SpeechBackend.TRANSCRIBEPSY, SpeechBackend.COHERE, SpeechBackend.COHERE_V2, SpeechBackend.FUNASR_MLT, SpeechBackend.VOXTRAL_REALTIME, SpeechBackend.OWSM, SpeechBackend.AUDAR)) {
                 val requiredGguf = if (profile.backend == SpeechBackend.AUDAR) listOf("model", "encoder") else listOf("model")
                 requiredGguf.forEach { role ->
                 val magic = ByteArray(4)

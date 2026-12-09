@@ -9,7 +9,7 @@ class ExpansionFixtureTest(unittest.TestCase):
     def test_public_header_fixture_pin_and_hashes(self):
         root = REPO / 'common-jni/src/main/cpp/speech/tests/fixtures/transcribe_cpp'
         record = json.loads((root / 'provenance.json').read_text())
-        self.assertEqual(record['sourceRevision'], '1dc22facfc931e2f8adb43924b0e38b9c46f83c7')
+        self.assertEqual(record['sourceRevision'], 'fcdf11ce393741db1bf7a84c9d3b6d74c6684866')
         self.assertEqual(set(record['files']), {'LICENSE', 'include/transcribe.h', 'include/transcribe/voxtral_realtime.h'})
         for name, digest in record['files'].items():
             self.assertEqual(hashlib.sha256((root / name).read_bytes()).hexdigest(), digest, name)

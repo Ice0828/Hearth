@@ -168,7 +168,7 @@ class SpeechFoundationTest {
     @Test fun speechGpuSelectionIsExplicitAndPreservesResolvedExecutionInformation() = withPackage { root ->
         File(root, SpeechModelPackage.MANIFEST).writeText(manifest(root).put("profile", "transcribepsy-250m-eu-sub-q8").toString())
         assertEquals(SpeechAcceleration.CPU, SpeechOptions().acceleration)
-        SpeechProfile.entries.filter { it.backend !in setOf(SpeechBackend.TRANSCRIBEPSY, SpeechBackend.COHERE, SpeechBackend.FUNASR_MLT, SpeechBackend.VOXTRAL_REALTIME) }.forEach { profile ->
+        SpeechProfile.entries.filter { it.backend !in setOf(SpeechBackend.TRANSCRIBEPSY, SpeechBackend.COHERE, SpeechBackend.COHERE_V2, SpeechBackend.FUNASR_MLT, SpeechBackend.VOXTRAL_REALTIME) }.forEach { profile ->
             rejects("Unsupported speech backend acceleration") { SpeechOptions(acceleration = SpeechAcceleration.VULKAN).validate(profile) }
         }
         runBlocking {

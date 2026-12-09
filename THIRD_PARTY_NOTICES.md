@@ -93,7 +93,7 @@ and packaged in `assets/licenses/ocr/NOTICE.txt`.
 
 - Cohere/Fun-ASR/Voxtral use the MIT-licensed
   [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) port pinned at
-  `1dc22facfc931e2f8adb43924b0e38b9c46f83c7`, with GGML and dependency notices
+  `fcdf11ce393741db1bf7a84c9d3b6d74c6684866`, with GGML and dependency notices
   packaged in `assets/licenses/speech-expansion/`. CPU and Vulkan binaries have
   separate hashes and source snapshots. Model weights retain their publisher's
   terms, including the selected Fun-ASR conversion's distinct license evidence;

@@ -65,6 +65,12 @@ int main(){using namespace fixture;using namespace stt::speech;std::vector<float
  {SpeechNativeSession s(c,config());failRun=true;fails([&]{s.push(audio.data(),16000,0);},"fixture engine failure");failRun=false;fails([&]{s.finish();},"fixture engine failure");s.reset();check(s.push(audio.data(),16000,0).find("\"final\":true")!=std::string::npos);}
  {SpeechNativeSession s(c,config());truncated=true;fails([&]{s.push(audio.data(),16000,0);},"truncated");truncated=false;}
  if(std::string(HEARTH_TRANSCRIBE_ACCELERATION)=="vulkan"){badGpu=true;fails([&]{SpeechNativeSession s(c,config());},"resolved to cpu");badGpu=false;}
+ nextArch="cohere_v2";nextVariant="cohere-transcribe-2.0-nano";
+ const auto& v2=*hearth_cohere_v2_backend_v1();
+ {SpeechNativeSession s(v2,config("fr"));check(s.push(audio.data(),16000,0).find("\"language\":\"fr\"")!=std::string::npos);}
+ {SpeechNativeSession s(v2,config("auto"));check(s.push(audio.data(),16000,0).find("\"language\":\"ar\"")!=std::string::npos);}
+ fails([&]{SpeechNativeSession s(v2,config("xx"));},"source declaration");
+ badVariant=true;fails([&]{SpeechNativeSession s(v2,config("fr"));},"architecture/variant mismatch");badVariant=false;check(models==0&&sessions==0);
  nextArch="funasr_nano";nextVariant="fun-asr-mlt-nano-2512";
  {SpeechNativeSession s(*hearth_funasr_backend_v1(),config("auto"));check(s.push(audio.data(),16000,0).find("\"language\":\"ar\"")!=std::string::npos);}
  nextArch="voxtral_realtime";nextVariant="voxtral-mini-4b-realtime-2602";

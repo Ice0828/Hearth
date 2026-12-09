@@ -78,6 +78,7 @@ enum class CaptionEngineChoice(val label: String, val explanation: String) {
             "Final captions arrive after short utterances. Translation uses a separate model.",
     ),
     COHERE("Cohere Arabic (local)", "Arabic and English utterance captions. Choose the spoken language explicitly. Independent optional translation."),
+    COHERE_V2("Cohere Transcribe 2 Nano (local)", "Fourteen-language utterance captions from a 456M GGUF. Automatic detection is advertised upstream but unverified; choose a known source for reliable results."),
     FUNASR_MLT("Fun-ASR MLT Nano (local)", "Multilingual recognition including Arabic and English in short utterance windows. Independent optional translation."),
     VOXTRAL("Voxtral Realtime (local)", "Multilingual automatic recognition with bounded windowed partials. Large model; S25 performance needs testing."),
     AUDAR("Audar Flash (local)", "Arabic/English utterance recognition with an independent decoder and BF16 audio encoder. Optional translation and voices remain separate."),

@@ -1,0 +1,97 @@
+name: Android arm64 build
+
+# Personal fork delivery. The owner installs this on their own device, so the
+# artifact is the debug-signed QA variant — not a signed release.
+#
+# Scope is deliberately narrow: `play` flavor only (it is the one with network
+# permissions, which the keyless translation providers need) and arm64-v8a only.
+# Upstream's full-matrix Android workflow was removed for this reason.
+on:
+  push:
+    branches: [personal]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Publish a GitHub Release under this tag (empty = artifact only)'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+# A push while a dispatch build is running would produce two APKs from two trees.
+concurrency:
+  group: android-arm64-build
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          # Production toolchain is 17; Android 16 Robolectric tests run on 21.
+          java-version: |
+            17
+            21
+
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          # The action defaults to the retired SDK package "tools".
+          packages: platform-tools
+
+      - run: sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
+
+      - uses: gradle/actions/setup-gradle@0b6dd653ba04f4f93bf581ec31e66cbd7dcb644d # v4
+
+      - name: Test and build the arm64 play QA APK
+        # One ABI filter for the whole invocation: the test task and the assemble
+        # must agree on which native libraries exist.
+        run: ./gradlew -PhearthAbis=arm64-v8a test :app:compilePlayQaKotlin :app:assemblePlayQa
+
+      - name: Preserve JVM failure diagnostics
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: android-jvm-test-reports
+          path: |
+            **/build/test-results/**/TEST-*.xml
+            **/build/reports/tests/**
+          if-no-files-found: ignore
+
+      - name: Upload the QA APK
+        # Always uploaded, even when verification below fails, so a broken tree
+        # still leaves the owner something to inspect. It is an artifact, not a
+        # published release; only the tagged dispatch below publishes.
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: hearth-play-arm64-qa
+          path: app/build/outputs/apk/play/qa/*.apk
+          if-no-files-found: error
+
+      - name: Verify the delivery
+        # Narrowed to what this fork actually builds. Requires the native speech
+        # runtime to have been rebuilt after any C++ or transcribe.cpp pin change.
+        run: python3 scripts/verify-release.py --abis arm64-v8a --flavors play
+
+      - name: Publish the release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          apk=$(ls app/build/outputs/apk/play/qa/*.apk)
+          gh release create "$TAG" "$apk" \
+            --title "Hearth $TAG (fork, arm64)" \
+            --notes "Personal fork build of ${{ github.ref_name }} at ${{ github.sha }}.
+
+          Debug-signed QA artifact for the owner's own device. Not a signed release.
+          arm64-v8a, play flavor only." \
+            --target "${{ github.sha }}"

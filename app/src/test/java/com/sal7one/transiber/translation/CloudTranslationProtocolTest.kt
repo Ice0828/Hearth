@@ -200,4 +200,53 @@ class CloudTranslationProtocolTest {
             assertFalse(CloudTranslationProtocol.sameEndpoint(provider,"http://translation.example","http://translation.example"))
         }
     }
+
+    @Test fun keylessProvidersSendNoCredentialAndUseTheirOwnWireFormats() {
+        val google = CloudTranslationConnection(TextTranslationProvider.GOOGLE_FREE, TextTranslationProvider.GOOGLE_FREE.defaultEndpoint, "")
+        val microsoft = CloudTranslationConnection(TextTranslationProvider.AZURE_FREE, TextTranslationProvider.AZURE_FREE.defaultEndpoint, "")
+        val googleRequest = CloudTranslationProtocol.translateRequest(google, "a & b", "zh", "en")
+        assertEquals("POST", googleRequest.method)
+        assertEquals("translate.googleapis.com", googleRequest.url.host)
+        assertEquals("/translate_a/single", googleRequest.url.encodedPath)
+        assertEquals("gtx", googleRequest.url.queryParameter("client"))
+        assertEquals("zh-CN", googleRequest.url.queryParameter("sl"))
+        assertEquals("en", googleRequest.url.queryParameter("tl"))
+        // The text must not ride in the query string, where proxies and access logs keep it.
+        assertNull(googleRequest.url.queryParameter("q"))
+        assertEquals("q=a%20%26%20b", body(googleRequest))
+        assertTrue(googleRequest.body!!.contentType().toString().startsWith("application/x-www-form-urlencoded"))
+        val microsoftRequest = CloudTranslationProtocol.translateRequest(microsoft, "你好", "zh", "en")
+        assertEquals("POST", microsoftRequest.method)
+        assertEquals("edge.microsoft.com", microsoftRequest.url.host)
+        assertEquals("/translate/translatetext", microsoftRequest.url.encodedPath)
+        assertEquals("zh-Hans", microsoftRequest.url.queryParameter("from"))
+        assertEquals("en", microsoftRequest.url.queryParameter("to"))
+        assertEquals("""["你好"]""", body(microsoftRequest))
+        for (connection in listOf(google, microsoft)) {
+            val discovery = CloudTranslationProtocol.languageRequests(connection).single()
+            assertNull(discovery.header("X-goog-api-key"))
+            assertNull(discovery.header("Ocp-Apim-Subscription-Key"))
+            assertNull(discovery.header("Authorization"))
+            assertNull(discovery.header("Ocp-Apim-Subscription-Region"))
+        }
+    }
+
+    @Test fun keylessProvidersParseTheirOwnShapesAndExcludeAutoFromSources() {
+        assertEquals("Hello World", CloudTranslationProtocol.parseTranslation(TextTranslationProvider.GOOGLE_FREE,
+            """[[["Hello World","你好世界",null,null,10]],null,"zh-CN",null,null,null,1,[],[["zh-CN"],null,[1],["zh-CN"]]]"""))
+        assertEquals("Hello world", CloudTranslationProtocol.parseTranslation(TextTranslationProvider.AZURE_FREE,
+            """[{"detectedLanguage":{"language":"zh-Hans","score":1.0},"translations":[{"text":"Hello world","to":"en"}]}]"""))
+        val caps = CloudTranslationProtocol.parseLanguages(TextTranslationProvider.GOOGLE_FREE, listOf(
+            """{"sl":{"auto":"Detect language","en":"English","zh-CN":"Chinese"},"tl":{"en":"English","zh-CN":"Chinese"}}"""))
+        assertEquals(setOf("en", "zh"), caps.sourceLanguages)
+        assertFalse(caps.sourceLanguages.contains("auto"))
+        val builtIn = CloudTranslationProtocol.builtInLanguages(TextTranslationProvider.GOOGLE_FREE)
+        assertNotNull(builtIn)
+        assertTrue(builtIn!!.sourceLanguages.contains("ar"))
+        assertTrue(builtIn.targetLanguages.contains("zh"))
+        assertFalse(builtIn.sourceLanguages.contains("auto"))
+        // The built-in catalog stands in only for the built-in keyless providers.
+        assertNull(CloudTranslationProtocol.builtInLanguages(TextTranslationProvider.GOOGLE))
+        assertNull(CloudTranslationProtocol.builtInLanguages(TextTranslationProvider.LIBRETRANSLATE))
+    }
 }
