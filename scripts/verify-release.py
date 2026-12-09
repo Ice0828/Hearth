@@ -285,7 +285,10 @@ arm64_only_libs = {
 platform = {'liblog.so','libandroid.so','libjnigraphics.so','libm.so','libdl.so','libc.so','libz.so'}
 delivery_signers = None
 unsigned_inputs = 0
-# A single-ABI delivery has no universal variant for Gradle to produce.
+# Gradle emits a universal APK even when a single ABI is selected, but with one
+# ABI there is nothing to split, so it duplicates the filtered APK instead of
+# being a second artifact. With several ABIs the universal build carries every
+# library and is checked on its own.
 architectures = (*abis, 'universal') if len(abis) > 1 else abis
 for flavor, architecture in [(f, a) for f in flavors for a in architectures]:
     flavor_libs = expected_libs | ({"libtranslate_jni.so"} if flavor == "play" else set())

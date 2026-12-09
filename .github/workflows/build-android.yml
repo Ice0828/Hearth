@@ -69,10 +69,14 @@ jobs:
         # Always uploaded, even when verification below fails, so a broken tree
         # still leaves the owner something to inspect. It is an artifact, not a
         # published release; only the tagged dispatch below publishes.
+        #
+        # Named explicitly rather than globbed: with one ABI selected Gradle
+        # still writes a universal APK that is a byte-identical duplicate, and
+        # shipping both would hand the owner two copies of the same 114 MB file.
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: hearth-play-arm64-qa
-          path: app/build/outputs/apk/play/qa/*.apk
+          path: app/build/outputs/apk/play/qa/app-play-arm64-v8a-qa.apk
           if-no-files-found: error
 
       - name: Verify the delivery
@@ -87,7 +91,8 @@ jobs:
           TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
-          apk=$(ls app/build/outputs/apk/play/qa/*.apk)
+          apk=app/build/outputs/apk/play/qa/app-play-arm64-v8a-qa.apk
+          test -f "$apk"
           gh release create "$TAG" "$apk" \
             --title "Hearth $TAG (fork, arm64)" \
             --notes "Personal fork build of ${{ github.ref_name }} at ${{ github.sha }}.
