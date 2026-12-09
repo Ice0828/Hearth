@@ -84,14 +84,28 @@ jobs:
         # runtime to have been rebuilt after any C++ or transcribe.cpp pin change.
         run: python3 scripts/verify-release.py --abis arm64-v8a --flavors play
 
+  publish:
+    needs: build
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # The only job that writes. The build job runs a full Gradle build and stays
+    # read-only, so a compromised dependency there cannot push to the fork.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: hearth-play-arm64-qa
+          path: apk
+
       - name: Publish the release
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag != '' }}
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
-          apk=app/build/outputs/apk/play/qa/app-play-arm64-v8a-qa.apk
+          apk=apk/app-play-arm64-v8a-qa.apk
           test -f "$apk"
           gh release create "$TAG" "$apk" \
             --title "Hearth $TAG (fork, arm64)" \
