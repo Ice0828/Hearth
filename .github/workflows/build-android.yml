@@ -49,8 +49,9 @@ jobs:
       - run: sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
 
       - name: Install aria2 build prerequisites
-        # The runner has autoconf/automake/libtool, but not gettext's autopoint.
-        run: sudo apt-get update && sudo apt-get install -y gettext
+        # The runner has autoconf/automake/libtool. Ubuntu 26.04 splits
+        # autopoint out of gettext, so install both packages explicitly.
+        run: sudo apt-get update && sudo apt-get install -y gettext autopoint
 
       - uses: gradle/actions/setup-gradle@0b6dd653ba04f4f93bf581ec31e66cbd7dcb644d # v4
 
