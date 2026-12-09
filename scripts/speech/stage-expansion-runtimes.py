@@ -58,8 +58,12 @@ model_notice = repo / 'docs/handoff/notices/funasr-model-license-v1.1.txt'
 if model_notice.is_file(): shutil.copy2(model_notice,assets / 'FunASR-Model-License-v1.1.txt')
 cache = (work / 'android-vulkan/cmake/CMakeCache.txt').read_text().splitlines()
 glslc = Path(next(line.split('=',1)[1] for line in cache if line.startswith('Vulkan_GLSLC_EXECUTABLE:')))
+# Read the vendored GGML revision from the tree that was actually compiled rather than
+# restating it here; a hardcoded copy silently goes stale when the pin moves.
+ggml_upstream = (source / 'ggml/UPSTREAM').read_text()
+ggml_revision = re.search(r'^sha:\s+([0-9a-f]{40})\s*$', ggml_upstream, re.MULTILINE).group(1)
 metadata = {'abi':2,'architectures':['arm64-v8a'],'sourceRepo':'https://github.com/handy-computer/transcribe.cpp',
-    'sourceRevision':pin,'vendoredGgmlUpstreamRevision':'d7cb574130e6f01ad25b3289685489200febcd74',
+    'sourceRevision':pin,'vendoredGgmlUpstreamRevision':ggml_revision,
     'adapterSources':snapshots[0],'artifacts':artifacts,'publicExports':sorted(expected_exports),
     'backends':['cohere_asr','cohere_v2','funasr_mlt_nano','voxtral_realtime'],
     'selection':'CPU default never loads GPU plugin; explicit Vulkan verifies primary backend, frontend remains CPU; Voxtral bounded windowed partials',
