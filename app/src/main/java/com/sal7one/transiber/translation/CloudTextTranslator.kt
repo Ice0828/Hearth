@@ -75,8 +75,12 @@ internal class CloudTextTranslator(
     override val directions: Set<TranslationDirection> = languages.sourceLanguages.flatMap { from ->
         languages.targetLanguages.filter { to -> languages.supports(from, to) && from != to }.map { TranslationDirection(from, it) }
     }.toSet()
-    override suspend fun translate(text: String, direction: TranslationDirection): String {
-        val request = CloudTranslationProtocol.translateRequest(connection, text, direction.source, direction.target, languages)
+    override val supportsAutoSource: Boolean get() = connection.provider.autoSource
+    override suspend fun translate(text: String, direction: TranslationDirection): String =
+        execute(CloudTranslationProtocol.translateRequest(connection, text, direction.source, direction.target, languages))
+    override suspend fun translateAuto(text: String, target: String): String =
+        execute(CloudTranslationProtocol.translateAutoRequest(connection, text, target, languages))
+    private suspend fun execute(request: okhttp3.Request): String {
         val raw = transport.execute(request, connection.key)
         val parsed = CloudTranslationProtocol.parseTranslation(connection.provider, raw)
         val translated = if (connection.provider == TextTranslationProvider.GOOGLE)

@@ -30,4 +30,29 @@ class CloudCaptionBridgeTest {
         try { assertTrue(bridge.offer(91,"Где станция?","ru"));assertEquals(91L to "أين المحطة؟",withTimeout(5000){output.await()}) }
         finally {bridge.close();bridge.awaitClosed()}
     }
+
+    @Test fun unknownSourceUsesGoogleFreeAutoDetection() = runBlocking {
+        assumeTrue(ByokPolicy.FEATURE_BYOK)
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            assertEquals("auto", chain.request().url.queryParameter("sl"))
+            assertEquals("en", chain.request().url.queryParameter("tl"))
+            val buffer = okio.Buffer(); chain.request().body!!.writeTo(buffer)
+            assertEquals("q=Bonjour", buffer.readUtf8())
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body("""[[["Hello","Bonjour",null,null,10]],null,"fr",null,null,null,1,[],[["fr"],null,[1],["fr"]]]""".toResponseBody()).build()
+        }.build()
+        val output = CompletableDeferred<Pair<Long, String>>()
+        val bridge = CaptionTranslationBridge(this, "en", open = {
+            CloudTextTranslator(
+                CloudTranslationConnection(TextTranslationProvider.GOOGLE_FREE, TextTranslationProvider.GOOGLE_FREE.defaultEndpoint, ""),
+                CloudTranslationLanguages(mapOf("fr" to "fr"), mapOf("en" to "en")),
+                TranslationHttpTransport(true, client),
+            )
+        }, result = { id, text, _ -> output.complete(id to text) },
+            notice = { if (it != null) output.completeExceptionally(AssertionError(it)) })
+        try {
+            assertTrue(bridge.offer(92, "Bonjour", null))
+            assertEquals(92L to "Hello", withTimeout(5000) { output.await() })
+        } finally { bridge.close(); bridge.awaitClosed() }
+    }
 }

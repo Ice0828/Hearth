@@ -249,4 +249,25 @@ class CloudTranslationProtocolTest {
         assertNull(CloudTranslationProtocol.builtInLanguages(TextTranslationProvider.GOOGLE))
         assertNull(CloudTranslationProtocol.builtInLanguages(TextTranslationProvider.LIBRETRANSLATE))
     }
+
+    @Test fun autoSourceOmitsProviderSourceFieldsAndRejectsCapabilityMismatch() {
+        val caps = CloudTranslationLanguages(mapOf("fr" to "fr", "en" to "en"), mapOf("en" to "en", "ar" to "ar"))
+        val google = CloudTranslationProtocol.translateAutoRequest(connection(TextTranslationProvider.GOOGLE), "Bonjour", "en", caps)
+        assertFalse(JSONObject(body(google)).has("source"))
+        assertEquals("en", JSONObject(body(google)).getString("target"))
+
+        val azure = CloudTranslationProtocol.translateAutoRequest(connection(TextTranslationProvider.AZURE), "Bonjour", "en", caps)
+        assertNull(azure.url.queryParameter("from"))
+
+        val googleFree = CloudTranslationProtocol.translateAutoRequest(
+            connection(TextTranslationProvider.GOOGLE_FREE, key = ""), "Bonjour", "en", caps)
+        assertEquals("auto", googleFree.url.queryParameter("sl"))
+
+        val azureFree = CloudTranslationProtocol.translateAutoRequest(
+            connection(TextTranslationProvider.AZURE_FREE, key = ""), "Bonjour", "en", caps)
+        assertNull(azureFree.url.queryParameter("from"))
+
+        rejects { CloudTranslationProtocol.translateAutoRequest(connection(TextTranslationProvider.DEEPL), "Bonjour", "en", caps) }
+        rejects { CloudTranslationProtocol.translateAutoRequest(connection(TextTranslationProvider.LIBRETRANSLATE), "Bonjour", "en", caps) }
+    }
 }

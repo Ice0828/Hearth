@@ -59,6 +59,28 @@ class CaptionTranslationBridgeTest {
             assertEquals(1, fake.calls)
         } finally { bridge.close(); bridge.awaitClosed() }
     }
+    @Test fun autoCapableTranslatorReceivesUnknownSourceWithoutGuessing() = runBlocking {
+        val output = CompletableDeferred<Pair<String, String>>()
+        val translator = object : CancellableTextTranslator {
+            override val id = "provider-auto"
+            override val directions = emptySet<TranslationDirection>()
+            override val supportsAutoSource = true
+            override suspend fun translate(text: String, direction: TranslationDirection): String =
+                throw AssertionError("Explicit translation was not expected")
+            override suspend fun translateAuto(text: String, target: String): String {
+                output.complete(text to target)
+                return "translated:$text"
+            }
+            override fun cancel() {}
+            override fun close() {}
+        }
+        val bridge = CaptionTranslationBridge(this, "ar", { translator },
+            { _, text, _ -> assertEquals("translated:Bonjour", text) }, { error -> if (error != null) fail(error) })
+        try {
+            assertTrue(bridge.offer(23, "Bonjour", null))
+            assertEquals("Bonjour" to "ar", withTimeout(3000) { output.await() })
+        } finally { bridge.close(); bridge.awaitClosed() }
+    }
     @Test fun broadModelKeepsUnknownSharedScriptsCcAndPreservesExplicitScriptTarget() = runBlocking {
         val calls = CopyOnWriteArrayList<TranslationDirection>()
         val unknown = CompletableDeferred<String>()

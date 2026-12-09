@@ -10,7 +10,10 @@ data class TranslationTiming(val preparationMs: Long, val queueMs: Long, val inf
     val totalMs: Long get() = preparationMs + queueMs + inferenceMs
 }
 
-/** Bounded, final-only second stage. It never blocks ASR, guesses a missing language, or publishes stale work. */
+/**
+ * Bounded, final-only second stage. It never blocks ASR, guesses a missing language, or publishes stale work.
+ * An auto-source provider may detect the missing language itself; local routes still require an explicit source.
+ */
 class CaptionTranslationBridge(
     scope: CoroutineScope,
     private val target: String,
@@ -54,17 +57,21 @@ class CaptionTranslationBridge(
                     val active = checkNotNull(translator)
                     val to = TranslationLanguages.normalize(target)
                     val source = TranslationSourceEvidence.resolve(request.source, request.text, to, active.directions)
-                    check(source != null) {
+                    check(source != null || active.supportsAutoSource) {
                         "Source language is unknown or mixed. Choose the spoken language to enable local translation; CC continues"
                     }
                     if (source == to) { publish(request) { notice(null) }; continue }
                     if (closed.get() || !isActive) break
-                    val direction = TranslationDirection(source, to)
-                    check(direction in active.directions) { "${active.id} does not support $source → $to; CC continues" }
+                    val direction = source?.let {
+                        TranslationDirection(it, to).also { direction ->
+                            check(direction in active.directions) { "${active.id} does not support $it → $to; CC continues" }
+                        }
+                    }
                     if (!isCurrent(request)) continue
                     val startedAt = clock()
-                    publish(request) { progress("Translating ${source} → $to · CC continues") }
-                    val text = active.translate(request.text, direction)
+                    publish(request) { progress("Translating ${source ?: "auto"} → $to · CC continues") }
+                    val text = if (direction == null) active.translateAuto(request.text, to)
+                        else active.translate(request.text, direction)
                     check(text.isNotBlank()) { "${active.id} returned empty translation" }
                     check(clock() - maxOf(request.at, preparedAt) < maxAgeMs) { "Translation arrived too late; this line stays CC only" }
                     if (isActive) publish(request) {

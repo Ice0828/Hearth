@@ -21,20 +21,20 @@ import java.util.Locale
  */
 enum class TextTranslationProvider(
     val id: String, val label: String, val defaultEndpoint: String, val sourceUrl: String,
-    val keyless: Boolean = false,
+    val keyless: Boolean = false, val autoSource: Boolean = false,
 ) {
     GOOGLE("google", "Google Cloud Translation", "https://translation.googleapis.com/language/translate/v2",
-        "https://docs.cloud.google.com/translate/docs/basic/translating-text"),
+        "https://docs.cloud.google.com/translate/docs/basic/translating-text", autoSource = true),
     AZURE("azure", "Microsoft Azure Translator", "https://api.cognitive.microsofttranslator.com",
-        "https://learn.microsoft.com/en-us/azure/ai-services/translator/text-translation/reference/v3/reference"),
+        "https://learn.microsoft.com/en-us/azure/ai-services/translator/text-translation/reference/v3/reference", autoSource = true),
     DEEPL("deepl", "DeepL", "https://api-free.deepl.com/v2",
         "https://developers.deepl.com/api-reference/translate/request-translation"),
     LIBRETRANSLATE("libretranslate", "LibreTranslate", "https://libretranslate.com",
         "https://docs.libretranslate.com/guides/api_usage/"),
     GOOGLE_FREE("google-free", "Google Translate (free)", "https://translate.googleapis.com",
-        "https://translate.googleapis.com/translate_a/single", keyless = true),
+        "https://translate.googleapis.com/translate_a/single", keyless = true, autoSource = true),
     AZURE_FREE("azure-free", "Microsoft Translator (free)", "https://api-edge.cognitive.microsofttranslator.com",
-        "https://learn.microsoft.com/en-us/azure/ai-services/translator/text-translation/reference/v3/reference", keyless = true);
+        "https://learn.microsoft.com/en-us/azure/ai-services/translator/text-translation/reference/v3/reference", keyless = true, autoSource = true);
     companion object { fun fromId(id: String) = entries.firstOrNull { it.id == id } ?: error("Unknown text translation provider: $id") }
 }
 
@@ -99,11 +99,28 @@ object CloudTranslationProtocol {
     }.getOrDefault(false)
 
     fun translateRequest(connection: CloudTranslationConnection, text: String, source: String, target: String,
-                         languages: CloudTranslationLanguages? = null): Request {
+                         languages: CloudTranslationLanguages? = null): Request =
+        buildTranslateRequest(connection, text, source, target, languages)
+
+    /**
+     * Omit the provider's source field so Google/Microsoft detect it from the text.
+     * Google's free endpoint uses `sl=auto`; Microsoft's edge endpoint rejects
+     * `from=auto` and only detects when `from` is absent.
+     */
+    fun translateAutoRequest(connection: CloudTranslationConnection, text: String, target: String,
+                             languages: CloudTranslationLanguages? = null): Request {
+        require(connection.provider.autoSource) { "${connection.provider.label} cannot detect the source language" }
+        return buildTranslateRequest(connection, text, null, target, languages)
+    }
+
+    private fun buildTranslateRequest(connection: CloudTranslationConnection, text: String, source: String?, target: String,
+                                      languages: CloudTranslationLanguages?): Request {
         require(text.isNotBlank() && text.length <= 5000) { "Translation accepts 1–5000 characters" }
-        require(normalize(source) != normalize(target)) { "Choose different source and destination languages" }
-        languages?.requirePair(source, target)
-        val from = languages?.apiSource(source) ?: defaultCode(connection.provider, source, false)
+        if (source != null) {
+            require(normalize(source) != normalize(target)) { "Choose different source and destination languages" }
+            languages?.requirePair(source, target)
+        }
+        val from = source?.let { languages?.apiSource(it) ?: defaultCode(connection.provider, it, false) }
         val to = languages?.apiTarget(target) ?: defaultCode(connection.provider, target, true)
         val url = endpoint(connection)
         // The public LibreTranslate instance requires a key even though its language catalog is public.
@@ -116,11 +133,13 @@ object CloudTranslationProtocol {
         when (connection.provider) {
             TextTranslationProvider.GOOGLE -> {
                 request.url(url)
-                body = JSONObject().put("q", JSONArray().put(text)).put("source", from).put("target", to).put("format", "text").toString()
+                body = JSONObject().put("q", JSONArray().put(text)).put("target", to).put("format", "text")
+                    .apply { if (from != null) put("source", from) }.toString()
             }
             TextTranslationProvider.AZURE -> {
                 request.url(child(url, "translate").newBuilder().addQueryParameter("api-version", "3.0")
-                    .addQueryParameter("from", from).addQueryParameter("to", to).addQueryParameter("textType", "plain").build())
+                    .addQueryParameter("to", to).addQueryParameter("textType", "plain")
+                    .apply { if (from != null) addQueryParameter("from", from) }.build())
                 body = JSONArray().put(JSONObject().put("Text", text)).toString()
             }
             TextTranslationProvider.DEEPL -> {
@@ -138,7 +157,7 @@ object CloudTranslationProtocol {
                 // The text travels in a form body rather than the query string, keeping it out
                 // of server and proxy access logs.
                 request.url(child(url, "translate_a").newBuilder().addPathSegment("single")
-                    .addQueryParameter("client", "gtx").addQueryParameter("sl", from)
+                    .addQueryParameter("client", "gtx").addQueryParameter("sl", from ?: "auto")
                     .addQueryParameter("tl", to).addQueryParameter("dt", "t")
                     .addQueryParameter("strip", "1").addQueryParameter("nonced", "1").build())
                 body = "q=" + URLEncoder.encode(text, "UTF-8").replace("+", "%20")
@@ -149,8 +168,8 @@ object CloudTranslationProtocol {
                 // token endpoint was removed. The body is a bare JSON string array, not the
                 // [{ Text }] shape, and `textType` no longer exists.
                 request.url(EDGE_TRANSLATE_URL.newBuilder()
-                    .addQueryParameter("from", from).addQueryParameter("to", to)
-                    .addQueryParameter("isEnterpriseClient", "false").build())
+                    .addQueryParameter("to", to).addQueryParameter("isEnterpriseClient", "false")
+                    .apply { if (from != null) addQueryParameter("from", from) }.build())
                 body = JSONArray().put(text).toString()
             }
         }
