@@ -50,8 +50,11 @@ them the script expects all four ABIs and both flavors, which this fork does not
 The runtime manifests still have to *cover* the requested ABIs — narrowing says which
 ones to check, not that the others may be missing.
 
-A single-ABI delivery has no `universal` APK for Gradle to produce, so the script skips
-that variant automatically when `--abis` names one ABI.
+Gradle writes a `universal` APK even when `--abis` names one ABI, but with a single ABI
+there is nothing to split, so it is a byte-identical duplicate of the filtered APK. The
+script skips it in that case; with several ABIs the universal build carries every library
+and is checked on its own. The build workflow uploads the filtered APK by name for the
+same reason — globbing `*.apk` would ship two copies of the same file.
 
 ## Native runtime rebuild
 
