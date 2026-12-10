@@ -49,6 +49,21 @@ internal data class SpeechTuning(val maxUtteranceMs: Int, val silenceMs: Int) {
     }
 }
 
+/**
+ * Capture-queue budget for one local speech session, derived from the utterance window.
+ *
+ * The segmenter buffers audio and then blocks the inference lane for a single offline
+ * decode of the whole utterance (`transcribepsy_backend.cpp` and the expansion backend
+ * both do this). Every frame arriving during that decode stays queued, so a budget
+ * smaller than the window overflows by construction. The previous fixed 48000 samples
+ * (3 s) sat below the 4000 ms default window, which is what made "cannot keep up" fire
+ * on a default install rather than on a misconfigured one.
+ *
+ * 16 samples per millisecond is the 16 kHz capture rate. The floor keeps a short window
+ * from shrinking the budget below what the recorder needs between drains.
+ */
+internal fun speechQueueBudgetSamples(maxUtteranceMs: Int): Int = maxOf(48_000, maxUtteranceMs * 16)
+
 /** Stored per model profile; absent means the engine defaults (STANDARD). */
 internal object SpeechTuningStore {
     private val Context.dataStore by preferencesDataStore(name = "speech_window_tuning")

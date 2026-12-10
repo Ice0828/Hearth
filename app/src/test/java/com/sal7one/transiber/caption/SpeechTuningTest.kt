@@ -47,6 +47,26 @@ class SpeechTuningTest {
         assertNull(SpeechTuning.fromPreferences(written, "phonon-2"))
     }
 
+    /**
+     * The capture queue has to hold one whole utterance window, because the segmenter blocks
+     * the inference lane for a single offline decode and every frame arriving during it stays
+     * queued. A budget below the window overflows by construction, which is what made
+     * "cannot keep up" fire on a default install.
+     */
+    @Test fun queueBudgetAlwaysCoversTheUtteranceWindow() {
+        // The default 4000 ms window against the old fixed 3 s budget was the broken case.
+        assertEquals(64_000, speechQueueBudgetSamples(4000))
+        // A short window keeps the floor, so the recorder still has room between drains.
+        assertEquals(48_000, speechQueueBudgetSamples(1200))
+        assertEquals(48_000, speechQueueBudgetSamples(3000))
+        // The largest window the app offers must still fit LiveSpeechProcessor's ceiling.
+        assertEquals(240_000, speechQueueBudgetSamples(15000))
+        SpeechTuning.PRESETS.forEach { preset ->
+            assertTrue("${preset.maxUtteranceMs} ms window needs more than 48000 samples",
+                speechQueueBudgetSamples(preset.maxUtteranceMs) >= preset.maxUtteranceMs * 16)
+        }
+    }
+
     @Test fun corruptOrOutOfRangeStoredValuesFallBackToDefault() {
         val corrupt = prefs("phonon-2.window" to 4005, "phonon-2.silence" to 600)
         assertNull(SpeechTuning.fromPreferences(corrupt, "phonon-2"))
