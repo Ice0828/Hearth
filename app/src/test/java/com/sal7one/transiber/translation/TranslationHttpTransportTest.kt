@@ -27,6 +27,17 @@ class TranslationHttpTransportTest {
             }
         }
     }
+    @Test fun rateLimitStatusIsCarriedSoTheCallerCanRetryAnotherClient() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(302).setBody("<html>302</html>"))
+            TranslationHttpTransport(enabled = true).use { transport ->
+                val failure = runCatching { transport.execute(Request.Builder().url(server.url("/")).build()) }.exceptionOrNull()
+                // The caller retries only Google's rate-limit family, so the code must survive.
+                assertTrue(failure is TranslationHttpStatus)
+                assertEquals(302, (failure as TranslationHttpStatus).code)
+            }
+        }
+    }
     @Test fun redirectsAreNeverFollowedWithCredentials() = runBlocking {
         MockWebServer().use { source -> MockWebServer().use { destination ->
             source.enqueue(MockResponse().setResponseCode(307).setHeader("Location", destination.url("/steal")))

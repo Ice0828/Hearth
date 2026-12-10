@@ -85,6 +85,15 @@ object CloudTranslationProtocol {
      */
     private val EDGE_TRANSLATE_URL: HttpUrl =
         requireNotNull("https://edge.microsoft.com/translate/translatetext".toHttpUrlOrNull())
+    /**
+     * Google's keyless endpoint rate-limits per IP, and the limit is tracked per `client`
+     * parameter rather than per host. `gtx` is the documented free client; `at` is a legacy
+     * one that keeps a separate quota, so trying it after `gtx` is blocked roughly doubles
+     * the per-IP budget. Seven client values were probed on 10 December 2026 and only these
+     * two answered: `mwt`, `tl`, `rpc` and `q` returned 302 and `t` returned 403.
+     */
+    private const val GOOGLE_FREE_CLIENT = "gtx"
+    private const val GOOGLE_FREE_FALLBACK_CLIENT = "at"
     private val codePattern = Regex("[a-zA-Z]{2,3}(?:[-_][a-zA-Z0-9]{2,8})*")
     fun normalize(code: String): String {
         require(codePattern.matches(code)) { "Invalid language code: $code" }
@@ -113,8 +122,29 @@ object CloudTranslationProtocol {
         return buildTranslateRequest(connection, text, null, target, languages)
     }
 
+    /**
+     * Requests to try in order. Only the keyless Google provider has a second one; every
+     * other provider answers from a single endpoint. The caller retries on Google's
+     * rate-limit family and surfaces every failure if all of them fail.
+     */
+    fun translateRequests(connection: CloudTranslationConnection, text: String, source: String, target: String,
+                          languages: CloudTranslationLanguages? = null): List<Request> {
+        val primary = buildTranslateRequest(connection, text, source, target, languages)
+        if (connection.provider != TextTranslationProvider.GOOGLE_FREE) return listOf(primary)
+        return listOf(primary, buildTranslateRequest(connection, text, source, target, languages, GOOGLE_FREE_FALLBACK_CLIENT))
+    }
+
+    fun translateAutoRequests(connection: CloudTranslationConnection, text: String, target: String,
+                              languages: CloudTranslationLanguages? = null): List<Request> {
+        require(connection.provider.autoSource) { "${connection.provider.label} cannot detect the source language" }
+        val primary = buildTranslateRequest(connection, text, null, target, languages)
+        if (connection.provider != TextTranslationProvider.GOOGLE_FREE) return listOf(primary)
+        return listOf(primary, buildTranslateRequest(connection, text, null, target, languages, GOOGLE_FREE_FALLBACK_CLIENT))
+    }
+
     private fun buildTranslateRequest(connection: CloudTranslationConnection, text: String, source: String?, target: String,
-                                      languages: CloudTranslationLanguages?): Request {
+                                      languages: CloudTranslationLanguages?,
+                                      googleFreeClient: String = GOOGLE_FREE_CLIENT): Request {
         require(text.isNotBlank() && text.length <= 5000) { "Translation accepts 1–5000 characters" }
         if (source != null) {
             require(normalize(source) != normalize(target)) { "Choose different source and destination languages" }
@@ -155,9 +185,10 @@ object CloudTranslationProtocol {
                 // Undocumented free endpoint. It answers with a chunked array rather than the
                 // JSON object the paid v2 API returns, and it rejects a JSON body outright.
                 // The text travels in a form body rather than the query string, keeping it out
-                // of server and proxy access logs.
+                // of server and proxy access logs. `client` selects which per-IP quota is spent;
+                // see GOOGLE_FREE_CLIENT for why a second value is kept.
                 request.url(child(url, "translate_a").newBuilder().addPathSegment("single")
-                    .addQueryParameter("client", "gtx").addQueryParameter("sl", from ?: "auto")
+                    .addQueryParameter("client", googleFreeClient).addQueryParameter("sl", from ?: "auto")
                     .addQueryParameter("tl", to).addQueryParameter("dt", "t")
                     .addQueryParameter("strip", "1").addQueryParameter("nonced", "1").build())
                 body = "q=" + URLEncoder.encode(text, "UTF-8").replace("+", "%20")

@@ -231,6 +231,26 @@ class CloudTranslationProtocolTest {
         }
     }
 
+    @Test fun onlyKeylessGoogleHasASecondClientAndItKeepsTheSameWireFormat() {
+        val google = CloudTranslationConnection(TextTranslationProvider.GOOGLE_FREE, TextTranslationProvider.GOOGLE_FREE.defaultEndpoint, "")
+        val requests = CloudTranslationProtocol.translateRequests(google, "a & b", "zh", "en")
+        assertEquals(2, requests.size)
+        assertEquals(listOf("gtx", "at"), requests.map { it.url.queryParameter("client") })
+        // The fallback is the same endpoint and body; only the per-IP quota key differs.
+        for (request in requests) {
+            assertEquals("translate.googleapis.com", request.url.host)
+            assertEquals("/translate_a/single", request.url.encodedPath)
+            assertEquals("q=a%20%26%20b", body(request))
+        }
+        val auto = CloudTranslationProtocol.translateAutoRequests(google, "Bonjour", "en")
+        assertEquals(listOf("gtx", "at"), auto.map { it.url.queryParameter("client") })
+        assertEquals("auto", auto.first().url.queryParameter("sl"))
+        // The paid Google provider has one endpoint and must not gain a second client.
+        val paid = CloudTranslationConnection(TextTranslationProvider.GOOGLE, TextTranslationProvider.GOOGLE.defaultEndpoint, "key")
+        assertEquals(1, CloudTranslationProtocol.translateRequests(paid, "hi", "en", "ar").size)
+        assertEquals(1, CloudTranslationProtocol.translateAutoRequests(paid, "hi", "ar").size)
+    }
+
     @Test fun keylessProvidersParseTheirOwnShapesAndExcludeAutoFromSources() {
         assertEquals("Hello World", CloudTranslationProtocol.parseTranslation(TextTranslationProvider.GOOGLE_FREE,
             """[[["Hello World","你好世界",null,null,10]],null,"zh-CN",null,null,null,1,[],[["zh-CN"],null,[1],["zh-CN"]]]"""))

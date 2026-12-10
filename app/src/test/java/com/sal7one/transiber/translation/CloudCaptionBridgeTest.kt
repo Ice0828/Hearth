@@ -1,5 +1,6 @@
 package com.sal7one.transiber.translation
 
+import com.sal7one.common_jni.speech.TranslationDirection
 import com.sal7one.common_jni.translation.CaptionTranslationBridge
 import com.sal7one.transiber.byok.ByokPolicy
 import kotlinx.coroutines.*
@@ -55,4 +56,69 @@ class CloudCaptionBridgeTest {
             assertEquals(92L to "Hello", withTimeout(5000) { output.await() })
         } finally { bridge.close(); bridge.awaitClosed() }
     }
+
+    /**
+     * Google's keyless endpoint spends a per-IP quota per `client` value. `gtx` is the
+     * documented one; `at` is a legacy client that keeps a separate quota, so a blocked
+     * `gtx` is worth exactly one retry. No provider outside Google is ever substituted.
+     */
+    @Test fun blockedGoogleClientRetriesTheLegacyOneAndSucceeds() = runBlocking {
+        assumeTrue(ByokPolicy.FEATURE_BYOK)
+        val seen = mutableListOf<String?>()
+        val translator = googleFreeTranslator(googleFreeClient { request ->
+            seen += request.url.queryParameter("client")
+            if (request.url.queryParameter("client") == "gtx") 302 else 200
+        })
+        try {
+            assertEquals("Hello", translator.translate("Bonjour", TranslationDirection("fr", "en")))
+            assertEquals(listOf("gtx", "at"), seen)
+        } finally { translator.close() }
+    }
+
+    @Test fun everyGoogleClientBlockedSurfacesBothFailures() = runBlocking {
+        assumeTrue(ByokPolicy.FEATURE_BYOK)
+        val seen = mutableListOf<String?>()
+        val translator = googleFreeTranslator(googleFreeClient { request ->
+            seen += request.url.queryParameter("client")
+            302
+        })
+        try {
+            val message = runCatching { translator.translate("Bonjour", TranslationDirection("fr", "en")) }
+                .exceptionOrNull()?.message.orEmpty()
+            assertTrue("the gtx failure must be surfaced: $message", message.contains("gtx:"))
+            assertTrue("the at failure must be surfaced: $message", message.contains("at:"))
+            assertEquals(listOf("gtx", "at"), seen)
+        } finally { translator.close() }
+    }
+
+    @Test fun aMalformedGoogleRequestIsNotRetriedOnAnotherClient() = runBlocking {
+        assumeTrue(ByokPolicy.FEATURE_BYOK)
+        val seen = mutableListOf<String?>()
+        val translator = googleFreeTranslator(googleFreeClient { request ->
+            seen += request.url.queryParameter("client")
+            400
+        })
+        try {
+            // A 400 is a bad request, not a spent quota. The second client would fail the
+            // same way, so retrying only doubles the wait and hides the real error.
+            assertTrue(runCatching { translator.translate("Bonjour", TranslationDirection("fr", "en")) }
+                .exceptionOrNull()?.message.orEmpty().contains("HTTP 400"))
+            assertEquals(listOf("gtx"), seen)
+        } finally { translator.close() }
+    }
+
+    private fun googleFreeTranslator(client: OkHttpClient) = CloudTextTranslator(
+        CloudTranslationConnection(TextTranslationProvider.GOOGLE_FREE, TextTranslationProvider.GOOGLE_FREE.defaultEndpoint, ""),
+        CloudTranslationLanguages(mapOf("fr" to "fr"), mapOf("en" to "en")),
+        TranslationHttpTransport(true, client))
+
+    private fun googleFreeClient(status: (okhttp3.Request) -> Int): OkHttpClient =
+        OkHttpClient.Builder().addInterceptor { chain ->
+            val code = status(chain.request())
+            val body = if (code == 200)
+                """[[["Hello","Bonjour",null,null,10]],null,"fr",null,null,null,1,[],[["fr"],null,[1],["fr"]]]"""
+            else "<html><head><title>$code</title></head></html>"
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(code).message("x")
+                .body(body.toResponseBody()).build()
+        }.build()
 }

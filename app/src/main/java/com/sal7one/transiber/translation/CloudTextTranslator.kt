@@ -10,7 +10,18 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-/** One cancellable owner per check/turn. No redirects, retries, logging or source-text fallback. */
+/**
+ * A non-2xx answer carrying its status code, so the caller can tell Google's rate-limit
+ * family apart from a malformed request. A redirect or 429 means the per-IP quota for one
+ * `client` value is spent and another may still have some; a 4xx from a bad request would
+ * fail identically on every client and must not be retried.
+ */
+internal class TranslationHttpStatus(val code: Int, message: String) : IllegalStateException(message)
+
+/** Google answers a spent per-IP quota with a redirect to its sorry page, or a bare 429. */
+private val RATE_LIMITED_STATUS = setOf(302, 429)
+
+/** One cancellable owner per check/turn. No redirects, no logging, no source-text fallback. */
 internal class TranslationHttpTransport(
     private val enabled: Boolean = ByokPolicy.FEATURE_BYOK,
     private val client: OkHttpClient = sharedClient,
@@ -46,12 +57,14 @@ internal class TranslationHttpTransport(
                             out.toByteArray()
                         }
                         val text = bytes.toString(Charsets.UTF_8)
-                        check(it.isSuccessful) { "HTTP ${it.code}: ${redact(text, secret)}" }
+                        if (!it.isSuccessful) throw TranslationHttpStatus(it.code, "HTTP ${it.code}: ${redact(text, secret)}")
                         redact(text, secret)
                     }
                     if (continuation.isActive) continuation.resume(value)
                 } catch (e: Exception) {
-                    if (continuation.isActive) continuation.resumeWithException(IllegalStateException(redact(e.message ?: e.toString(), secret), e))
+                    if (continuation.isActive) continuation.resumeWithException(
+                        if (e is TranslationHttpStatus) e
+                        else IllegalStateException(redact(e.message ?: e.toString(), secret), e))
                 } finally { synchronized(calls) { calls -= call } }
             }
         })
@@ -77,16 +90,33 @@ internal class CloudTextTranslator(
     }.toSet()
     override val supportsAutoSource: Boolean get() = connection.provider.autoSource
     override suspend fun translate(text: String, direction: TranslationDirection): String =
-        execute(CloudTranslationProtocol.translateRequest(connection, text, direction.source, direction.target, languages))
+        execute(CloudTranslationProtocol.translateRequests(connection, text, direction.source, direction.target, languages))
     override suspend fun translateAuto(text: String, target: String): String =
-        execute(CloudTranslationProtocol.translateAutoRequest(connection, text, target, languages))
-    private suspend fun execute(request: okhttp3.Request): String {
-        val raw = transport.execute(request, connection.key)
-        val parsed = CloudTranslationProtocol.parseTranslation(connection.provider, raw)
-        val translated = if (connection.provider == TextTranslationProvider.GOOGLE)
-            androidx.core.text.HtmlCompat.fromHtml(parsed, androidx.core.text.HtmlCompat.FROM_HTML_MODE_LEGACY).toString().trim()
-        else parsed
-        return translated.also { check(it.isNotBlank()) { "${connection.provider.label} returned empty translation" } }
+        execute(CloudTranslationProtocol.translateAutoRequests(connection, text, target, languages))
+
+    /**
+     * Try each request in order. Google's keyless endpoint spends a per-IP quota per
+     * `client` value, so a blocked one is worth a second attempt; anything else fails
+     * identically everywhere and is reported as-is. Every failure is surfaced rather than
+     * swallowed, and no provider other than the configured one is ever substituted.
+     */
+    private suspend fun execute(requests: List<okhttp3.Request>): String {
+        val failures = mutableListOf<String>()
+        for ((index, request) in requests.withIndex()) {
+            try {
+                val raw = transport.execute(request, connection.key)
+                val parsed = CloudTranslationProtocol.parseTranslation(connection.provider, raw)
+                val translated = if (connection.provider == TextTranslationProvider.GOOGLE)
+                    androidx.core.text.HtmlCompat.fromHtml(parsed, androidx.core.text.HtmlCompat.FROM_HTML_MODE_LEGACY).toString().trim()
+                else parsed
+                check(translated.isNotBlank()) { "${connection.provider.label} returned empty translation" }
+                return translated
+            } catch (e: Exception) {
+                failures += "${request.url.queryParameter("client") ?: connection.provider.id}: ${e.message}"
+                if (e !is TranslationHttpStatus || e.code !in RATE_LIMITED_STATUS || index == requests.lastIndex) break
+            }
+        }
+        error(failures.joinToString(" | "))
     }
     override fun cancel() = transport.close()
     override fun close() = transport.close()
