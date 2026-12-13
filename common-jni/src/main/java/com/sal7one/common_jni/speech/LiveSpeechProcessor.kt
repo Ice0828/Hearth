@@ -17,6 +17,13 @@ sealed interface SpeechProcessorState {
  * Capture-independent bounded worker. tryAccept copies accepted audio exactly once;
  * false means the stream failed and the capture owner must stop submitting audio.
  * Never silently drops audio or accumulates minutes of lag. Drain final events regularly.
+ *
+ * Utterance backends that decode off the capture lane (TranscribePsy and the
+ * transcribe.cpp utterance families) keep running when the capture queue is full:
+ * the oldest pending frames are discarded and reported, and the decode worker
+ * advances the session clock past them so the newest audio keeps being transcribed.
+ * A fully asynchronous backend also reports its own decode backlog, drops and
+ * real-time factor, which are merged into [snapshot].
  */
 class LiveSpeechProcessor(
     private val session: SpeechSession,
@@ -24,12 +31,11 @@ class LiveSpeechProcessor(
     private val maxQueuedSamples: Int = 16000,
 ) {
     /**
-     * Upper bound is the largest utterance window the app offers (15000 ms) times the
-     * 16 kHz capture rate. The queue has to hold one full window, because the segmenter
-     * blocks this lane for one offline decode and every frame arriving during it stays
-     * queued. A smaller ceiling made overflow unavoidable on a default install.
+     * Upper bound is the largest capture budget the app derives for a 15 s window
+     * plus the 16 s backlog (SpeechTuning scales it from the window).
      */
-    init { require(maxQueuedSamples in 320..240_000) }
+    init { require(maxQueuedSamples in 320..480_000) }
+    private val asynchronousDecode = session.profile.backend in ASYNCHRONOUS_BACKENDS
     private data class Frame(val samples: ShortArray, val offset: Long, val generation: Long, val reset: CompletableDeferred<Unit>? = null)
     private val lock = Any()
     private val queue = Channel<Frame>(Channel.UNLIMITED) // samples bounded under lock, including in-flight work
@@ -46,21 +52,37 @@ class LiveSpeechProcessor(
     private val finals = ArrayDeque<SpeechTranscript>()
     private var inferenceNanos = 0L
     private var processedSamples = 0L
+    /** Samples dropped from the capture queue; the decode side reports its own total. */
+    private var droppedSamples = 0L
+    /** Last decode-side statistics, when the backend decodes on its own worker. */
+    private var nativeBacklog: SpeechBacklog? = null
+    private var lastDecodeError: String? = null
     // Enter try/finally before construction returns. Otherwise Stop/failure can
     // cancel a not-yet-started coroutine and leak its already-loaded native session.
     private val worker = scope.launch(start = CoroutineStart.UNDISPATCHED) {
         try {
+            // Absolute audio position the session has ingested (accepted + skipped).
+            // Frame offsets are absolute, so a gap only means the capture queue
+            // discarded that stretch while this lane was busy.
+            var ingested = 0L
             for (frame in queue) {
                 if (frame.reset != null) {
                     try {
                         session.reset()
+                        ingested = 0
                         synchronized(lock) { resetting = false; signal() }
                         frame.reset.complete(Unit)
                     } catch (e: Throwable) { frame.reset.completeExceptionally(e); throw e }
                     continue
                 }
                 if (synchronized(lock) { frame.generation != generation }) continue
+                if (frame.offset != ingested) {
+                    check(frame.offset > ingested) { "Speech capture timeline moved backwards" }
+                    session.skip(frame.offset - ingested)
+                    ingested = frame.offset
+                }
                 val update = session.accept(frame.samples, frame.offset)
+                ingested += frame.samples.size
                 synchronized(lock) {
                     if (frame.generation == generation) { queued -= frame.samples.size; publish(update) }
                 }
@@ -84,14 +106,36 @@ class LiveSpeechProcessor(
             fail(IllegalArgumentException("Speech capture frame must contain 1..16000 samples")); return false
         }
         if (samples.size > maxQueuedSamples - queued) {
-            fail(IllegalStateException(overloadMessage()))
-            return false
+            // A synchronous backend can only fall behind; that remains a visible
+            // failure. Asynchronous utterance backends degrade: the newest audio wins.
+            if (!asynchronousDecode) {
+                fail(IllegalStateException(overloadMessage()))
+                return false
+            }
+            dropOldestLocked(samples.size)
         }
         val copy = samples.copyOf()
         queued += copy.size
         val offset = submitted; submitted += copy.size
         check(queue.trySend(Frame(copy, offset, generation)).isSuccess)
         true
+    }
+
+    /**
+     * The capture queue never holds a reset marker here: tryAccept is refused
+     * while resetting, and reset sends its marker under the same lock.
+     */
+    private fun dropOldestLocked(incoming: Int) {
+        var overflow = queued + incoming - maxQueuedSamples
+        while (overflow > 0) {
+            val dropped = queue.tryReceive().getOrNull() ?: break
+            check(dropped.reset == null) { "Speech capture queue held a reset marker" }
+            val size = dropped.samples.size
+            queued -= size
+            overflow -= size
+            droppedSamples += size
+        }
+        signal()
     }
 
     /** Discard the old timeline without unloading weights; reset is ordered after in-flight inference. */
@@ -103,6 +147,7 @@ class LiveSpeechProcessor(
             ++generation
             while (queue.tryReceive().isSuccess) { }
             queued = 0; submitted = 0; processedSamples = 0; inferenceNanos = 0
+            nativeBacklog = null
             partial = null; finals.clear()
             signal()
             check(queue.trySend(Frame(shortArrayOf(), 0, generation, done)).isSuccess)
@@ -120,8 +165,18 @@ class LiveSpeechProcessor(
 
     /** Removes only delivered finals. Current partial is a replaceable snapshot. */
     fun snapshot(): SpeechProcessorSnapshot = synchronized(lock) {
-        SpeechProcessorSnapshot(finals.toList(), partial, submitted, processedSamples, queued, inferenceNanos, mutableState.value, changes.value)
-            .also { finals.clear() }
+        val backlog = nativeBacklog
+        val pending = (queued.toLong() + (backlog?.pendingSamples ?: 0)).coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
+        SpeechProcessorSnapshot(
+            finals = finals.toList(), partial = partial, submittedSamples = submitted, processedSamples = processedSamples,
+            pendingSamples = pending, inferenceNanos = inferenceNanos, state = mutableState.value, revision = changes.value,
+            droppedSamples = droppedSamples + (backlog?.droppedSamples ?: 0),
+            decodeFailures = backlog?.decodeFailures ?: 0,
+            lastDecodeError = lastDecodeError ?: backlog?.lastError,
+            decodedSamples = backlog?.decodedSamples ?: 0,
+            decodeInferenceNanos = backlog?.inferenceNanos ?: 0,
+            asyncBacklog = backlog != null,
+        ).also { finals.clear() }
     }
 
     /** Conflated notification, lossless final queue: no polling delay between inference and its consumer. */
@@ -142,7 +197,15 @@ class LiveSpeechProcessor(
     private fun publish(update: SpeechUpdate) {
         if (mutableState.value != SpeechProcessorState.Running) return
         processedSamples = update.acceptedSamples
-        inferenceNanos += update.inferenceNanos
+        val backlog = update.backlog
+        if (backlog != null) {
+            // Async backends report cumulative decode cost and drops; accept() only
+            // measured the enqueue, so never add its wall time to the RTF.
+            nativeBacklog = backlog
+            backlog.lastError?.let { lastDecodeError = it }
+        } else {
+            inferenceNanos += update.inferenceNanos
+        }
         update.transcripts.forEach { text ->
             if (text.isFinal) {
                 partial = null
@@ -150,7 +213,7 @@ class LiveSpeechProcessor(
                 finals.addLast(text)
             } else partial = text
         }
-        if (update.transcripts.isNotEmpty()) signal()
+        if (update.transcripts.isNotEmpty() || backlog != null) signal()
     }
     /**
      * Name the cause, not just the symptom. A queue this size only overflows when one
@@ -174,6 +237,16 @@ class LiveSpeechProcessor(
             queue.cancel(); scope.cancel()
         }
     }
+    private companion object {
+        /**
+         * Backends whose utterance decode runs on a dedicated worker (the
+         * TranscribePsy plugin and the transcribe.cpp utterance families).
+         * Voxtral keeps its synchronous streaming lane.
+         */
+        val ASYNCHRONOUS_BACKENDS = setOf(
+            SpeechBackend.TRANSCRIBEPSY, SpeechBackend.COHERE, SpeechBackend.COHERE_V2, SpeechBackend.FUNASR_MLT,
+        )
+    }
 }
 
 data class SpeechProcessorSnapshot(
@@ -181,7 +254,22 @@ data class SpeechProcessorSnapshot(
     val submittedSamples: Long, val processedSamples: Long, val pendingSamples: Int,
     val inferenceNanos: Long, val state: SpeechProcessorState,
     val revision: Long = 0L,
+    /** Capture-queue drops plus the layout's own backlog drops. */
+    val droppedSamples: Long = 0L,
+    /** Decodes that failed but did not stop the stream (async backends). */
+    val decodeFailures: Long = 0L,
+    val lastDecodeError: String? = null,
+    /** Audio attempted by the async decode worker; zero for synchronous backends. */
+    val decodedSamples: Long = 0L,
+    val decodeInferenceNanos: Long = 0L,
+    /** True when the backend decodes off-thread and reported its own backlog. */
+    val asyncBacklog: Boolean = false,
 ) {
     /** >1 means inference costs more time than the audio duration; queue growth then becomes likely. */
-    val realTimeFactor: Double? get() = if (processedSamples == 0L) null else inferenceNanos / 1e9 / (processedSamples / 16000.0)
+    val realTimeFactor: Double? get() = when {
+        asyncBacklog -> if (decodedSamples > 0 && decodeInferenceNanos > 0)
+            decodeInferenceNanos / 1e9 / (decodedSamples / 16000.0) else null
+        processedSamples == 0L -> null
+        else -> inferenceNanos / 1e9 / (processedSamples / 16000.0)
+    }
 }

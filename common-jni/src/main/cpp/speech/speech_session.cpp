@@ -3,6 +3,7 @@
 #include "expansion/versions.h"
 #include "modern_cpu/versions.h"
 #include "qwen_language.h"
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <dlfcn.h>
@@ -98,7 +99,7 @@ SpeechConfig::SpeechConfig(const std::string& json) {
     } else throw std::invalid_argument("Unknown speech backend: " + backend);
 }
 
-const HearthSpeechBackend& loadBackend(const std::string& id, const std::string& acceleration) {
+const LoadedBackend& loadBackendEx(const std::string& id, const std::string& acceleration) {
     if (acceleration != "cpu" && acceleration != "vulkan" && acceleration != "opencl")
         throw std::invalid_argument("Unsupported speech acceleration: " + acceleration);
     if (acceleration != "cpu" && id != "transcribepsy" &&
@@ -121,10 +122,10 @@ const HearthSpeechBackend& loadBackend(const std::string& id, const std::string&
     static std::mutex gate;
     // Like System.loadLibrary: successful runtimes stay loaded for process life.
     // Avoid unloading ORT/GGML while their thread-local destructors still exist.
-    static std::map<std::string, const HearthSpeechBackend*> loaded;
+    static std::map<std::string, LoadedBackend> loaded;
     std::lock_guard<std::mutex> lock(gate);
     const auto key = id + ":" + acceleration;
-    if (auto it = loaded.find(key); it != loaded.end()) return *it->second;
+    if (auto it = loaded.find(key); it != loaded.end()) return it->second;
     void* library = dlopen(name.c_str(), RTLD_NOW | RTLD_LOCAL);
     if (!library) { const char* e = dlerror(); throw std::runtime_error(e ? e : "dlopen failed without an error string"); }
     const char* symbol = id == "moonshine" ? "hearth_moonshine_backend_v1" :
@@ -143,10 +144,17 @@ const HearthSpeechBackend& loadBackend(const std::string& id, const std::string&
         !api->push || !api->next || !api->finish || !api->reset || !api->last_error || !api->execution_info) {
         dlclose(library); throw std::runtime_error("Speech backend ABI/revision mismatch: " + id);
     }
-    loaded.emplace(key, api);
-    return *api;
+    // Optional sideband symbol; absence means the plugin predates the
+    // asynchronous utterance lane or keeps its synchronous streaming lane.
+    auto stats = reinterpret_cast<HearthSpeechBacklogStatsFn>(dlsym(library, "hearth_speech_backlog_stats_v1"));
+    loaded.emplace(key, LoadedBackend{api, stats});
+    return loaded.at(key);
 }
-SpeechNativeSession::SpeechNativeSession(const HearthSpeechBackend& api, const HearthSpeechConfig& config) : api_(api) {
+const HearthSpeechBackend& loadBackend(const std::string& id, const std::string& acceleration) {
+    return *loadBackendEx(id, acceleration).api;
+}
+SpeechNativeSession::SpeechNativeSession(const HearthSpeechBackend& api, const HearthSpeechConfig& config,
+                                        HearthSpeechBacklogStatsFn stats) : api_(api), stats_(stats) {
     const int code = api_.create(&config, &instance_);
     if (code || !instance_) {
         const std::string error = api_.last_error();
@@ -188,12 +196,42 @@ void SpeechNativeSession::reset() {
     // Reset is an explicit discontinuity and may recover a failed request.
     check(api_.reset(instance_)); accepted_ = 0; ++utterance_; revision_ = 0; finished_ = false; failure_.clear(); lastPartialText_.clear(); lastPartialLanguage_.clear();
 }
+void SpeechNativeSession::skip(int64_t samples) {
+    if (samples < 0 || samples > 16'000'000) throw std::invalid_argument("Invalid skipped sample count");
+    if (samples == 0) return;
+    if (!failure_.empty()) throw std::runtime_error(failure_);
+    if (finished_) throw std::logic_error("Speech input is already finished");
+    if (accepted_ > std::numeric_limits<int64_t>::max() - samples) throw std::overflow_error("Speech sample counter overflow");
+    // The audio was dropped before the backend saw it; advancing the host clock
+    // keeps the next push contiguous without touching the model.
+    accepted_ += samples;
+}
+bool SpeechNativeSession::backlog(HearthSpeechBacklogStats& out) const {
+    if (!stats_) return false;
+    out = {};
+    out.size = sizeof(out);
+    return stats_(instance_, &out) == 0;
+}
 std::string SpeechNativeSession::drain() {
     JsonValue::Array events;
     for (int i = 0; i <= 64; ++i) {
         HearthSpeechResult result{}; result.size = sizeof(result); int available = 0;
         check(api_.next(instance_, &result, &available));
-        if (!available) return JsonUtils::stringify(JsonValue::object({{"events", JsonValue::array(std::move(events))}, {"acceptedSamples", accepted_}}));
+        if (!available) {
+            JsonValue::Object document{{"events", JsonValue::array(std::move(events))}, {"acceptedSamples", accepted_}};
+            // Async utterance backends report their own bounded backlog here.
+            HearthSpeechBacklogStats stats{};
+            if (backlog(stats)) {
+                const std::string error = stats.last_error ? std::string(stats.last_error, std::min<size_t>(std::strlen(stats.last_error), 4096)) : "";
+                document.emplace_back("backlogPendingSamples", std::max<int64_t>(0, stats.pending_samples));
+                document.emplace_back("backlogDroppedSamples", std::max<int64_t>(0, stats.dropped_samples));
+                document.emplace_back("backlogDecodedSamples", std::max<int64_t>(0, stats.decoded_samples));
+                document.emplace_back("backlogInferenceNanos", std::max<int64_t>(0, stats.inference_nanos));
+                document.emplace_back("decodeFailures", std::max<int64_t>(0, stats.decode_failures));
+                document.emplace_back("lastDecodeError", error);
+            }
+            return JsonUtils::stringify(JsonValue::object(std::move(document)));
+        }
         if (i == 64 || result.size != sizeof(result) || !result.text || !result.language || result.audio_end_samples < 0 || result.audio_end_samples > accepted_ + 16000) {
             failure_ = "Invalid or unbounded result from speech backend"; throw std::runtime_error(failure_);
         }

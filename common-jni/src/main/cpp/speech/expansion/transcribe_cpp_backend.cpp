@@ -1,10 +1,12 @@
 #include "../backends/backend_guard.h"
+#include "../async_decode_queue.h"
 #include "versions.h"
 #include "../utterance_segmenter.h"
 #include "transcribe.h"
 #include "transcribe/voxtral_realtime.h"
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cctype>
 #include <deque>
 #include <memory>
@@ -57,7 +59,12 @@ struct Recognizer {
     std::unique_ptr<transcribe_session, SessionDeleter> session;
     UtteranceSegmenter segmenter;
     std::string language, execution;
+    // Backs HearthSpeechBacklogStats::last_error until the next stats call.
+    std::string lastErrorSnapshot;
     struct Text { std::string text, language; bool final; int64_t end; };
+    // The decode worker publishes here; next() drains on the JNI caller thread.
+    std::mutex readyMutex;
+    std::atomic<uint64_t> generation{0};
     std::deque<Text> ready;
     Text current;
     // Voxtral's pinned partial path reprocesses accumulated audio. Endpoint
@@ -69,6 +76,9 @@ struct Recognizer {
     int64_t position = 0;
     size_t maximum, silence;
     bool active = false;
+    // Declared last: its destructor joins the worker before the session above
+    // is freed. Voxtral keeps its synchronous streaming lane (null decoder).
+    std::unique_ptr<UtteranceDecodeQueue> decoder;
     static AudioGateConfig gateConfig(float db) {
         AudioGateConfig c; c.rmsThresholdDb = db; c.minActiveSamples = c.minSilenceSamples = 320;
         c.smoothingAlpha = c.attackAlpha = 1; c.zeroCrossingMax = 1; return c;
@@ -111,6 +121,12 @@ struct Recognizer {
         session.reset(createdSession); check(opened);
         if (!session) throw std::runtime_error("transcribe.cpp returned no session");
         verifyBackend();
+        if (kind != Kind::Voxtral) {
+            // Utterance backends: capture only enqueues; this worker is the
+            // sole caller of transcribe_run (sessions are not thread-safe).
+            decoder = std::make_unique<UtteranceDecodeQueue>(kUtteranceBacklogSamples,
+                [this](const DecodeJob& job) { decode(job); });
+        }
     }
     void verifyBackend() {
         const char* backend = transcribe_model_backend(model.get());
@@ -129,18 +145,35 @@ struct Recognizer {
         // declaration for downstream MT when this port reports no detected language.
         params.language = kind == Kind::Voxtral || language == "auto" ? nullptr : language.c_str(); return params;
     }
-    void capture(bool final, int64_t end) {
+    void publish(bool final, int64_t end, uint64_t tag) {
         if (transcribe_was_truncated(session.get())) throw std::runtime_error("transcribe.cpp output truncated; transcript is incomplete");
-        verifyBackend();
-        if (ready.size() >= 32) throw std::runtime_error("Speech result queue full; drain after every push");
         const char* text = transcribe_full_text(session.get()), *source = transcribe_detected_language(session.get());
+        std::lock_guard<std::mutex> lock(readyMutex);
+        if (tag != generation.load()) return; // reset superseded this timeline
+        if (ready.size() >= 32) throw std::runtime_error("Speech result queue full; drain after every push");
         ready.push_back({text ? text : "", source && *source ? source : language == "auto" ? "" : language, final, end});
     }
-    void decode(const std::vector<float>& audio, int64_t end) {
-        const auto options = runOptions(); check(transcribe_run(session.get(), audio.data(), static_cast<int>(audio.size()), &options));
-        capture(true, end);
+    // Decode-worker thread only for utterance backends.
+    void decode(const DecodeJob& job) {
+        const auto options = runOptions(); check(transcribe_run(session.get(), job.audio.data(), static_cast<int>(job.audio.size()), &options));
+        publish(true, job.end, job.generation);
     }
-    auto consumer() { return [this](const std::vector<float>& audio, int64_t end) { decode(audio, end); }; }
+    auto consumer() {
+        return [this](const std::vector<float>& audio, int64_t end) { decoder->submit(audio, end, generation.load()); };
+    }
+    int backlogStats(HearthSpeechBacklogStats* out) {
+        // Voxtral's streaming lane reports no asynchronous backlog.
+        if (!decoder) return 1;
+        const auto stats = decoder->stats();
+        lastErrorSnapshot = stats.last_error;
+        out->pending_samples = stats.pending_samples;
+        out->dropped_samples = stats.dropped_samples;
+        out->decoded_samples = stats.decoded_samples;
+        out->inference_nanos = stats.inference_nanos;
+        out->decode_failures = stats.decode_failures;
+        out->last_error = lastErrorSnapshot.c_str();
+        return 0;
+    }
     void begin() {
         transcribe_stream_reset(session.get());
         const auto options = runOptions();
@@ -156,12 +189,12 @@ struct Recognizer {
         transcribe_stream_update update; transcribe_stream_update_init(&update);
         check(transcribe_stream_feed(session.get(), audio, static_cast<int>(count), &update));
         windowSamples += count;
-        if (update.result_changed) capture(false, position);
+        if (update.result_changed) publish(false, position, generation.load());
     }
     void endpoint() {
         if (!active) return;
         transcribe_stream_update update; transcribe_stream_update_init(&update);
-        check(transcribe_stream_finalize(session.get(), &update)); capture(true, position);
+        check(transcribe_stream_finalize(session.get(), &update)); publish(true, position, generation.load());
         transcribe_stream_reset(session.get()); active = false; windowSamples = quiet = 0; preroll.clear();
     }
     void consumeFrame(const float* audio, size_t count) {
@@ -189,13 +222,26 @@ struct Recognizer {
         }
     }
     void finish() {
-        if (kind != Kind::Voxtral) { segmenter.finish(consumer()); return; }
+        if (kind != Kind::Voxtral) {
+            segmenter.finish(consumer());
+            // Flush every queued utterance before the host reads the tail.
+            decoder->finishAndWait();
+            return;
+        }
         if (frameCount) { consumeFrame(frame.data(), frameCount); frameCount = 0; }
         endpoint(); preroll.clear();
     }
     void reset() {
+        ++generation;
+        {
+            std::lock_guard<std::mutex> lock(readyMutex);
+            ready.clear(); current = {};
+        }
+        // The model session may only be touched once the worker is idle.
+        if (decoder) { decoder->discardAndWait(); decoder->reopen(); }
+        verifyBackend();
         segmenter.reset(); transcribe_stream_reset(session.get()); gate.reset();
-        frameCount = windowSamples = quiet = 0; position = 0; active = false; preroll.clear(); ready.clear(); current = {};
+        frameCount = windowSamples = quiet = 0; position = 0; active = false; preroll.clear();
     }
 };
 template<Kind K> int create(const HearthSpeechConfig* c, void** out) { return guarded([&] {
@@ -205,12 +251,19 @@ template<Kind K> int create(const HearthSpeechConfig* c, void** out) { return gu
 void destroy(void* p) { delete static_cast<Recognizer*>(p); }
 int push(void* p, const float* a, size_t n) { return guarded([&] { engineError.clear(); static_cast<Recognizer*>(p)->push(a, n); }); }
 int next(void* p, HearthSpeechResult* r, int* available) { return guarded([&] {
-    auto& t = *static_cast<Recognizer*>(p); *available = !t.ready.empty(); if (!*available) return;
+    auto& t = *static_cast<Recognizer*>(p);
+    std::lock_guard<std::mutex> lock(t.readyMutex);
+    *available = !t.ready.empty(); if (!*available) return;
     t.current = std::move(t.ready.front()); t.ready.pop_front();
     *r = {sizeof(*r), t.current.text.c_str(), t.current.language.c_str(), t.current.final ? 1 : 0, t.current.end};
 }); }
 int finish(void* p) { return guarded([&] { engineError.clear(); static_cast<Recognizer*>(p)->finish(); }); }
 int reset(void* p) { return guarded([&] { engineError.clear(); static_cast<Recognizer*>(p)->reset(); }); }
+int backlogStats(void* p, HearthSpeechBacklogStats* out) {
+    if (!p || !out || out->size != sizeof(*out)) return 1;
+    try { return static_cast<Recognizer*>(p)->backlogStats(out); }
+    catch (...) { return 1; }
+}
 const char* execution(void* p) { return static_cast<Recognizer*>(p)->execution.c_str(); }
 const HearthSpeechBackend cohere{HEARTH_SPEECH_ABI_VERSION, sizeof(HearthSpeechBackend), "cohere_asr", HEARTH_TRANSCRIBE_CPP_REVISION,
     create<Kind::Cohere>, destroy, push, next, finish, reset, lastError, execution};
@@ -221,6 +274,9 @@ const HearthSpeechBackend funasr{HEARTH_SPEECH_ABI_VERSION, sizeof(HearthSpeechB
 const HearthSpeechBackend voxtral{HEARTH_SPEECH_ABI_VERSION, sizeof(HearthSpeechBackend), "voxtral_realtime", HEARTH_TRANSCRIBE_CPP_REVISION,
     create<Kind::Voxtral>, destroy, push, next, finish, reset, lastError, execution};
 }
+}
+extern "C" __attribute__((visibility("default"))) int hearth_speech_backlog_stats_v1(void* p, HearthSpeechBacklogStats* out) {
+    return stt::speech::expansion::backlogStats(p, out);
 }
 extern "C" __attribute__((visibility("default"))) const HearthSpeechBackend* hearth_cohere_backend_v1() { return &stt::speech::expansion::cohere; }
 extern "C" __attribute__((visibility("default"))) const HearthSpeechBackend* hearth_cohere_v2_backend_v1() { return &stt::speech::expansion::cohereV2; }

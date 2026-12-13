@@ -193,4 +193,21 @@ data class SpeechTranscript(
     /** Position in the captured audio. This is not a word-alignment timestamp. */
     val audioEndSamples: Long,
 )
-data class SpeechUpdate(val transcripts: List<SpeechTranscript>, val acceptedSamples: Long, val inferenceNanos: Long)
+/**
+ * Decode-side backlog reported by an asynchronous utterance backend. Absent for
+ * backends that decode synchronously inside accept().
+ */
+data class SpeechBacklog(
+    val pendingSamples: Long = 0,
+    val droppedSamples: Long = 0,
+    val decodedSamples: Long = 0,
+    val inferenceNanos: Long = 0,
+    val decodeFailures: Long = 0,
+    val lastError: String? = null,
+)
+data class SpeechUpdate(
+    val transcripts: List<SpeechTranscript>,
+    val acceptedSamples: Long,
+    val inferenceNanos: Long,
+    val backlog: SpeechBacklog? = null,
+)

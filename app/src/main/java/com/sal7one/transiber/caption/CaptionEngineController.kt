@@ -803,6 +803,7 @@ class CaptionEngineController(
         resetOpportunistic()
         pollJob = scope.launch {
             var localRevision = -1L
+            var reportedDecodeFailures = 0L
             while (isActive) {
                 val config = currentConfig
                 val speech = localSpeech
@@ -833,9 +834,21 @@ class CaptionEngineController(
                     }
                     val text = local.partial?.text.orEmpty()
                     if (text.isNotBlank() || local.finals.isNotEmpty()) lastActivityMs = System.currentTimeMillis()
+                    if (local.decodeFailures > reportedDecodeFailures) {
+                        reportedDecodeFailures = local.decodeFailures
+                        Log.w(TAG, "Local speech decode failed ${local.decodeFailures} time(s); stream continues: " +
+                            (local.lastDecodeError ?: "unknown error"))
+                    }
                     val metrics = String.format(java.util.Locale.ROOT, "Audio queue %.1fs · compute/audio %s",
                         local.pendingSamples / 16000.0,
-                        local.realTimeFactor?.let { String.format(java.util.Locale.ROOT, "%.2f×", it) } ?: "measuring…")
+                        local.realTimeFactor?.let { String.format(java.util.Locale.ROOT, "%.2f×", it) } ?: "measuring…").let { base ->
+                        val dropped = local.droppedSamples / 16000.0
+                        when {
+                            local.decodeFailures > 0 -> base + String.format(java.util.Locale.ROOT, " · dropped %.1fs · decode errors %d", dropped, local.decodeFailures)
+                            dropped >= 0.05 -> base + String.format(java.util.Locale.ROOT, " · dropped %.1fs", dropped)
+                            else -> base
+                        }
+                    }
                     _state.update { it.copy(partial = if (config.showPartial) text else "", partialTranslation = null,
                         partialRole = primaryTextRole(),
                         localSpeechMetrics = metrics) }
