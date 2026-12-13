@@ -13,6 +13,310 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.*
 
 class DesktopScreenReadingTest {
+    @Test fun savedObsCropScalesDuringWatchAndPublishedLinesUseFullFrameCoordinates() = runBlocking {
+        val source = MutableStateFlow(BufferedImage(100, 100, BufferedImage.TYPE_INT_RGB))
+        val observedCrops = java.util.concurrent.ConcurrentLinkedQueue<Pair<Int, Int>>()
+        val line = PageText(OcrRegion(OcrRect(3, 4, 10, 8), 1f), "cropped text")
+        val crop = assertNotNull(RelativeReadingArea.fromPixels(OcrRect(25, 65, 50, 20), 100, 100))
+        val reading = DesktopReadingController(noPipeline(), MutableStateFlow(PipelineConfig()), this) {
+            object : PageOcrReader {
+                override fun recognize(pixels: IntArray, width: Int, height: Int, progress: PageOcrProgress): List<PageText> {
+                    observedCrops += width to height
+                    return listOf(line).also(progress::recognized)
+                }
+                override fun cancel() = Unit
+                override fun close() = Unit
+            }
+        }
+        val service = DesktopScreenReadingController(reading, this, { error("Local capture used for OBS") })
+        try {
+            service.startSource("Game", Path.of("models"), false, "paddle-latin", "en", { source.value }, {}, crop)
+            val original = withTimeout(5_000) { service.state.first { it.completedFrames > 0 } }
+            assertEquals(mapOf(OcrRect(28, 69, 10, 8) to "cropped text"), original.presented?.translations)
+
+            source.value = BufferedImage(200, 200, BufferedImage.TYPE_INT_RGB)
+            val resized = withTimeout(5_000) { service.state.first { it.presented?.image?.width == 200 } }
+            assertEquals(mapOf(OcrRect(53, 134, 10, 8) to "cropped text"), resized.presented?.translations)
+            assertEquals(listOf(50 to 20, 100 to 40), observedCrops.toList())
+            assertEquals(OcrRect(50, 130, 100, 40), frameReadingArea(source.value, crop))
+        } finally {
+            service.close()
+            reading.close()
+        }
+    }
+
+    @Test fun liveSourcePublishesStableBoxWhileDiscardingChangedNeighbour() = runBlocking {
+        val calls = AtomicInteger()
+        val closed = AtomicInteger()
+        val left = PageText(OcrRegion(OcrRect(5, 5, 35, 20), 1f), "steady")
+        val right = PageText(OcrRegion(OcrRect(55, 5, 35, 20), 1f), "moved")
+        val reading = DesktopReadingController(noPipeline(), MutableStateFlow(PipelineConfig()), this) {
+            object : PageOcrReader {
+                override fun recognize(pixels: IntArray, width: Int, height: Int, progress: PageOcrProgress): List<PageText> =
+                    listOf(left, right).also(progress::recognized)
+                override fun cancel() = Unit
+                override fun close() = Unit
+            }
+        }
+        val service = DesktopScreenReadingController(reading, this, { error("Local capture used for OBS") })
+        try {
+            service.startSource("Capture", Path.of("models"), false, "paddle-latin", "en", {
+                frame(0).apply {
+                    val changed = calls.incrementAndGet() % 2 == 0
+                    createGraphics().run {
+                        color = if (changed) java.awt.Color(110, 110, 110) else java.awt.Color(55, 55, 55)
+                        fillRect(0, 0, 50, 100)
+                        color = java.awt.Color.WHITE
+                        // A white glyph pattern remains in place while its own background changes.
+                        for (x in listOf(8, 15, 22, 29)) fillRect(x, 9, 3, 12)
+                        if (changed) fillRect(50, 0, 50, 100)
+                        dispose()
+                    }
+                }
+            }, { closed.incrementAndGet() })
+            val published = withTimeout(5_000) { service.state.first { it.completedFrames > 0 } }
+            assertEquals(mapOf(left.region.bounds to "steady"), published.presented?.translations)
+            assertEquals("Capture", published.sourceName)
+            service.pause()
+            assertNull(service.state.value.presented)
+        } finally {
+            service.close()
+            reading.close()
+        }
+        assertEquals(1, closed.get())
+    }
+
+    @Test fun stableTranslationStaysVisibleWhileItsReplacementIsPending() = runBlocking {
+        val left = OcrRegion(OcrRect(5, 5, 30, 20), 1f)
+        val right = OcrRegion(OcrRect(55, 5, 30, 20), 1f)
+        val passes = AtomicInteger()
+        val secondFrame = java.util.concurrent.atomic.AtomicBoolean()
+        val pendingStarted = CompletableDeferred<Unit>()
+        val pendingResult = MutableStateFlow(PipelineSnapshot("pending", PipelineStatus.RUNNING))
+        val pipeline = object : PipelineService {
+            override fun capabilities() = emptyList<EngineDescriptor>()
+            override fun start(request: PipelineRequest): PipelineSession {
+                val text = (request.input as PipelineInput.Text).text
+                val result = if (text == "new second") pendingResult.also { pendingStarted.complete(Unit) }
+                    else MutableStateFlow(PipelineSnapshot("complete", PipelineStatus.COMPLETED,
+                        segments = listOf(CaptionSegment("1", text, "translated $text"))))
+                return object : PipelineSession {
+                    override val id = result.value.id
+                    override val state = result.asStateFlow()
+                    override val events = MutableSharedFlow<PipelineEvent>().asSharedFlow()
+                    override suspend fun cancel() = Unit
+                }
+            }
+        }
+        val reading = DesktopReadingController(pipeline,
+            MutableStateFlow(PipelineConfig(translation = EngineSelection("translator"))), this) {
+            object : PageOcrReader {
+                override fun recognize(pixels: IntArray, width: Int, height: Int, progress: PageOcrProgress): List<PageText> {
+                    val changed = passes.incrementAndGet() > 1
+                    return listOf(PageText(left, if (changed) "new first" else "first"),
+                        PageText(right, if (changed) "new second" else "second")).also(progress::recognized)
+                }
+                override fun cancel() = Unit
+                override fun close() = Unit
+            }
+        }
+        val service = DesktopScreenReadingController(reading, this, { error("Wrong capture source") })
+        try {
+            service.startSource("Capture", Path.of("models"), true, "paddle-latin", "en", {
+                frame(0).apply {
+                    if (secondFrame.get()) createGraphics().run {
+                        color = java.awt.Color.WHITE
+                        fillRect(0, 0, 50, 100)
+                        dispose()
+                    }
+                }
+            }, {})
+            withTimeout(5_000) { service.state.first { it.completedFrames == 1 } }
+            secondFrame.set(true)
+            withTimeout(5_000) { pendingStarted.await() }
+            val partial = withTimeout(5_000) {
+                service.state.first { it.presented?.translations?.get(left.bounds) == "translated new first" }
+            }
+            assertEquals("translated second", partial.presented?.translations?.get(right.bounds))
+            pendingResult.value = PipelineSnapshot("pending", PipelineStatus.COMPLETED,
+                segments = listOf(CaptionSegment("2", "new second", "translated new second")))
+            withTimeout(5_000) { service.state.first { it.presented?.translations?.get(right.bounds) == "translated new second" } }
+            Unit
+        } finally {
+            service.close()
+            reading.close()
+        }
+    }
+
+    @Test fun cachedLineBypassesColdWorkAndAnObsoleteQueuedLineNeverStarts() = runBlocking {
+        val initial = OcrRegion(OcrRect(5, 72, 22, 17), 1f)
+        val cold = OcrRegion(OcrRect(5, 8, 20, 16), 1f)
+        val replaced = OcrRegion(OcrRect(35, 31, 24, 18), 1f)
+        val repeated = OcrRegion(OcrRect(70, 63, 22, 16), 1f)
+        val phase = AtomicInteger()
+        val latestCaptures = AtomicInteger()
+        val starts = java.util.concurrent.ConcurrentLinkedQueue<String>()
+        val coldStarted = CompletableDeferred<Unit>()
+        val latestSeen = CompletableDeferred<Unit>()
+        val coldResult = MutableStateFlow(PipelineSnapshot("cold", PipelineStatus.RUNNING))
+        fun complete(input: String) = PipelineSnapshot(input, PipelineStatus.COMPLETED,
+            segments = listOf(CaptionSegment("1", input, "translated $input")))
+        val pipeline = object : PipelineService {
+            override fun capabilities() = emptyList<EngineDescriptor>()
+            override fun start(request: PipelineRequest): PipelineSession {
+                val input = (request.input as PipelineInput.Text).text
+                starts += input
+                val result = if (input == "cold") coldResult.also { coldStarted.complete(Unit) }
+                    else MutableStateFlow(complete(input))
+                return object : PipelineSession {
+                    override val id = input
+                    override val state = result.asStateFlow()
+                    override val events = MutableSharedFlow<PipelineEvent>().asSharedFlow()
+                    override suspend fun cancel() = Unit
+                }
+            }
+        }
+        val reading = DesktopReadingController(pipeline,
+            MutableStateFlow(PipelineConfig(translation = EngineSelection("translator"))), this) {
+            object : PageOcrReader {
+                override fun recognize(pixels: IntArray, width: Int, height: Int, progress: PageOcrProgress): List<PageText> =
+                    when (pixels[0] and 255) {
+                        0 -> listOf(PageText(initial, "repeated"))
+                        85 -> listOf(PageText(cold, "cold"), PageText(replaced, "gone"), PageText(repeated, "repeated"))
+                        else -> listOf(PageText(cold, "cold"), PageText(replaced, "replacement"), PageText(repeated, "repeated"))
+                    }.also(progress::recognized)
+                override fun cancel() = Unit
+                override fun close() = Unit
+            }
+        }
+        val service = DesktopScreenReadingController(reading, this, { error("Wrong capture source") })
+        try {
+            service.startSource("Capture", Path.of("models"), true, "paddle-latin", "en", {
+                val now = phase.get()
+                frame(if (now == 0) 0 else 0x555555).apply {
+                    if (now == 2) {
+                        setRGB(0, 0, 0xaaaaaa)
+                        createGraphics().run {
+                            color = java.awt.Color.WHITE
+                            fillRect(replaced.bounds.x, replaced.bounds.y, replaced.bounds.width, replaced.bounds.height)
+                            dispose()
+                        }
+                        if (latestCaptures.incrementAndGet() == 2) latestSeen.complete(Unit)
+                    }
+                }
+            }, {})
+            withTimeout(5_000) { service.state.first { it.completedFrames == 1 } }
+            phase.set(1)
+            withTimeout(5_000) { coldStarted.await() }
+            withTimeout(5_000) { service.state.first { it.presented?.translations?.get(repeated.bounds) == "translated repeated" } }
+            assertEquals(listOf("repeated", "cold"), starts.toList())
+
+            phase.set(2)
+            withTimeout(5_000) { latestSeen.await() }
+            coldResult.value = complete("cold")
+            withTimeout(5_000) { service.state.first { it.presented?.translations?.get(replaced.bounds) == "translated replacement" } }
+            assertEquals(listOf("repeated", "cold", "replacement"), starts.toList())
+        } finally {
+            service.close()
+            reading.close()
+        }
+    }
+
+    @Test fun firstColdTranslationWaitsForFreshPixelsIfInitialOcrOutlivesItsFrame() = runBlocking {
+        val bounds = OcrRegion(OcrRect(10, 25, 50, 18), 1f)
+        val source = MutableStateFlow(frame(0))
+        val readingStarted = CompletableDeferred<Unit>()
+        val finishFirst = CountDownLatch(1)
+        val starts = java.util.concurrent.ConcurrentLinkedQueue<String>()
+        val pipeline = object : PipelineService {
+            override fun capabilities() = emptyList<EngineDescriptor>()
+            override fun start(request: PipelineRequest): PipelineSession {
+                val input = (request.input as PipelineInput.Text).text
+                starts += input
+                return object : PipelineSession {
+                    override val id = input
+                    override val state = MutableStateFlow(PipelineSnapshot(input, PipelineStatus.COMPLETED,
+                        segments = listOf(CaptionSegment("1", input, "translated $input"))))
+                    override val events = MutableSharedFlow<PipelineEvent>().asSharedFlow()
+                    override suspend fun cancel() = Unit
+                }
+            }
+        }
+        val reading = DesktopReadingController(pipeline,
+            MutableStateFlow(PipelineConfig(translation = EngineSelection("translator"))), this) {
+            object : PageOcrReader {
+                override fun recognize(pixels: IntArray, width: Int, height: Int, progress: PageOcrProgress): List<PageText> {
+                    val text = if ((pixels[0] and 255) == 0) {
+                        readingStarted.complete(Unit)
+                        check(finishFirst.await(5, TimeUnit.SECONDS))
+                        "obsolete"
+                    } else "current"
+                    return listOf(PageText(bounds, text)).also(progress::recognized)
+                }
+                override fun cancel() { finishFirst.countDown() }
+                override fun close() = Unit
+            }
+        }
+        val service = DesktopScreenReadingController(reading, this, { error("Wrong capture source") })
+        try {
+            service.startSource("Capture", Path.of("models"), true, "paddle-latin", "en", { source.value }, {})
+            withTimeout(5_000) { readingStarted.await() }
+            source.value = frame(0xffffff)
+            finishFirst.countDown()
+            withTimeout(5_000) { service.state.first { it.presented?.translations?.get(bounds.bounds) == "translated current" } }
+            assertEquals(listOf("current"), starts.toList())
+        } finally {
+            finishFirst.countDown()
+            service.close()
+            reading.close()
+        }
+    }
+
+    @Test fun aMissedRegionCannotFollowItsBackgroundDuringAGradualFade() = runBlocking {
+        val stable = PageText(OcrRegion(OcrRect(5, 5, 35, 20), 1f), "stable")
+        val fading = PageText(OcrRegion(OcrRect(55, 5, 35, 20), 1f), "fading")
+        val fade = AtomicInteger()
+        val reading = DesktopReadingController(noPipeline(), MutableStateFlow(PipelineConfig()), this) {
+            object : PageOcrReader {
+                override fun recognize(pixels: IntArray, width: Int, height: Int, progress: PageOcrProgress): List<PageText> {
+                    val visible = if ((pixels[60 * width] and 0xffffff) == 0) listOf(stable, fading) else listOf(stable)
+                    progress.recognized(visible)
+                    return visible
+                }
+                override fun cancel() = Unit
+                override fun close() = Unit
+            }
+        }
+        val service = DesktopScreenReadingController(reading, this, { error("Wrong capture source") })
+        try {
+            service.startSource("Capture", Path.of("models"), false, "paddle-latin", "en", {
+                val step = fade.get()
+                frame(0).apply {
+                    createGraphics().run {
+                        val gray = 20 * step
+                        color = java.awt.Color(gray, gray, gray)
+                        fillRect(50, 0, 50, 50)
+                        val marker = 80 * step
+                        color = java.awt.Color(marker, marker, marker)
+                        fillRect(0, 50, 30, 30)
+                        dispose()
+                    }
+                }
+            }, {})
+            val initial = withTimeout(5_000) { service.state.first { it.completedFrames == 1 } }
+            assertEquals(2, initial.presented?.text?.size)
+            fade.set(1)
+            val firstStep = withTimeout(5_000) { service.state.first { it.completedFrames == 2 } }
+            assertEquals(2, firstStep.presented?.text?.size, "One modest change may be compression or lighting")
+            fade.set(2)
+            val secondStep = withTimeout(5_000) { service.state.first { it.completedFrames == 3 } }
+            assertEquals(listOf(stable), secondStep.presented?.text, "The faded text must still be compared with its original OCR frame")
+        } finally {
+            service.close()
+            reading.close()
+        }
+    }
+
     @Test fun changedPageDuringInferenceIsDiscardedAndTheNextFrameUsesTheResidentReader() = runBlocking {
         val captures=AtomicInteger();val passes=AtomicInteger();val opened=AtomicInteger()
         val reader=reader {passes.incrementAndGet()}

@@ -9,12 +9,15 @@ if not __debug__:
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--build-type", choices=["qa", "release"], default="qa")
+parser.add_argument("--arm64-only", action="store_true", help="Verify both ARM64 QA APKs")
 parser.add_argument("--allow-unsigned-for-signing", action="store_true",
                     help="Release-only internal pre-sign checks; unsigned APKs are NOT installable delivery artifacts")
 parser.add_argument("--abis", help="Comma-separated subset of the ABIs this delivery ships; default is every ABI the repo builds")
 parser.add_argument("--flavors", help="Comma-separated subset of product flavors; default is play,foss")
 args = parser.parse_args()
 build_type = args.build_type
+if args.arm64_only and build_type != "qa":
+    parser.error("--arm64-only applies only to QA builds")
 if args.allow_unsigned_for_signing and build_type != "release":
     parser.error("--allow-unsigned-for-signing applies only to internal Release signing preparation")
 
@@ -288,8 +291,11 @@ unsigned_inputs = 0
 # Gradle emits a universal APK even when a single ABI is selected, but with one
 # ABI there is nothing to split, so it duplicates the filtered APK instead of
 # being a second artifact. With several ABIs the universal build carries every
-# library and is checked on its own.
-architectures = (*abis, 'universal') if len(abis) > 1 else abis
+# library and is checked on its own. An ARM64-only delivery has exactly one ABI.
+if args.arm64_only:
+    architectures = ('arm64-v8a',)
+else:
+    architectures = (*abis, 'universal') if len(abis) > 1 else abis
 for flavor, architecture in [(f, a) for f in flavors for a in architectures]:
     flavor_libs = expected_libs | ({"libtranslate_jni.so"} if flavor == "play" else set())
     apk = root/f'app/build/outputs/apk/{flavor}/{build_type}/app-{flavor}-{architecture}-{build_type}.apk'

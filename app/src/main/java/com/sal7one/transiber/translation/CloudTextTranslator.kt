@@ -2,6 +2,7 @@ package com.sal7one.transiber.translation
 
 import com.sal7one.common_jni.speech.TranslationDirection
 import com.sal7one.common_jni.translation.CancellableTextTranslator
+import com.sal7one.common_jni.translation.EmptyTranslationOutputException
 import com.sal7one.transiber.byok.ByokPolicy
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.*
@@ -90,9 +91,16 @@ internal class CloudTextTranslator(
     }.toSet()
     override val supportsAutoSource: Boolean get() = connection.provider.autoSource
     override suspend fun translate(text: String, direction: TranslationDirection): String =
-        execute(CloudTranslationProtocol.translateRequests(connection, text, direction.source, direction.target, languages))
+        translateTexts(listOf(text), direction).single().also {
+            if (it.isBlank()) throw EmptyTranslationOutputException("${connection.provider.label} returned empty translation")
+        }
     override suspend fun translateAuto(text: String, target: String): String =
-        execute(CloudTranslationProtocol.translateAutoRequests(connection, text, target, languages))
+        execute(CloudTranslationProtocol.translateAutoRequests(connection, text, target, languages), 1).single().also {
+            if (it.isBlank()) throw EmptyTranslationOutputException("${connection.provider.label} returned empty translation")
+        }
+
+    suspend fun translateTexts(texts: List<String>, direction: TranslationDirection): List<String> =
+        execute(CloudTranslationProtocol.translateTextRequests(connection, texts, direction.source, direction.target, languages), texts.size)
 
     /**
      * Try each request in order. Google's keyless endpoint spends a per-IP quota per
@@ -100,17 +108,15 @@ internal class CloudTextTranslator(
      * identically everywhere and is reported as-is. Every failure is surfaced rather than
      * swallowed, and no provider other than the configured one is ever substituted.
      */
-    private suspend fun execute(requests: List<okhttp3.Request>): String {
+    private suspend fun execute(requests: List<okhttp3.Request>, expected: Int): List<String> {
         val failures = mutableListOf<String>()
         for ((index, request) in requests.withIndex()) {
             try {
                 val raw = transport.execute(request, connection.key)
-                val parsed = CloudTranslationProtocol.parseTranslation(connection.provider, raw)
-                val translated = if (connection.provider == TextTranslationProvider.GOOGLE)
-                    androidx.core.text.HtmlCompat.fromHtml(parsed, androidx.core.text.HtmlCompat.FROM_HTML_MODE_LEGACY).toString().trim()
-                else parsed
-                check(translated.isNotBlank()) { "${connection.provider.label} returned empty translation" }
-                return translated
+                val parsed = CloudTranslationProtocol.parseTranslationTexts(connection.provider, raw, expected)
+                return if (connection.provider == TextTranslationProvider.GOOGLE) parsed.map {
+                    androidx.core.text.HtmlCompat.fromHtml(it, androidx.core.text.HtmlCompat.FROM_HTML_MODE_LEGACY).toString().trim()
+                } else parsed
             } catch (e: Exception) {
                 failures += "${request.url.queryParameter("client") ?: connection.provider.id}: ${e.message}"
                 if (e !is TranslationHttpStatus || e.code !in RATE_LIMITED_STATUS || index == requests.lastIndex) break

@@ -62,17 +62,27 @@ internal class DesktopReadingController(
         return readImage(image, state.value.crop ?: OcrRect(0,0,image.width,image.height), directory, translate, profileId, sourceLanguage)
     }
     /** Screen frames use the same resident reader and translator as imported pages. No frame queue is retained. */
-    fun readFrame(image: BufferedImage, directory: Path, translate: Boolean, profileId: String?=null, sourceLanguage: String="ja"): Job? {
+    fun readFrame(
+        image: BufferedImage, directory: Path, translate: Boolean, profileId: String? = null,
+        sourceLanguage: String = "ja", area: OcrRect = OcrRect(0, 0, image.width, image.height),
+        name: String = "Selected screen region",
+        regionStillVisible: (suspend (OcrRect) -> Boolean)? = null,
+    ): Job? {
         require(image.width in 1..2048 && image.height in 1..2048) { "Screen frame exceeds the 2048-pixel OCR bound" }
-        return readImage(image, OcrRect(0,0,image.width,image.height), directory, translate, profileId, sourceLanguage, "Selected screen region")
+        require(area.x >= 0 && area.y >= 0 && area.width > 0 && area.height > 0 &&
+            area.right <= image.width && area.bottom <= image.height) { "The reading area must fit the frame" }
+        return readImage(image, area, directory, translate, profileId, sourceLanguage, name, regionStillVisible)
     }
     private fun readImage(image: BufferedImage, area: OcrRect, directory: Path, translate: Boolean, profileId: String?,
-        sourceLanguage: String, name: String?=null): Job? {
+        sourceLanguage: String, name: String?=null, regionStillVisible: (suspend (OcrRect) -> Boolean)? = null): Job? {
         require(sourceLanguage in readingModelLanguages(profileId)) { "The selected reader does not support $sourceLanguage" }
         val settings=config.value.copy(sourceLanguage=sourceLanguage,speech=null,voice=null)
         return replace { token ->
-            if(name != null) mutable.value=DesktopReadingState(image=image,name=name,busy=true)
-            mutable.update {it.copy(busy=true,phase="Loading manga models…",regions=emptyList(),text=emptyList(),translations=emptyMap(),error=null,ocrElapsedMs=null)}
+            if (name != null) {
+                val crop = area.takeUnless { it == OcrRect(0, 0, image.width, image.height) }
+                mutable.value = DesktopReadingState(image = image, name = name, crop = crop, busy = true)
+            }
+            mutable.update {it.copy(busy=true,phase="Preparing OCR models…",regions=emptyList(),text=emptyList(),translations=emptyMap(),error=null,ocrElapsedMs=null)}
             if(readerPath!=directory || readerProfile!=profileId || reader==null) {
                 releaseReader()
                 withContext(Dispatchers.IO+NonCancellable) {
@@ -88,24 +98,35 @@ internal class DesktopReadingController(
                 val pending=Channel<PageText>(64)
                 val queued=HashSet<Pair<OcrRect,String>>()
                 val work=currentCoroutineContext()
+                fun hasText(state: DesktopReadingState, item: PageText) =
+                    state.text.any { it.region.bounds == item.region.bounds && it.text == item.text }
+                fun publishTranslation(item: PageText, output: String) {
+                    mutable.update { state ->
+                        if (epoch.get() != token || !hasText(state, item)) state
+                        else state.copy(translations = state.translations + (item.region.bounds to output))
+                    }
+                }
                 val translation=launch {
                     if(!translate)return@launch
                     check(settings.translation!=null) {"Choose a translation engine in Settings first"}
                     for(item in pending) {
+                        if (epoch.get() != token || !hasText(mutable.value, item)) continue
                         val key=TranslationKey(settings,item.text)
-                        val cached=translationCache[key]
+                        val cached = synchronized(translationCache) { translationCache[key] }
                         if(cached!=null) {
-                            if(epoch.get()==token) mutable.update {it.copy(translations=it.translations+(item.region.bounds to cached))}
+                            publishTranslation(item, cached)
                             continue
                         }
+                        if (regionStillVisible?.invoke(item.region.bounds) == false ||
+                            epoch.get() != token || !hasText(mutable.value, item)) continue
                         val session=pipeline.start(PipelineRequest(PipelineInput.Text(item.text),settings))
                         try {
                             val result=session.state.first {it.terminal}
                             check(result.status==PipelineStatus.COMPLETED) {result.error ?: "Page translation ${result.status.name.lowercase()}"}
                             val text=result.translatedText.trim()
                             check(text.isNotBlank()) {"Translation engine returned empty text for: ${item.text}"}
-                            translationCache[key]=text
-                            if(epoch.get()==token)mutable.update {it.copy(translations=it.translations+(item.region.bounds to text))}
+                            synchronized(translationCache) { translationCache[key] = text }
+                            publishTranslation(item, text)
                         } finally {withContext(NonCancellable) {session.cancel()}}
                     }
                 }
@@ -130,12 +151,22 @@ internal class DesktopReadingController(
                                 if(!isCurrent())return
                                 val page=text.map {it.copy(region=it.region.page())}
                                 check(page.sumOf {it.text.length.toLong()}<=3000) {"Page exceeds 3,000 characters. Draw a smaller area; recognized regions are preserved."}
-                                mutable.update {it.copy(text=page,phase="Read ${page.size} of ${it.regions.size} regions")}
+                                val currentText = page.associate { it.region.bounds to it.text }
+                                mutable.update { state ->
+                                    val previousText = state.text.associate { it.region.bounds to it.text }
+                                    val retained = state.translations.filterKeys { bounds ->
+                                        currentText[bounds]?.let { it == previousText[bounds] } == true
+                                    }
+                                    state.copy(text = page, translations = retained, phase = "Read ${page.size} of ${state.regions.size} regions")
+                                }
                                 // Cleanup republishes the complete list with new paints. Only new
                                 // transcripts need translation; every paint still reaches the UI.
                                 if(translate) page.forEach {item ->
-                                    if(queued.add(item.region.bounds to item.text))
-                                        check(pending.trySend(item).isSuccess) {"Page translation queue is full"}
+                                    if (queued.add(item.region.bounds to item.text)) {
+                                        val cached = synchronized(translationCache) { translationCache[TranslationKey(settings, item.text)] }
+                                        if (cached != null) publishTranslation(item, cached)
+                                        else check(pending.trySend(item).isSuccess) { "Page translation queue is full" }
+                                    }
                                 }
                             }
                         })

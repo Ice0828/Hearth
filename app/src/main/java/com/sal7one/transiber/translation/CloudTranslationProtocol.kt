@@ -35,6 +35,13 @@ enum class TextTranslationProvider(
         "https://translate.googleapis.com/translate_a/single", keyless = true, autoSource = true),
     AZURE_FREE("azure-free", "Microsoft Translator (free)", "https://api-edge.cognitive.microsofttranslator.com",
         "https://learn.microsoft.com/en-us/azure/ai-services/translator/text-translation/reference/v3/reference", keyless = true, autoSource = true);
+
+    /**
+     * The keyless Google endpoint takes one form-encoded `q` and answers with that text's
+     * sentence chunks, and the free Microsoft edge shape has only been probed with one
+     * string, so batch requests stay with the documented paid providers.
+     */
+    internal val supportsTextBatch get() = this != LIBRETRANSLATE && this != GOOGLE_FREE && this != AZURE_FREE
     companion object { fun fromId(id: String) = entries.firstOrNull { it.id == id } ?: error("Unknown text translation provider: $id") }
 }
 
@@ -109,7 +116,7 @@ object CloudTranslationProtocol {
 
     fun translateRequest(connection: CloudTranslationConnection, text: String, source: String, target: String,
                          languages: CloudTranslationLanguages? = null): Request =
-        buildTranslateRequest(connection, text, source, target, languages)
+        translateTextRequest(connection, listOf(text), source, target, languages)
 
     /**
      * Omit the provider's source field so Google/Microsoft detect it from the text.
@@ -119,7 +126,7 @@ object CloudTranslationProtocol {
     fun translateAutoRequest(connection: CloudTranslationConnection, text: String, target: String,
                              languages: CloudTranslationLanguages? = null): Request {
         require(connection.provider.autoSource) { "${connection.provider.label} cannot detect the source language" }
-        return buildTranslateRequest(connection, text, null, target, languages)
+        return translateTextRequest(connection, listOf(text), null, target, languages)
     }
 
     /**
@@ -128,24 +135,29 @@ object CloudTranslationProtocol {
      * rate-limit family and surfaces every failure if all of them fail.
      */
     fun translateRequests(connection: CloudTranslationConnection, text: String, source: String, target: String,
-                          languages: CloudTranslationLanguages? = null): List<Request> {
-        val primary = buildTranslateRequest(connection, text, source, target, languages)
+                          languages: CloudTranslationLanguages? = null): List<Request> =
+        translateTextRequests(connection, listOf(text), source, target, languages)
+
+    internal fun translateTextRequests(connection: CloudTranslationConnection, texts: List<String>, source: String?,
+                                       target: String, languages: CloudTranslationLanguages? = null): List<Request> {
+        val primary = translateTextRequest(connection, texts, source, target, languages)
         if (connection.provider != TextTranslationProvider.GOOGLE_FREE) return listOf(primary)
-        return listOf(primary, buildTranslateRequest(connection, text, source, target, languages, GOOGLE_FREE_FALLBACK_CLIENT))
+        return listOf(primary, translateTextRequest(connection, texts, source, target, languages, GOOGLE_FREE_FALLBACK_CLIENT))
     }
 
     fun translateAutoRequests(connection: CloudTranslationConnection, text: String, target: String,
                               languages: CloudTranslationLanguages? = null): List<Request> {
         require(connection.provider.autoSource) { "${connection.provider.label} cannot detect the source language" }
-        val primary = buildTranslateRequest(connection, text, null, target, languages)
-        if (connection.provider != TextTranslationProvider.GOOGLE_FREE) return listOf(primary)
-        return listOf(primary, buildTranslateRequest(connection, text, null, target, languages, GOOGLE_FREE_FALLBACK_CLIENT))
+        return translateTextRequests(connection, listOf(text), null, target, languages)
     }
 
-    private fun buildTranslateRequest(connection: CloudTranslationConnection, text: String, source: String?, target: String,
-                                      languages: CloudTranslationLanguages?,
+    internal fun translateTextRequest(connection: CloudTranslationConnection, texts: List<String>, source: String?, target: String,
+                                      languages: CloudTranslationLanguages? = null,
                                       googleFreeClient: String = GOOGLE_FREE_CLIENT): Request {
-        require(text.isNotBlank() && text.length <= 5000) { "Translation accepts 1–5000 characters" }
+        require(texts.size in 1..8 && texts.all { it.isNotBlank() } && texts.sumOf { it.length.toLong() } <= 5000) {
+            "Translation accepts 1–8 texts and up to 5,000 characters"
+        }
+        require(texts.size == 1 || connection.provider.supportsTextBatch) { "This connection only accepts one text at a time" }
         if (source != null) {
             require(normalize(source) != normalize(target)) { "Choose different source and destination languages" }
             languages?.requirePair(source, target)
@@ -163,22 +175,22 @@ object CloudTranslationProtocol {
         when (connection.provider) {
             TextTranslationProvider.GOOGLE -> {
                 request.url(url)
-                body = JSONObject().put("q", JSONArray().put(text)).put("target", to).put("format", "text")
+                body = JSONObject().put("q", JSONArray(texts)).put("target", to).put("format", "text")
                     .apply { if (from != null) put("source", from) }.toString()
             }
             TextTranslationProvider.AZURE -> {
                 request.url(child(url, "translate").newBuilder().addQueryParameter("api-version", "3.0")
                     .addQueryParameter("to", to).addQueryParameter("textType", "plain")
                     .apply { if (from != null) addQueryParameter("from", from) }.build())
-                body = JSONArray().put(JSONObject().put("Text", text)).toString()
+                body = JSONArray(texts.map { JSONObject().put("Text", it) }).toString()
             }
             TextTranslationProvider.DEEPL -> {
                 request.url(child(url, "translate"))
-                body = JSONObject().put("text", JSONArray().put(text)).put("source_lang", from).put("target_lang", to).toString()
+                body = JSONObject().put("text", JSONArray(texts)).put("source_lang", from).put("target_lang", to).toString()
             }
             TextTranslationProvider.LIBRETRANSLATE -> {
                 request.url(child(url, "translate"))
-                body = JSONObject().put("q", text).put("source", from).put("target", to).put("format", "text")
+                body = JSONObject().put("q", texts.single()).put("source", from).put("target", to).put("format", "text")
                     .apply { if (connection.key.isNotBlank()) put("api_key", connection.key.trim()) }.toString()
             }
             TextTranslationProvider.GOOGLE_FREE -> {
@@ -191,7 +203,7 @@ object CloudTranslationProtocol {
                     .addQueryParameter("client", googleFreeClient).addQueryParameter("sl", from ?: "auto")
                     .addQueryParameter("tl", to).addQueryParameter("dt", "t")
                     .addQueryParameter("strip", "1").addQueryParameter("nonced", "1").build())
-                body = "q=" + URLEncoder.encode(text, "UTF-8").replace("+", "%20")
+                body = "q=" + URLEncoder.encode(texts.single(), "UTF-8").replace("+", "%20")
                 type = formType
             }
             TextTranslationProvider.AZURE_FREE -> {
@@ -201,7 +213,7 @@ object CloudTranslationProtocol {
                 request.url(EDGE_TRANSLATE_URL.newBuilder()
                     .addQueryParameter("to", to).addQueryParameter("isEnterpriseClient", "false")
                     .apply { if (from != null) addQueryParameter("from", from) }.build())
-                body = JSONArray().put(text).toString()
+                body = JSONArray(texts).toString()
             }
         }
         return request.post(body.toRequestBody(type)).build()
@@ -225,25 +237,37 @@ object CloudTranslationProtocol {
     }
 
     /** Google returned entities are left untouched; Android consumer may decode them once, for Google only. */
-    fun parseTranslation(provider: TextTranslationProvider, body: String): String = parse(provider, listOf(body)) {
-        val text = when (provider) {
-            TextTranslationProvider.GOOGLE -> single(JSONObject(body).getJSONObject("data").getJSONArray("translations")).strictString("translatedText")
-            TextTranslationProvider.AZURE -> single(single(JSONArray(body)).getJSONArray("translations")).strictString("text")
-            TextTranslationProvider.DEEPL -> single(JSONObject(body).getJSONArray("translations")).strictString("text")
-            TextTranslationProvider.LIBRETRANSLATE -> JSONObject(body).strictString("translatedText")
+    fun parseTranslation(provider: TextTranslationProvider, body: String): String =
+        parseTranslationTexts(provider, body, 1, requireText = true).single()
+
+    internal fun parseTranslationTexts(provider: TextTranslationProvider, body: String, expected: Int, requireText: Boolean = false): List<String> = parse(provider, listOf(body)) {
+        require(expected in 1..8)
+        fun ordered(array: JSONArray, text: (JSONObject) -> String): List<String> {
+            require(array.length() == expected) { "Expected $expected translation results, got ${array.length()}" }
+            return List(expected) { text(array.getJSONObject(it)) }
+        }
+        val translations = when (provider) {
+            TextTranslationProvider.GOOGLE -> ordered(JSONObject(body).getJSONObject("data").getJSONArray("translations")) { it.strictString("translatedText") }
+            TextTranslationProvider.AZURE -> ordered(JSONArray(body)) { single(it.getJSONArray("translations")).strictString("text") }
+            TextTranslationProvider.DEEPL -> ordered(JSONObject(body).getJSONArray("translations")) { it.strictString("text") }
+            TextTranslationProvider.LIBRETRANSLATE -> {
+                require(expected == 1)
+                listOf(JSONObject(body).strictString("translatedText"))
+            }
             TextTranslationProvider.GOOGLE_FREE -> {
                 // [[["Hello","你好",null,null,10]],null,"zh-CN",...] — sentence chunks, not one string.
+                require(expected == 1) { "This connection only accepts one text at a time" }
                 val chunks = JSONArray(body).getJSONArray(0)
                 require(chunks.length() in 1..1000) { "Empty or oversized Google chunk list" }
-                (0 until chunks.length()).mapNotNull { index ->
+                listOf((0 until chunks.length()).mapNotNull { index ->
                     val chunk = chunks.opt(index) as? JSONArray ?: return@mapNotNull null
                     chunk.opt(0) as? String
-                }.joinToString("").also { require(it.isNotBlank()) { "Empty translated text" } }
+                }.joinToString(""))
             }
-            TextTranslationProvider.AZURE_FREE -> single(single(JSONArray(body)).getJSONArray("translations")).strictString("text")
+            TextTranslationProvider.AZURE_FREE -> ordered(JSONArray(body)) { single(it.getJSONArray("translations")).strictString("text") }
         }
-        require(text.isNotBlank()) { "Empty translated text" }
-        text
+        require(!requireText || translations.all { it.isNotBlank() }) { "Empty translated text" }
+        translations
     }
 
     fun parseLanguages(provider: TextTranslationProvider, bodies: List<String>): CloudTranslationLanguages = parse(provider, bodies) {

@@ -89,6 +89,8 @@ internal object OcrPageTranslation {
         lines: List<OcrLine>, current: () -> Boolean,
         translate: suspend (String) -> String, publish: (List<TranslatedOcrBox>) -> Unit,
         cached: (String) -> String? = { null },
+        translateBatch: (suspend (List<String>) -> List<String>)? = null,
+        lineIsCurrent: (OcrLine) -> Boolean = { true },
     ) {
         check(lines.size <= 64 && lines.sumOf { it.text.length.toLong() } <= 3000) {
             "Page exceeds 64 text boxes or 3,000 characters. Draw a smaller area; original text is preserved."
@@ -96,12 +98,37 @@ internal object OcrPageTranslation {
         if (!current()) return
         // Publish every known box before starting any slow new inference. Geometry is
         // always from this capture, even when its words came from an earlier page.
-        val results = lines.map { line -> cached(line.text)?.takeIf { it.isNotBlank() }?.let { TranslatedOcrBox(line, it) } }.toMutableList()
+        val results = lines.map { line ->
+            cached(line.text)?.takeIf { it.isNotBlank() && lineIsCurrent(line) }?.let { TranslatedOcrBox(line, it) }
+        }.toMutableList()
         val failures = mutableListOf<Pair<String, Exception>>()
         if (results.any { it != null } && current()) publish(results.filterNotNull())
+        if (translateBatch != null) {
+            val unique = lines.indices.filter { results[it] == null }.groupBy { OcrTranslationCache.key(lines[it].text) }
+            for (candidates in unique.values.chunked(8)) {
+                if (!current()) return
+                val group = candidates.map { indexes -> indexes.filter { lineIsCurrent(lines[it]) } }.filter { it.isNotEmpty() }
+                if (group.isEmpty()) continue
+                val input = group.map { lines[it.first()].text }
+                val output = translateBatch(input)
+                if (!current()) return
+                check(output.size == group.size) { "Translation returned ${output.size} results for ${group.size} text boxes" }
+                var changed = false
+                output.forEachIndexed { index, text ->
+                    if (text.isBlank()) failures += input[index] to EmptyTranslationOutputException("The provider returned no text for this box")
+                    else {
+                        group[index].forEach { results[it] = TranslatedOcrBox(lines[it], text) }
+                        changed = true
+                    }
+                }
+                if (changed) publish(results.filterNotNull())
+            }
+            if (failures.isNotEmpty() && current()) throw IncompleteOcrTranslationException(failures)
+            return
+        }
         for ((index, line) in lines.withIndex()) {
             if (!current()) return
-            if (results[index] != null) continue
+            if (results[index] != null || !lineIsCurrent(line)) continue
             val translated = try {
                 cached(line.text)?.takeIf { it.isNotBlank() } ?: translate(line.text)
             } catch (error: EmptyTranslationOutputException) {
