@@ -55,6 +55,22 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@0b6dd653ba04f4f93bf581ec31e66cbd7dcb644d # v4
 
+      - name: Install the fork QA signing key
+        # CI must sign with the same key as local builds, or the published QA APK
+        # cannot be updated by a local one. The keystore comes from a repository
+        # secret (this fork is public), never from the checkout. Nothing prints it.
+        env:
+          HEARTH_QA_KEYSTORE_BASE64: ${{ secrets.HEARTH_QA_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [ -z "${HEARTH_QA_KEYSTORE_BASE64}" ]; then
+            echo "::error::HEARTH_QA_KEYSTORE_BASE64 is empty; refusing to build a QA APK with a different signing key"
+            exit 1
+          fi
+          mkdir -p ~/.android
+          printf '%s' "${HEARTH_QA_KEYSTORE_BASE64}" | base64 -d > ~/.android/hearth-qa.keystore
+          chmod 600 ~/.android/hearth-qa.keystore
+
       - name: Test and build the arm64 play QA APK
         # One ABI filter for the whole invocation: the test task and the assemble
         # must agree on which native libraries exist.

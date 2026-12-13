@@ -36,10 +36,23 @@ android {
   jniLibs.srcDir(files(layout.buildDirectory.dir("generated/aria2/jniLibs")).builtBy(stageAria2Runtime))
   assets.srcDir(files(layout.buildDirectory.dir("generated/aria2/assets")).builtBy(stageAria2Runtime))
  }
+ // Local and CI QA APKs must share one signing key so either can update the other.
+ // The keystore lives outside the repository (CI materialises it from a secret). A
+ // missing file fails when the QA APK is signed; it never falls back to the debug key.
+ val qaKeystore = System.getenv("HEARTH_QA_KEYSTORE")
+  ?: "${System.getProperty("user.home")}/.android/hearth-qa.keystore"
+ signingConfigs {
+  create("hearthQa") {
+   storeFile = file(qaKeystore)
+   storePassword = System.getenv("HEARTH_QA_STORE_PASSWORD") ?: "android"
+   keyAlias = System.getenv("HEARTH_QA_KEY_ALIAS") ?: "androiddebugkey"
+   keyPassword = System.getenv("HEARTH_QA_KEY_PASSWORD") ?: "android"
+  }
+ }
  buildTypes {
   debug { applicationIdSuffix = ".debug" }
   release { isMinifyEnabled = true; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro") }
-  create("qa") { initWith(getByName("release")); applicationIdSuffix = ".qa"; signingConfig = signingConfigs.getByName("debug"); matchingFallbacks += "release" }
+  create("qa") { initWith(getByName("release")); applicationIdSuffix = ".qa"; signingConfig = signingConfigs.getByName("hearthQa"); matchingFallbacks += "release" }
  }
  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
  buildFeatures { compose = true; buildConfig = true }

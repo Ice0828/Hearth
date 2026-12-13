@@ -21,6 +21,11 @@ if args.arm64_only and build_type != "qa":
 if args.allow_unsigned_for_signing and build_type != "release":
     parser.error("--allow-unsigned-for-signing applies only to internal Release signing preparation")
 
+# The fork's QA key. Local and CI QA APKs must share it, or an installed build
+# cannot be updated by the other. Keep in sync with docs/installing-qa.md and the
+# HEARTH_QA_KEYSTORE_BASE64 Actions secret.
+FORK_QA_CERT_SHA256 = '75e8178e83d83da094a3df807cd1128a1356176526d83e8d83eb43ec2cb8e76d'
+
 
 def selection(name: str, known: tuple[str, ...]) -> tuple[str, ...]:
     """Narrow a check to what was actually built. A narrower delivery is verified against
@@ -306,6 +311,9 @@ for flavor, architecture in [(f, a) for f in flavors for a in architectures]:
         signers = verify_delivery(apk, aapt, apksigner, expected_identity, args.allow_unsigned_for_signing)
     except ValueError as error:
         raise SystemExit(f'{apk.name}: {error}') from error
+    if build_type == 'qa' and signers != {FORK_QA_CERT_SHA256}:
+        raise SystemExit(f'{apk.name}: QA signer {sorted(signers or ())} is not the fork QA certificate '
+                         f'{FORK_QA_CERT_SHA256}; local and CI builds must share one signing key')
     if signers is None:
         unsigned_inputs += 1
     elif delivery_signers is None:

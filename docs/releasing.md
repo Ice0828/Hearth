@@ -15,9 +15,10 @@ and cannot install or execute downloaded local models.
 
 Both flavors use the same application ID within a build type, so they replace one
 another rather than installing side by side. Do not uninstall to switch if you need
-to retain app-private history, keys and models. Both QA artifacts use `.qa` and debug
-signing. Different computers may have different debug keys, so their QA APKs may not
-upgrade each other. Debug builds use `.debug`; release uses the base ID.
+to retain app-private history, keys and models. Both QA artifacts use `.qa` and the
+fork's dedicated QA key (`~/.android/hearth-qa.keystore`), so local and CI QA APKs
+upgrade each other; a build from a machine holding a different key will not. Debug
+builds use `.debug`; release uses the base ID.
 
 ## Before publishing
 

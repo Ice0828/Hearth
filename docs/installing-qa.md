@@ -10,9 +10,9 @@ Play enables model downloads and cloud or self-hosted providers. FOSS has no
 network permissions. TVs use cloud speech and translation with installed system
 voices, so FOSS cannot provide cloud speech or translation on a TV.
 
-These are release-optimized QA builds for sideloading, signed with Hearth's
-existing QA debug certificate. They require Android 9 or later. Device audio
-capture requires Android 10 or later.
+These are release-optimized QA builds for sideloading, signed with the fork's QA
+certificate. They require Android 9 or later. Device audio capture requires
+Android 10 or later.
 
 ## Update an existing installation
 
@@ -32,5 +32,5 @@ APK against the row for its exact filename using `sha256sum <file.apk>` on Linux
 `shasum -a 256 <file.apk>` on macOS or `Get-FileHash <file.apk> -Algorithm SHA256`
 in PowerShell.
 
-The published QA signing certificate SHA-256 is
-`7a9256582e2627e5b715ef2648373e52d62c512127f40b2aff3ccbcc787d5792`.
+The fork's published QA signing certificate SHA-256 is
+`75e8178e83d83da094a3df807cd1128a1356176526d83e8d83eb43ec2cb8e76d`.

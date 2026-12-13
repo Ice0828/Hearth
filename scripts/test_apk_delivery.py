@@ -6,6 +6,9 @@ from unittest.mock import Mock
 from apk_delivery import ApkIdentity, configured_identity, parse_identity, signature_verdict, verify_delivery
 
 
+# Opaque 64-hex fixture for signature-parser tests: upstream's published QA
+# certificate, not this fork's delivery key. The fork's key is asserted in
+# scripts/verify-release.py.
 CERTIFICATE = "7a9256582e2627e5b715ef2648373e52d62c512127f40b2aff3ccbcc787d5792"
 SIGNED = "Verifies\nVerified using v2 scheme (APK Signature Scheme v2): true\nSigner #1 certificate SHA-256 digest: " + CERTIFICATE + "\n"
 UNSIGNED = "DOES NOT VERIFY\nERROR: Missing META-INF/MANIFEST.MF\n"
