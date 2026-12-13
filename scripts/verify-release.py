@@ -453,8 +453,9 @@ for flavor, architecture in [(f, a) for f in flavors for a in architectures]:
                 if file.name.startswith('libhearth_transcribepsy_') or file.name == 'libhearth_whisper_vulkan.so':
                     symbols = subprocess.check_output([readelf, '--dyn-syms', '-W', file], text=True)
                     exports = [line.split()[-1] for line in symbols.splitlines() if re.search(r'\b(?:GLOBAL|WEAK)\s+DEFAULT\s+\d+\s+', line)]
-                    expected_export = 'hearth_speech_backend_v1' if file.name.startswith('libhearth_transcribepsy_') else 'hearth_whisper_vulkan_api_v1'
-                    assert exports == [expected_export], (file.name, exports)
+                    expected_exports = (['hearth_speech_backend_v1', 'hearth_speech_backlog_stats_v1']
+                                        if file.name.startswith('libhearth_transcribepsy_') else ['hearth_whisper_vulkan_api_v1'])
+                    assert sorted(exports) == sorted(expected_exports), (file.name, exports)
             else:
                 assert not needed & {'libvulkan.so', 'libOpenCL.so'}, f'{name}: CPU load must not probe GPU drivers'
             if file.name == 'libcommon_jni.so':

@@ -5,14 +5,14 @@
   ],
   "adapterSources": {
     "common-jni/src/main/cpp/common/opencl_loader.h": "4d137be9b471f1953127ab0bef3b295eca2fb26a88bce4aca747fbc0e52d34d1",
-    "common-jni/src/main/cpp/speech/backend_abi.h": "1abbaf5e7530ea8b1a5e5e89b471c51bdd5e9618d71c7a419ac8d42e1faed788",
+    "common-jni/src/main/cpp/speech/backend_abi.h": "82ab7efb0340374e1f0fe62c9a454cc5af3b834444295562a77242df89dca66d",
     "common-jni/src/main/cpp/speech/backend_versions.h": "8fe03eb13fd17c5aff10e975aa955770fa669434854fda2ad2da4485d7733dec",
     "common-jni/src/main/cpp/speech/backends/backend_guard.h": "271f1d9d135b73835664614a67b3e0c676aa7aec992311986cb173a266172cbe",
-    "common-jni/src/main/cpp/speech/backends/exports.map": "546cdb327cca1d7b93e99fbb82304445637236c2a70ccf1e714b5e094289c4b5",
-    "common-jni/src/main/cpp/speech/backends/nemotron_backend.cpp": "072fbd0d138f387ee90a39c36949a0124f99a5b8e22898ecb13a7ce00cff8636",
+    "common-jni/src/main/cpp/speech/backends/exports.map": "47a67cb6808a0e5394784e064aa44b5b94dd782185cf816a6ba9df4923b7ea61",
+    "common-jni/src/main/cpp/speech/backends/nemotron_backend.cpp": "48902cad9f407f9505a93aec70ba75802c598f955bc336b7a547f9717424d5bc",
     "common-jni/src/main/cpp/speech/backends/qwen_backend.cpp": "ec6318c49aee5eb17736aff4ba55614b8ac466404aadde8117fe3ab15155e058",
     "common-jni/src/main/cpp/speech/backends/qwen_exports.map": "08631a07b5281380aae15cdd5ccec2c24e67e2bed745c0aa11dcb1487733b370",
-    "common-jni/src/main/cpp/speech/backends/transcribepsy_backend.cpp": "836c534e3bc33c30429bdeef9e81fc52b5d73dd84b8e7bed3c02823b7861293c",
+    "common-jni/src/main/cpp/speech/backends/transcribepsy_backend.cpp": "fd6e4e625b5d756e7b418769cf4a6cd5cc50afc611b24c6bc126efb3f9088e94",
     "common-jni/src/main/cpp/speech/backends/vosk_backend.cpp": "1160120138f3625e3f44e5ef003658b7536f4aa43552d6c0ff73af25e0c44ff0",
     "common-jni/src/main/cpp/speech/endpoint_budget.h": "08a23fa6da64c5d3aebf8afc92c9104a4ff53c67bd64b0a3f7e3cad6393f8201",
     "common-jni/src/main/cpp/speech/qwen_language.h": "1edb8df4c41adf9015227aa38c74652f9357dc6794c8ab58e37ae332dfd616b7",
@@ -37,8 +37,8 @@
     {
       "abi": "arm64-v8a",
       "file": "libhearth_transcribepsy_opencl.so",
-      "bytes": 3618424,
-      "sha256": "c5e9ac6be275e090a97f98132664d249f2df7577772781a5d82d10be7e36d0c6",
+      "bytes": 3630248,
+      "sha256": "b6cecdb9ae596c1db5efda6a3680db3d6a5b3b40f075baba51ef6950449b2f71",
       "minPageAlignment": 16384,
       "dependencies": [
         "liblog.so",
@@ -49,13 +49,13 @@
         "libc.so"
       ],
       "acceleration": "opencl",
-      "sourceSetSha256": "6e3f13febf242686dde6ac1bcc2056e67967def5f246c136774ef1a0711e55f5"
+      "sourceSetSha256": "dd05752c7d10b583326b4ebdf660070978c1c29d57bb57bd909d7d938a7fd761"
     },
     {
       "abi": "arm64-v8a",
       "file": "libhearth_transcribepsy_vulkan.so",
-      "bytes": 24487216,
-      "sha256": "b314193865c743ac09c108a249fa81e45b2c1b4b8ddb1c710f6b248e4d1a9ff5",
+      "bytes": 44087656,
+      "sha256": "a0d281d2beebbc3156f5ea995124a3cef187311871897199fb532e5ac80f8954",
       "minPageAlignment": 16384,
       "dependencies": [
         "liblog.so",
@@ -67,7 +67,7 @@
         "libc.so"
       ],
       "acceleration": "vulkan",
-      "sourceSetSha256": "6e3f13febf242686dde6ac1bcc2056e67967def5f246c136774ef1a0711e55f5"
+      "sourceSetSha256": "dd05752c7d10b583326b4ebdf660070978c1c29d57bb57bd909d7d938a7fd761"
     }
   ],
   "dependencies": {
@@ -77,7 +77,7 @@
   },
   "selection": "Explicit opt-in; CPU default does not load GPU plugins; reject CPU fallback; mel remains CPU",
   "shaderCompiler": {
-    "sha256": "8f00047f9343034a116838056ee950893055769399a0019b1648f2e01ce4930c",
-    "version": "shaderc v2022.3 ndk-r27-rc1\nspirv-tools v2022.4 ndk-r27-rc1\nglslang ndk-r27-rc1\n\nTarget: SPIR-V 1.0"
+    "sha256": "d842644e2b7c972517ae54e38ef9ba7079a0f5e63b0d3b636bf9fb8ac06e14ba",
+    "version": "2026.4\n1:1.4.363.0\n1:1.4.363.0\n\nTarget: SPIR-V 1.0"
   }
 }

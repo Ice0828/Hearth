@@ -10,7 +10,7 @@
       "sourceRevision": "673ade451c9cba9c893fb0e606872d9dc44f21e3",
       "adapterSources": {
         "common-jni/src/main/cpp/common/audio_gate.h": "c688837ace59be06d3851be3cdf9af0859dfce4f0346ad267d89eb00875a15e2",
-        "common-jni/src/main/cpp/speech/backend_abi.h": "1abbaf5e7530ea8b1a5e5e89b471c51bdd5e9618d71c7a419ac8d42e1faed788",
+        "common-jni/src/main/cpp/speech/backend_abi.h": "82ab7efb0340374e1f0fe62c9a454cc5af3b834444295562a77242df89dca66d",
         "common-jni/src/main/cpp/speech/backends/backend_guard.h": "271f1d9d135b73835664614a67b3e0c676aa7aec992311986cb173a266172cbe",
         "common-jni/src/main/cpp/speech/modern_cpu/owsm.map": "29b7a47460d594132d03ec3d618921aff4993e7738a39daa04e86a38105fb737",
         "common-jni/src/main/cpp/speech/modern_cpu/owsm_backend.cpp": "7849ad1a673cd096967b758b7f0cf23ed20f94c2e44550e8ce3f21df2e6a858f",
@@ -28,8 +28,8 @@
         {
           "abi": "arm64-v8a",
           "file": "libhearth_owsm.so",
-          "bytes": 3727280,
-          "sha256": "c87281132798901c6b82cb29b5fb5568eb3e24f9601258d7bf9dbc16f25c1b5a",
+          "bytes": 3726168,
+          "sha256": "d020fcea8061cf0db92de3a5e142e093cd4f5ed3a7b6c166e9bb649fe8f2ba36",
           "acceleration": "cpu",
           "dependencies": [
             "liblog.so",
@@ -40,7 +40,7 @@
             "libc.so"
           ],
           "minPageAlignment": 16384,
-          "sourceSetSha256": "a2ec6ae7c2a451a4d60e7bb6e724c84487dc037761d7553522f5e83f84772f41"
+          "sourceSetSha256": "f32ff462aa2906b61f516bb51b8f6b1dde49ee2247fd5b0c7119b05061e9b4f1"
         }
       ]
     },
@@ -50,7 +50,7 @@
       "sourceRevision": "64e9bceb2c3a856efed96feda784a50947049feb",
       "adapterSources": {
         "common-jni/src/main/cpp/common/audio_gate.h": "c688837ace59be06d3851be3cdf9af0859dfce4f0346ad267d89eb00875a15e2",
-        "common-jni/src/main/cpp/speech/backend_abi.h": "1abbaf5e7530ea8b1a5e5e89b471c51bdd5e9618d71c7a419ac8d42e1faed788",
+        "common-jni/src/main/cpp/speech/backend_abi.h": "82ab7efb0340374e1f0fe62c9a454cc5af3b834444295562a77242df89dca66d",
         "common-jni/src/main/cpp/speech/backends/backend_guard.h": "271f1d9d135b73835664614a67b3e0c676aa7aec992311986cb173a266172cbe",
         "common-jni/src/main/cpp/speech/modern_cpu/audar.map": "ed0e198a42d45f4a641391244cd6990781a6bbea56b754ff79e03eee963b94c7",
         "common-jni/src/main/cpp/speech/modern_cpu/audar_backend.cpp": "6b64a31728e9a6cf9612a2863faea569fb1c4f3d6f52ddab6e1c20476abc2ad5",
@@ -68,8 +68,8 @@
         {
           "abi": "arm64-v8a",
           "file": "libhearth_audar.so",
-          "bytes": 4655912,
-          "sha256": "1df3b037b799c57db87f85c8687f419a5d92ce0a5243de75b2b829c0bef7401e",
+          "bytes": 4650944,
+          "sha256": "5534706b416313f56bba61377733fc3c0b8f2c47ba76f6b2d99870a8d94bef96",
           "acceleration": "cpu",
           "dependencies": [
             "liblog.so",
@@ -80,7 +80,7 @@
             "libc.so"
           ],
           "minPageAlignment": 16384,
-          "sourceSetSha256": "c9a55ad13d66fffb5288d063cbbb164f6e0a1256bd304eaf0ec8dcb1f530efb9"
+          "sourceSetSha256": "fbd02815d9dba0aa3a48370abc3828a8d9e9f99eafa41bc6e88b8d393d6556d8"
         }
       ]
     }

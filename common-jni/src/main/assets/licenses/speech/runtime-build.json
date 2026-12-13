@@ -17,8 +17,8 @@
     {
       "abi": "arm64-v8a",
       "file": "libhearth_qwen.so",
-      "bytes": 20562304,
-      "sha256": "138351b92aa46549424ccf1d3a500f8f1763ba053db4ac4d94d161c7a4d5f532",
+      "bytes": 20559704,
+      "sha256": "690dfbf2fd968c524cb5634f09b7e12a3ba34a7c02c8080a54b937416e88d2a8",
       "minPageAlignment": 16384,
       "dependencies": [
         "liblog.so",
@@ -28,13 +28,13 @@
         "libc++_shared.so",
         "libc.so"
       ],
-      "sourceSetSha256": "6e3f13febf242686dde6ac1bcc2056e67967def5f246c136774ef1a0711e55f5"
+      "sourceSetSha256": "dd05752c7d10b583326b4ebdf660070978c1c29d57bb57bd909d7d938a7fd761"
     },
     {
       "abi": "arm64-v8a",
       "file": "libhearth_nemotron.so",
-      "bytes": 2267240,
-      "sha256": "38505ef7872f4a7bd62dd7a48935c152f59c8731bf99a3497ec69b1d9c52b2ab",
+      "bytes": 2266576,
+      "sha256": "9bb57c880546587832db4612e593b0a918e9e795fc56218ee30bc56b892622c1",
       "minPageAlignment": 16384,
       "dependencies": [
         "liblog.so",
@@ -43,13 +43,13 @@
         "libc++_shared.so",
         "libc.so"
       ],
-      "sourceSetSha256": "6e3f13febf242686dde6ac1bcc2056e67967def5f246c136774ef1a0711e55f5"
+      "sourceSetSha256": "dd05752c7d10b583326b4ebdf660070978c1c29d57bb57bd909d7d938a7fd761"
     },
     {
       "abi": "arm64-v8a",
       "file": "libhearth_transcribepsy.so",
-      "bytes": 1243648,
-      "sha256": "0b71a63be6d512fc7af79e616014882a2fab14d84e29b3ba79007948ba1e73d5",
+      "bytes": 1255536,
+      "sha256": "7fe887c6d99e059b04635e1a616d9bb0a5fefef5fe2e1eca04eccc2d8dc0be81",
       "minPageAlignment": 16384,
       "dependencies": [
         "liblog.so",
@@ -59,13 +59,13 @@
         "libc++_shared.so",
         "libc.so"
       ],
-      "sourceSetSha256": "6e3f13febf242686dde6ac1bcc2056e67967def5f246c136774ef1a0711e55f5"
+      "sourceSetSha256": "dd05752c7d10b583326b4ebdf660070978c1c29d57bb57bd909d7d938a7fd761"
     },
     {
       "abi": "armeabi-v7a",
       "file": "libhearth_qwen.so",
-      "bytes": 13927492,
-      "sha256": "a4ad8fc1cd6ff68c42331d34b94d6af0fad8841446ad1554a5a9e93d4d140e44",
+      "bytes": 13924876,
+      "sha256": "f488e0be57b82aed3f19dbc903d8c8e32dc4ece882416250f5b84c602910a3d5",
       "minPageAlignment": 16384,
       "dependencies": [
         "liblog.so",
@@ -75,13 +75,13 @@
         "libc++_shared.so",
         "libc.so"
       ],
-      "sourceSetSha256": "6e3f13febf242686dde6ac1bcc2056e67967def5f246c136774ef1a0711e55f5"
+      "sourceSetSha256": "dd05752c7d10b583326b4ebdf660070978c1c29d57bb57bd909d7d938a7fd761"
     },
     {
       "abi": "armeabi-v7a",
       "file": "libhearth_nemotron.so",
-      "bytes": 1617352,
-      "sha256": "315285afe8fa640bfe2f4503e2a9ea3db32aadb29e58f2e7925a9fcfb6190760",
+      "bytes": 1616656,
+      "sha256": "b38e8d9b5fd903b6d7947e01e83df88c21d320f87c9e4be1cb775ea54bd6cf4e",
       "minPageAlignment": 16384,
       "dependencies": [
         "liblog.so",
@@ -90,13 +90,13 @@
         "libc++_shared.so",
         "libc.so"
       ],
-      "sourceSetSha256": "6e3f13febf242686dde6ac1bcc2056e67967def5f246c136774ef1a0711e55f5"
+      "sourceSetSha256": "dd05752c7d10b583326b4ebdf660070978c1c29d57bb57bd909d7d938a7fd761"
     },
     {
       "abi": "armeabi-v7a",
       "file": "libhearth_transcribepsy.so",
-      "bytes": 943392,
-      "sha256": "5d011a7c2464a114ae9f233feb7cb6805a4a36e513bca21c67c93ebc375381ed",
+      "bytes": 951196,
+      "sha256": "f4968c15189e4e79a5f3b0c9c66a71abb9aa890b78fbecd6c6138db0b5eb63ee",
       "minPageAlignment": 16384,
       "dependencies": [
         "liblog.so",
@@ -106,13 +106,13 @@
         "libc++_shared.so",
         "libc.so"
       ],
-      "sourceSetSha256": "6e3f13febf242686dde6ac1bcc2056e67967def5f246c136774ef1a0711e55f5"
+      "sourceSetSha256": "dd05752c7d10b583326b4ebdf660070978c1c29d57bb57bd909d7d938a7fd761"
     },
     {
       "abi": "x86",
       "file": "libhearth_qwen.so",
-      "bytes": 24238472,
-      "sha256": "7778fe1a5b7a23be7f271b2d9434c031975779740d4438bf21ce05a9fb6a56bb",
+      "bytes": 24235920,
+      "sha256": "33f4ff59df803acdf268e0e3142e392a5f4c6f6de41f0cf32f42286234cd8230",
       "minPageAlignment": 16384,
       "dependencies": [
         "liblog.so",
@@ -122,13 +122,13 @@
         "libc++_shared.so",
         "libc.so"
       ],
-      "sourceSetSha256": "6e3f13febf242686dde6ac1bcc2056e67967def5f246c136774ef1a0711e55f5"
+      "sourceSetSha256": "dd05752c7d10b583326b4ebdf660070978c1c29d57bb57bd909d7d938a7fd761"
     },
     {
       "abi": "x86",
       "file": "libhearth_nemotron.so",
-      "bytes": 3007076,
-      "sha256": "792d7cc90a51a5519e6fdd52b2dc79c08b442832fa6e9ade02f89d1a62f374ac",
+      "bytes": 3006412,
+      "sha256": "f0e46bb3915a922c607b02cb41ade5b1816246546f4abe46c814c618c4565281",
       "minPageAlignment": 16384,
       "dependencies": [
         "liblog.so",
@@ -137,13 +137,13 @@
         "libc++_shared.so",
         "libc.so"
       ],
-      "sourceSetSha256": "6e3f13febf242686dde6ac1bcc2056e67967def5f246c136774ef1a0711e55f5"
+      "sourceSetSha256": "dd05752c7d10b583326b4ebdf660070978c1c29d57bb57bd909d7d938a7fd761"
     },
     {
       "abi": "x86",
       "file": "libhearth_transcribepsy.so",
-      "bytes": 1838736,
-      "sha256": "f97013f99030f8e876f951f5c4b4567a79b002e56b2e99f75c2e32304c50b3f6",
+      "bytes": 1851148,
+      "sha256": "ebdcc3f86b17d864d0772a42d78d0b1f0e4a1bd590d658a80205656740fdcdec",
       "minPageAlignment": 16384,
       "dependencies": [
         "liblog.so",
@@ -153,13 +153,13 @@
         "libc++_shared.so",
         "libc.so"
       ],
-      "sourceSetSha256": "6e3f13febf242686dde6ac1bcc2056e67967def5f246c136774ef1a0711e55f5"
+      "sourceSetSha256": "dd05752c7d10b583326b4ebdf660070978c1c29d57bb57bd909d7d938a7fd761"
     },
     {
       "abi": "x86_64",
       "file": "libhearth_qwen.so",
-      "bytes": 23580432,
-      "sha256": "13f8edcb3c86b5641fac0595d9cbeb7dae9e5fd3c823523857f476473b6ea76f",
+      "bytes": 23577816,
+      "sha256": "af0148bdcef185fc10bd1edd79100958614d1665f6d3e7c2062f4740acb14332",
       "minPageAlignment": 16384,
       "dependencies": [
         "liblog.so",
@@ -169,13 +169,13 @@
         "libc++_shared.so",
         "libc.so"
       ],
-      "sourceSetSha256": "6e3f13febf242686dde6ac1bcc2056e67967def5f246c136774ef1a0711e55f5"
+      "sourceSetSha256": "dd05752c7d10b583326b4ebdf660070978c1c29d57bb57bd909d7d938a7fd761"
     },
     {
       "abi": "x86_64",
       "file": "libhearth_nemotron.so",
-      "bytes": 2640768,
-      "sha256": "3a50af0e78dea8ab52dc8b14eac4d6792f2d5b4a2295f7d545484fa092556c6d",
+      "bytes": 2640136,
+      "sha256": "0c2d635e36ab873dbec649c3184ccc95c927de9c69fc3fe5eab866793c1e161a",
       "minPageAlignment": 16384,
       "dependencies": [
         "liblog.so",
@@ -184,13 +184,13 @@
         "libc++_shared.so",
         "libc.so"
       ],
-      "sourceSetSha256": "6e3f13febf242686dde6ac1bcc2056e67967def5f246c136774ef1a0711e55f5"
+      "sourceSetSha256": "dd05752c7d10b583326b4ebdf660070978c1c29d57bb57bd909d7d938a7fd761"
     },
     {
       "abi": "x86_64",
       "file": "libhearth_transcribepsy.so",
-      "bytes": 1556400,
-      "sha256": "411a8cb9dfae7be6318620befd97357782a6955a87ac3829cf38b341040445d1",
+      "bytes": 1569400,
+      "sha256": "c0c2e8f48509fca30221a95cebd8a578ba58b6fbc6c162f1ddf92f7c56b085e2",
       "minPageAlignment": 16384,
       "dependencies": [
         "liblog.so",
@@ -200,19 +200,19 @@
         "libc++_shared.so",
         "libc.so"
       ],
-      "sourceSetSha256": "6e3f13febf242686dde6ac1bcc2056e67967def5f246c136774ef1a0711e55f5"
+      "sourceSetSha256": "dd05752c7d10b583326b4ebdf660070978c1c29d57bb57bd909d7d938a7fd761"
     }
   ],
   "adapterSources": {
     "common-jni/src/main/cpp/common/opencl_loader.h": "4d137be9b471f1953127ab0bef3b295eca2fb26a88bce4aca747fbc0e52d34d1",
-    "common-jni/src/main/cpp/speech/backend_abi.h": "1abbaf5e7530ea8b1a5e5e89b471c51bdd5e9618d71c7a419ac8d42e1faed788",
+    "common-jni/src/main/cpp/speech/backend_abi.h": "82ab7efb0340374e1f0fe62c9a454cc5af3b834444295562a77242df89dca66d",
     "common-jni/src/main/cpp/speech/backend_versions.h": "8fe03eb13fd17c5aff10e975aa955770fa669434854fda2ad2da4485d7733dec",
     "common-jni/src/main/cpp/speech/backends/backend_guard.h": "271f1d9d135b73835664614a67b3e0c676aa7aec992311986cb173a266172cbe",
-    "common-jni/src/main/cpp/speech/backends/exports.map": "546cdb327cca1d7b93e99fbb82304445637236c2a70ccf1e714b5e094289c4b5",
-    "common-jni/src/main/cpp/speech/backends/nemotron_backend.cpp": "072fbd0d138f387ee90a39c36949a0124f99a5b8e22898ecb13a7ce00cff8636",
+    "common-jni/src/main/cpp/speech/backends/exports.map": "47a67cb6808a0e5394784e064aa44b5b94dd782185cf816a6ba9df4923b7ea61",
+    "common-jni/src/main/cpp/speech/backends/nemotron_backend.cpp": "48902cad9f407f9505a93aec70ba75802c598f955bc336b7a547f9717424d5bc",
     "common-jni/src/main/cpp/speech/backends/qwen_backend.cpp": "ec6318c49aee5eb17736aff4ba55614b8ac466404aadde8117fe3ab15155e058",
     "common-jni/src/main/cpp/speech/backends/qwen_exports.map": "08631a07b5281380aae15cdd5ccec2c24e67e2bed745c0aa11dcb1487733b370",
-    "common-jni/src/main/cpp/speech/backends/transcribepsy_backend.cpp": "836c534e3bc33c30429bdeef9e81fc52b5d73dd84b8e7bed3c02823b7861293c",
+    "common-jni/src/main/cpp/speech/backends/transcribepsy_backend.cpp": "fd6e4e625b5d756e7b418769cf4a6cd5cc50afc611b24c6bc126efb3f9088e94",
     "common-jni/src/main/cpp/speech/backends/vosk_backend.cpp": "1160120138f3625e3f44e5ef003658b7536f4aa43552d6c0ff73af25e0c44ff0",
     "common-jni/src/main/cpp/speech/endpoint_budget.h": "08a23fa6da64c5d3aebf8afc92c9104a4ff53c67bd64b0a3f7e3cad6393f8201",
     "common-jni/src/main/cpp/speech/qwen_language.h": "1edb8df4c41adf9015227aa38c74652f9357dc6794c8ab58e37ae332dfd616b7",
