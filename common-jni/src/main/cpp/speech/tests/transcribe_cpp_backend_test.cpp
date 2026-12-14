@@ -6,9 +6,10 @@
 struct transcribe_model { std::string arch, variant; };
 struct transcribe_session { std::string text, language; int samples = 0, lastDecode = 0; bool truncated = false; };
 namespace fixture {
-int models=0,sessions=0,calls=0,checks=0; bool failLoad=false,failSession=false,failRun=false,truncated=false,badGpu=false,badVariant=false;
+int models=0,sessions=0,calls=0,checks=0; bool failLoad=false,failSession=false,failRun=false,truncated=false,badGpu=false,badVariant=false,indexedGpu=false;
 std::string nextArch="cohere_asr",nextVariant="cohere-transcribe-arabic-07-2026";
-std::string requested;
+std::string requested, backendName;
+std::string indexedName="Vulkan0";
 void check(bool v) { ++checks; if(!v) throw std::runtime_error("Native STT assertion " + std::to_string(checks)); }
 template<class F> void fails(F f,const std::string& expected) { try {f();throw std::runtime_error("MISSING ERROR");} catch(const std::exception& e){check(std::string(e.what()).find(expected)!=std::string::npos);} }
 }
@@ -25,7 +26,10 @@ transcribe_status transcribe_model_load_file(const char*,const transcribe_model_
 void transcribe_model_free(transcribe_model* p){if(p){--fixture::models;delete p;}}
 const char* transcribe_model_arch_string(const transcribe_model* p){return p->arch.c_str();}
 const char* transcribe_model_variant_string(const transcribe_model* p){return p->variant.c_str();}
-const char* transcribe_model_backend(const transcribe_model*){return fixture::badGpu?"cpu":fixture::requested.c_str();}
+const char* transcribe_model_backend(const transcribe_model*){
+ if(fixture::badGpu)return "cpu";
+ if(!fixture::backendName.empty())return fixture::backendName.c_str();
+ return fixture::indexedGpu?fixture::indexedName.c_str():fixture::requested.c_str();}
 void transcribe_capabilities_init(transcribe_capabilities* p){*p={};p->struct_size=sizeof(*p);}
 transcribe_status transcribe_model_get_capabilities(const transcribe_model*,transcribe_capabilities* p){p->native_sample_rate=16000;p->supports_streaming=true;return TRANSCRIBE_OK;}
 void transcribe_session_params_init(transcribe_session_params* p){*p={};p->struct_size=sizeof(*p);}
@@ -75,11 +79,22 @@ int main(){using namespace fixture;using namespace stt::speech;std::vector<float
  auto out=s.finish();check(out.find("\"final\":true")==std::string::npos);
  const auto failed=stats(s);check(failed.decode_failures==1);check(std::string(failed.last_error).find("truncated")!=std::string::npos);truncated=false;}
  if(std::string(HEARTH_TRANSCRIBE_ACCELERATION)=="vulkan"){badGpu=true;fails([&]{SpeechNativeSession s(c,config());},"resolved to cpu");badGpu=false;}
+ if(std::string(HEARTH_TRANSCRIBE_ACCELERATION)=="vulkan"){
+  // ggml names a GPU backend after its device index; that still counts as resolved.
+  indexedGpu=true;{SpeechNativeSession s(c,config(),statsFn);check(s.executionInfo().find("primary compute: vulkan0")!=std::string::npos);}indexedGpu=false;check(models==0&&sessions==0);
+  backendName="cpu0";fails([&]{SpeechNativeSession s(c,config());},"resolved to cpu0");backendName.clear();check(models==0&&sessions==0);
+ }
  nextArch="cohere_v2";nextVariant="cohere-transcribe-2.0-nano";
  const auto& v2=*hearth_cohere_v2_backend_v1();
  {SpeechNativeSession s(v2,config("fr"),statsFn);s.push(audio.data(),16000,0);check(s.finish().find("\"language\":\"fr\"")!=std::string::npos);}
  {SpeechNativeSession s(v2,config("auto"),statsFn);s.push(audio.data(),16000,0);check(s.finish().find("\"language\":\"ar\"")!=std::string::npos);}
  fails([&]{SpeechNativeSession s(v2,config("xx"));},"source declaration");
+ badVariant=true;fails([&]{SpeechNativeSession s(v2,config("fr"));},"architecture/variant mismatch");badVariant=false;check(models==0&&sessions==0);
+ // 2.1B declares the unsuffixed variant and is admitted only without a speaker-turn encoder.
+ nextVariant="cohere-transcribe-2.0";
+ {SpeechNativeSession s(v2,config("fr"),statsFn);s.push(audio.data(),16000,0);check(s.finish().find("\"language\":\"fr\"")!=std::string::npos);}
+ {auto speakerTurns=config("fr");speakerTurns.encoder="speaker-turns.gguf";
+  fails([&]{SpeechNativeSession s(v2,speakerTurns);},"architecture/variant mismatch");check(models==0&&sessions==0);}
  badVariant=true;fails([&]{SpeechNativeSession s(v2,config("fr"));},"architecture/variant mismatch");badVariant=false;check(models==0&&sessions==0);
  nextArch="funasr_nano";nextVariant="fun-asr-mlt-nano-2512";
  {SpeechNativeSession s(*hearth_funasr_backend_v1(),config("auto"),statsFn);s.push(audio.data(),16000,0);check(s.finish().find("\"language\":\"ar\"")!=std::string::npos);}

@@ -109,6 +109,14 @@ struct Recognizer {
         model.reset(createdModel); check(loaded);
         if (!model) throw std::runtime_error("transcribe.cpp returned no model");
         const auto arch = transcribe_model_arch_string(model.get()), variant = transcribe_model_variant_string(model.get());
+        // Upstream main admits both Cohere Transcribe 2 sizes through one adapter.
+        // The 2.1B build declares the unsuffixed variant; speaker-turn models stay
+        // on the Nano spec because their encoder role is not interchangeable.
+        if (kind == Kind::CohereV2 && variant && std::string(variant) == "cohere-transcribe-2.0" &&
+            !(c.encoder && *c.encoder)) {
+            spec.variant = "cohere-transcribe-2.0";
+            spec.label = "Cohere Transcribe 2";
+        }
         if (!arch || spec.arch != std::string(arch) || !variant || spec.variant != std::string(variant))
             throw std::invalid_argument(std::string(spec.label) + " GGUF architecture/variant mismatch");
         transcribe_capabilities caps; transcribe_capabilities_init(&caps);
@@ -132,7 +140,11 @@ struct Recognizer {
         const char* backend = transcribe_model_backend(model.get());
         std::string resolved = backend ? backend : "";
         std::transform(resolved.begin(), resolved.end(), resolved.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        if (resolved != HEARTH_TRANSCRIBE_ACCELERATION)
+        // ggml names a GPU backend after its device index ("Vulkan0"), so the
+        // acceleration only has to be the family prefix. CPU stays exact.
+        const std::string requested = HEARTH_TRANSCRIBE_ACCELERATION;
+        const bool matched = requested == "cpu" ? resolved == requested : resolved.rfind(requested, 0) == 0;
+        if (!matched)
             throw std::runtime_error(std::string(spec.label) + " requested " + HEARTH_TRANSCRIBE_ACCELERATION +
                 " but resolved to " + resolved + ". Select CPU explicitly to retry.");
         execution = std::string(spec.label) + " · frontend: CPU · primary compute: " + resolved +

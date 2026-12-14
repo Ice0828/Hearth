@@ -12,19 +12,21 @@
     "common-jni/src/main/cpp/speech/backend_abi.h": "82ab7efb0340374e1f0fe62c9a454cc5af3b834444295562a77242df89dca66d",
     "common-jni/src/main/cpp/speech/backends/backend_guard.h": "271f1d9d135b73835664614a67b3e0c676aa7aec992311986cb173a266172cbe",
     "common-jni/src/main/cpp/speech/expansion/exports.map": "b4958ba07643bb7c1a100b7a46665df4e38fb6b2ab82627a45fd76fc1bccaa51",
-    "common-jni/src/main/cpp/speech/expansion/transcribe_cpp_backend.cpp": "2831e4fdb65698eb273fd9029b84a9c6a196c829ee5e32d973909f4435863754",
+    "common-jni/src/main/cpp/speech/expansion/transcribe_cpp_backend.cpp": "a2a64f6e190ea5f4cb8962230e69bb6ac7183284b5ef412f242d528cc0e78806",
     "common-jni/src/main/cpp/speech/expansion/versions.h": "5fec057047969cd2073583abb576510fc17119f0d4f657a0cb289a702933506a",
     "common-jni/src/main/cpp/speech/utterance_segmenter.h": "c7f9985392fc7a1ad7d59925ac69aa0b5832d3d2e65ec4cff87d47620b7bbdd3",
     "scripts/speech/build-expansion-runtimes.sh": "beaa0a84a48f724aba9c27d81a95b196eb779e0af091ffe8e70a8c6d9a6e8f2b",
-    "scripts/speech/expansion-runtime-sources.py": "a628328e6fc18b212c8b837c9325b86a6ed705aa3032fef015a74d61d2efb9d0",
-    "scripts/speech/transcribe-cpp.cmake": "1ecb085a2a8eb9b80a152935b56daa4d56f8afb7b03d60e2cb99816499b59547"
+    "scripts/speech/expansion-runtime-sources.py": "06005e044f52fec5dea57b7a20621a3180552126400a20e79c9cd221bb147e71",
+    "scripts/speech/patches/ggml-vulkan-bda-guard.patch": "27453e06ee243e7c603a916b9cad1d4580935eca3b43da60b9e33fadc1f139b4",
+    "scripts/speech/patches/transcribepsy-vulkan-bda-guard.patch": "23e8c0f5c88fbdfd6fd1ea4fb9b4cbd91781d7db47023d300ade16401579ccb8",
+    "scripts/speech/transcribe-cpp.cmake": "4b804238c14973654da40328f18ac793b8fb34dc88dc001c7fe08c55aaaa949e"
   },
   "artifacts": [
     {
       "abi": "arm64-v8a",
       "file": "libhearth_transcribe_cpp.so",
-      "bytes": 3426328,
-      "sha256": "55f247d13a715be9950804f6147d093954b838da14da6d03dbc5f03a3b321ccb",
+      "bytes": 3426984,
+      "sha256": "8644fa705f8e350ca14806320f927a3f410f0484e25bc8d1c8b42fc1ac5dc357",
       "acceleration": "cpu",
       "dependencies": [
         "liblog.so",
@@ -35,13 +37,13 @@
         "libc.so"
       ],
       "minPageAlignment": 16384,
-      "sourceSetSha256": "2d1af7614dd378ec46b6834aa49f3397ef349276d6176980cce59fd1a9453363"
+      "sourceSetSha256": "787ea1b2baca505d21a64b2aa625440aa8210a3993d677f97beb59fe46332027"
     },
     {
       "abi": "arm64-v8a",
       "file": "libhearth_transcribe_cpp_vulkan.so",
-      "bytes": 25028712,
-      "sha256": "9ec8fd2aca9fe5cb2c00aeef3fca7f222f842c100071b60715bd5113cf04212b",
+      "bytes": 40992888,
+      "sha256": "e0de7c5df5a7bf5c5a234cddcf5ea2f39bcef153559e0a2148444b007e7ed6a4",
       "acceleration": "vulkan",
       "dependencies": [
         "liblog.so",
@@ -53,7 +55,7 @@
         "libc.so"
       ],
       "minPageAlignment": 16384,
-      "sourceSetSha256": "2d1af7614dd378ec46b6834aa49f3397ef349276d6176980cce59fd1a9453363"
+      "sourceSetSha256": "787ea1b2baca505d21a64b2aa625440aa8210a3993d677f97beb59fe46332027"
     }
   ],
   "publicExports": [
@@ -71,8 +73,8 @@
   ],
   "selection": "CPU default never loads GPU plugin; explicit Vulkan verifies primary backend, frontend remains CPU; Voxtral bounded windowed partials",
   "shaderCompiler": {
-    "sha256": "37ca6c87e2b14afda46c5434059c1614647eb0fdb3e25e87f05ab5e799e90023",
-    "version": "shaderc v2022.3 ndk-r26c\nspirv-tools v2022.4 ndk-r26c\nglslang ndk-r26c\n\nTarget: SPIR-V 1.0"
+    "sha256": "d842644e2b7c972517ae54e38ef9ba7079a0f5e63b0d3b636bf9fb8ac06e14ba",
+    "version": "2026.4\n1:1.4.363.0\n1:1.4.363.0\n\nTarget: SPIR-V 1.0"
   },
   "dependencies": {
     "Vulkan-Headers": "19725e4d48082fe78e26622b15d3080ccd54112b",

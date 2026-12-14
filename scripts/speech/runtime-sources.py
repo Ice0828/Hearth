@@ -10,7 +10,8 @@ REPO = Path(__file__).resolve().parents[2]
 def snapshot():
     files = list((REPO / "common-jni/src/main/cpp/speech/backends").glob("*"))
     files += list((REPO / "scripts/speech").glob("*.cmake"))
-    files += [REPO / "scripts/speech" / name for name in ("build-runtimes.sh", "runtime-sources.py")]
+    files += [REPO / "scripts/speech" / name for name in ("build-runtimes.sh", "runtime-sources.py",
+        "patches/transcribepsy-vulkan-bda-guard.patch")]
     files += [REPO / "common-jni/src/main/cpp/common/opencl_loader.h"]
     files += [REPO / "scripts/translation" / name for name in ("generate-opencl-shim.py", "patch-opencl-backend.py")]
     files += [REPO / "common-jni/src/main/cpp/speech" / name for name in (

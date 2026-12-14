@@ -38,6 +38,30 @@ endif()
 add_subdirectory("${TRANSCRIBEPSY_SOURCE}" parakeet)
 if(HEARTH_SPEECH_ACCELERATION STREQUAL "vulkan")
   target_include_directories(ggml-vulkan PRIVATE "${HEARTH_SPIRV_HEADERS}")
+  # Same BDA guard as transcribe.cpp: gate the advertised capability on the
+  # created device actually exporting the 1.2-promoted entry point. Patch a
+  # build-tree copy so the pinned checkout stays clean for staging.
+  find_program(HEARTH_PATCH_TOOL patch REQUIRED)
+  set(HEARTH_PATCH_DIR "${HEARTH_CPP}/../../../../scripts/speech/patches")
+  set(HEARTH_BDA_PATCH "${HEARTH_PATCH_DIR}/transcribepsy-vulkan-bda-guard.patch")
+  if(NOT EXISTS "${HEARTH_BDA_PATCH}")
+    message(FATAL_ERROR "Missing transcribepsy Vulkan BDA guard patch: ${HEARTH_BDA_PATCH}")
+  endif()
+  set(HEARTH_VENDOR_REL "ggml/src/ggml-vulkan")
+  set(HEARTH_VENDOR_DIR "${CMAKE_BINARY_DIR}/vendored/${HEARTH_VENDOR_REL}")
+  file(MAKE_DIRECTORY "${HEARTH_VENDOR_DIR}")
+  file(REMOVE "${HEARTH_VENDOR_DIR}/ggml-vulkan.cpp")
+  configure_file("${TRANSCRIBEPSY_SOURCE}/${HEARTH_VENDOR_REL}/ggml-vulkan.cpp"
+    "${HEARTH_VENDOR_DIR}/ggml-vulkan.cpp" COPYONLY)
+  execute_process(COMMAND "${HEARTH_PATCH_TOOL}" -p1 -d "${CMAKE_BINARY_DIR}/vendored" --batch --forward -i "${HEARTH_BDA_PATCH}"
+    RESULT_VARIABLE HEARTH_PATCH_RESULT OUTPUT_VARIABLE HEARTH_PATCH_OUTPUT ERROR_VARIABLE HEARTH_PATCH_ERROR)
+  if(NOT HEARTH_PATCH_RESULT EQUAL 0)
+    message(FATAL_ERROR "transcribepsy Vulkan BDA guard patch failed (${HEARTH_PATCH_RESULT}): ${HEARTH_PATCH_ERROR}${HEARTH_PATCH_OUTPUT}")
+  endif()
+  target_include_directories(ggml-vulkan PRIVATE "${TRANSCRIBEPSY_SOURCE}/${HEARTH_VENDOR_REL}")
+  get_target_property(HEARTH_VULKAN_SOURCES ggml-vulkan SOURCES)
+  list(FILTER HEARTH_VULKAN_SOURCES EXCLUDE REGEX "(^|/)ggml-vulkan\\.cpp$")
+  set_property(TARGET ggml-vulkan PROPERTY SOURCES ${HEARTH_VULKAN_SOURCES} "${HEARTH_VENDOR_DIR}/ggml-vulkan.cpp")
 elseif(HEARTH_SPEECH_ACCELERATION STREQUAL "opencl")
   execute_process(COMMAND python3 "${HEARTH_CPP}/../../../../scripts/translation/patch-opencl-backend.py"
     --source "${TRANSCRIBEPSY_SOURCE}/ggml/src/ggml-opencl/ggml-opencl.cpp"

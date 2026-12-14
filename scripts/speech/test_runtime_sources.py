@@ -18,7 +18,8 @@ class RuntimeSourceTest(unittest.TestCase):
                 names = ["common-jni/src/main/cpp/speech/backends/transcribepsy_backend.cpp",
                          "common-jni/src/main/cpp/speech/backend_versions.h",
                          "scripts/speech/build-runtimes.sh", "scripts/speech/transcribepsy.cmake",
-                         "scripts/speech/runtime-sources.py"]
+                         "scripts/speech/runtime-sources.py",
+                         "scripts/speech/patches/transcribepsy-vulkan-bda-guard.patch"]
                 for name in names:
                     p = root / name
                     p.parent.mkdir(parents=True, exist_ok=True)
