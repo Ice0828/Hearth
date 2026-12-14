@@ -75,7 +75,7 @@ class CloudCaptionBridgeTest {
         } finally { translator.close() }
     }
 
-    @Test fun everyGoogleClientBlockedSurfacesBothFailures() = runBlocking {
+    @Test fun everyGoogleClientBlockedReportsOneShortSentenceWithoutHtml() = runBlocking {
         assumeTrue(ByokPolicy.FEATURE_BYOK)
         val seen = mutableListOf<String?>()
         val translator = googleFreeTranslator(googleFreeClient { request ->
@@ -85,10 +85,30 @@ class CloudCaptionBridgeTest {
         try {
             val message = runCatching { translator.translate("Bonjour", TranslationDirection("fr", "en")) }
                 .exceptionOrNull()?.message.orEmpty()
-            assertTrue("the gtx failure must be surfaced: $message", message.contains("gtx:"))
-            assertTrue("the at failure must be surfaced: $message", message.contains("at:"))
+            assertTrue("the rate limit is named: $message", message.contains("rate limited"))
+            assertTrue("the status survives: $message", message.contains("302"))
+            assertFalse("the HTML body must not leak: $message", message.contains("<"))
+            assertTrue("one short sentence: ${message.length}", message.length <= TranslationHttpErrors.MAX_MESSAGE_LENGTH)
             assertEquals(listOf("gtx", "at"), seen)
         } finally { translator.close() }
+    }
+
+    /** The bridge is the layer every caption passes through, so dedupe lives there. */
+    @Test fun consecutiveIdenticalFailuresPublishOneNotice() = runBlocking {
+        assumeTrue(ByokPolicy.FEATURE_BYOK)
+        val notices = mutableListOf<String?>()
+        val translator = googleFreeTranslator(googleFreeClient { 302 })
+        val bridge = CaptionTranslationBridge(this, "en", open = { translator },
+            result = { _, _, _ -> fail("no translation expected") },
+            notice = { message -> synchronized(notices) { notices += message } })
+        try {
+            assertTrue(bridge.offer(1, "Bonjour", "fr"))
+            assertTrue(bridge.offer(2, "Salut", "fr"))
+            withTimeout(5_000) { while (bridge.hasPendingWork) delay(10) }
+            val published = synchronized(notices) { notices.filterNotNull() }
+            assertEquals("a repeated identical failure must notify once: $published", 1, published.size)
+            assertTrue(published.single().contains("rate limited"))
+        } finally { bridge.close(); bridge.awaitClosed() }
     }
 
     @Test fun aMalformedGoogleRequestIsNotRetriedOnAnotherClient() = runBlocking {
@@ -107,10 +127,14 @@ class CloudCaptionBridgeTest {
         } finally { translator.close() }
     }
 
-    private fun googleFreeTranslator(client: OkHttpClient) = CloudTextTranslator(
+    private fun googleFreeTranslator(
+        client: OkHttpClient,
+        cooldown: TranslationRateLimitCooldown = TranslationRateLimitCooldown(),
+    ) = CloudTextTranslator(
         CloudTranslationConnection(TextTranslationProvider.GOOGLE_FREE, TextTranslationProvider.GOOGLE_FREE.defaultEndpoint, ""),
         CloudTranslationLanguages(mapOf("fr" to "fr"), mapOf("en" to "en")),
-        TranslationHttpTransport(true, client))
+        TranslationHttpTransport(true, client),
+        cooldown)
 
     private fun googleFreeClient(status: (okhttp3.Request) -> Int): OkHttpClient =
         OkHttpClient.Builder().addInterceptor { chain ->
