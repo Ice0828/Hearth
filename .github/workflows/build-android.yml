@@ -26,11 +26,14 @@ on:
 permissions:
   contents: read
 
-# A push while a dispatch build is running would produce two APKs from two trees.
-# The release flow pushes the branch commit and then the tag, so the later tag
-# run supersedes the plain branch build and is the one that publishes.
+# Repeated builds of the same ref cancel each other, so a push while a dispatch
+# (or an older push of the same ref) is running still produces one APK from one
+# tree. The group includes the ref, so a tag build is isolated: a later push to
+# `personal` cancels only branch builds and never a release build that is
+# publishing. On a tag push `github.ref` is `refs/tags/v...`; on a branch push it
+# is `refs/heads/personal`.
 concurrency:
-  group: android-arm64-build
+  group: android-arm64-build-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
