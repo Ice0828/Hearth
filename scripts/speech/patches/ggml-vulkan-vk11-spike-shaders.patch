@@ -161,7 +161,7 @@ index 3e89d91..5b69878 100644
          if (all_threads) {
              sccache[csel][ix][itid] = FLOAT_TYPE(data_a[ib0 + i].scales[itid]);
 diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mm.comp b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mm.comp
-index 68de763..76195d8 100644
+index 68de763..3a50ac4 100644
 --- a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mm.comp
 +++ b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mm.comp
 @@ -33,8 +33,20 @@
@@ -271,11 +271,16 @@ index 68de763..76195d8 100644
  
  #define NUM_WARPS (BLOCK_SIZE / WARP)
  
-@@ -226,6 +281,43 @@ shared ACC_TYPE coopmat_stage[TM * TN * NUM_WARPS];
+@@ -226,6 +281,48 @@ shared ACC_TYPE coopmat_stage[TM * TN * NUM_WARPS];
  #include "iq_shmem_init.glsl"
  #endif
  
 +#if defined(MULMAT_FIXED_TILES) && defined(FIXED_A_V4)
++#ifdef ACC_F16
++#define FIXED_DOT_FMA(a, b, acc) fma((a), (b), (acc))
++#else
++#define FIXED_DOT_FMA(a, b, acc) ACC_TYPEV2(fma(ACC_TYPE((a).x), ACC_TYPE((b).x), (acc).x), fma(ACC_TYPE((a).y), ACC_TYPE((b).y), (acc).y))
++#endif
 +#if FIXED_TN == 4
 +#define FIXED_DOT_K(KK, COMP) \
 +    { \
@@ -288,7 +293,7 @@ index 68de763..76195d8 100644
 +                [[unroll]] for (uint cr = 0; cr < TM / 2; cr++) { \
 +                    const uint sums_idx = (wsic * TN + cc) * WMITER * (TM / 2) + wsir * (TM / 2) + cr; \
 +                    const FLOAT_TYPEV2 fixed_ap = FLOAT_TYPEV2(cache_a4[wsir * TM + 2 * cr].COMP, cache_a4[wsir * TM + 2 * cr + 1].COMP); \
-+                    sums[sums_idx] = fma(fixed_ap, fixed_bb[cc], sums[sums_idx]); \
++                    sums[sums_idx] = FIXED_DOT_FMA(fixed_ap, fixed_bb[cc], sums[sums_idx]); \
 +                } \
 +            } \
 +        } \
@@ -304,7 +309,7 @@ index 68de763..76195d8 100644
 +                [[unroll]] for (uint cr = 0; cr < TM / 2; cr++) { \
 +                    const uint sums_idx = (wsic * TN + cc) * WMITER * (TM / 2) + wsir * (TM / 2) + cr; \
 +                    const FLOAT_TYPEV2 fixed_ap = FLOAT_TYPEV2(cache_a4[wsir * TM + 2 * cr].COMP, cache_a4[wsir * TM + 2 * cr + 1].COMP); \
-+                    sums[sums_idx] = fma(fixed_ap, fixed_bb[cc], sums[sums_idx]); \
++                    sums[sums_idx] = FIXED_DOT_FMA(fixed_ap, fixed_bb[cc], sums[sums_idx]); \
 +                } \
 +            } \
 +        } \
@@ -315,7 +320,7 @@ index 68de763..76195d8 100644
  void main() {
  #ifdef MUL_MAT_ID
      const uint tile_idx = gl_WorkGroupID.y + gl_WorkGroupID.z * gl_NumWorkGroups.y;
-@@ -276,8 +368,17 @@ void main() {
+@@ -276,8 +373,17 @@ void main() {
  
      const uint tiw = gl_LocalInvocationID.x % WARP;
  
@@ -333,10 +338,16 @@ index 68de763..76195d8 100644
  #endif
  
      const uint warp_r = warp_i % (BM / WM);
-@@ -386,8 +487,12 @@ void main() {
+@@ -384,10 +490,18 @@ void main() {
+ #else
+     ACC_TYPEV2 sums[WMITER * TM * WNITER * TN/2];
  #if defined(DATA_A_F32) || defined(DATA_A_F16)
++#if defined(MULMAT_FIXED_TILES) && defined(FIXED_A_V4)
++    FLOAT_TYPEV4 cache_a4[WMITER * TM];
++#else
      FLOAT_TYPEV4 cache_a[WMITER * TM];
      FLOAT_TYPEV4 cache_b;
++#endif
 +#else
 +#if defined(MULMAT_FIXED_TILES) && defined(FIXED_A_V4)
 +    FLOAT_TYPEV4 cache_a4[WMITER * TM];
@@ -346,7 +357,7 @@ index 68de763..76195d8 100644
      FLOAT_TYPEV2 cache_b;
  #endif
  
-@@ -396,6 +501,36 @@ void main() {
+@@ -396,6 +510,36 @@ void main() {
      }
  #endif
  
@@ -383,7 +394,7 @@ index 68de763..76195d8 100644
      for (uint block = start_k; block < end_k; block += BK) {
          [[unroll]] for (uint l = 0; l < BM; l += loadstride_a) {
              load_a_to_shmem(pos_a, loadr_a, loadc_a + l, ir * BM + loadc_a + l, block, end_k);
-@@ -403,6 +538,33 @@ void main() {
+@@ -403,6 +547,33 @@ void main() {
          #ifdef MUL_MAT_ID
          if (gl_LocalInvocationID.x < required_work_items) {
          #endif
@@ -417,7 +428,7 @@ index 68de763..76195d8 100644
          [[unroll]] for (uint l = 0; l < BN; l += loadstride_b) {
  #if !defined(MUL_MAT_ID)
              load_b_to_shmem(pos_b, loadr_b, loadc_b + l, ic * BN + loadc_b + l, block, end_k);
-@@ -410,6 +572,7 @@ void main() {
+@@ -410,6 +581,7 @@ void main() {
              load_b_to_shmem(pos_b, loadr_b, loadc_b + l, ic, _ne1, block, end_k);
  #endif
          }
@@ -425,7 +436,7 @@ index 68de763..76195d8 100644
          #ifdef MUL_MAT_ID
          }
          #endif
-@@ -438,6 +601,71 @@ void main() {
+@@ -438,6 +610,71 @@ void main() {
  #ifdef MUL_MAT_ID
          }
  #endif
@@ -497,7 +508,7 @@ index 68de763..76195d8 100644
  #else
          [[unroll]] for (uint i = 0; i < BK / BK_STEP; i++) {
              // Load from shared into cache
-@@ -473,6 +701,7 @@ void main() {
+@@ -473,6 +710,7 @@ void main() {
  
          }
  #endif
@@ -506,7 +517,7 @@ index 68de763..76195d8 100644
          barrier();
      }
 diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mm_funcs.glsl b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mm_funcs.glsl
-index 588fb73..acb2db6 100644
+index 588fb73..6a593b2 100644
 --- a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mm_funcs.glsl
 +++ b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mm_funcs.glsl
 @@ -1,3 +1,13 @@
@@ -532,16 +543,45 @@ index 588fb73..acb2db6 100644
 +#else
      buf_a[a_shmem_index(m, k_pair)] = value;
 +#endif
- }
++}
 +#ifdef FIXED_A_V4
 +void store_a4(uint m, uint k_chunk, FLOAT_TYPEV4 value) {
 +    buf_av[m * FIXED_A_STRIDE + k_chunk] = value;
-+}
+ }
 +#endif
  
  void load_a_to_shmem(const uint pos_a, const uint row, const uint col, const uint idx_m, const uint block, const uint end_k) {
  #if defined(DATA_A_F32) || defined(DATA_A_F16)
-@@ -355,13 +374,18 @@ void load_a_to_shmem(const uint pos_a, const uint row, const uint col, const uin
+@@ -24,10 +43,15 @@ void load_a_to_shmem(const uint pos_a, const uint row, const uint col, const uin
+         const uint idx = pos_a + col * p.stride_a / LOAD_VEC_A + row;
+         const uint k_pair = row * LOAD_VEC_A / 2;
+         FLOAT_TYPEV8 aa = FLOAT_TYPEV8(data_a[idx]);
++#if defined(FIXED_A_V4)
++        store_a4(col, k_pair / 2,     FLOAT_TYPEV4(aa[0]));
++        store_a4(col, k_pair / 2 + 1, FLOAT_TYPEV4(aa[1]));
++#else
+         store_a(col, k_pair,     aa[0].xy);
+         store_a(col, k_pair + 1, aa[0].zw);
+         store_a(col, k_pair + 2, aa[1].xy);
+         store_a(col, k_pair + 3, aa[1].zw);
++#endif
+         return;
+     }
+ #elif LOAD_VEC_A == 4
+@@ -35,8 +59,12 @@ void load_a_to_shmem(const uint pos_a, const uint row, const uint col, const uin
+         const uint idx = pos_a + col * p.stride_a / LOAD_VEC_A + row;
+         const uint k_pair = row * LOAD_VEC_A / 2;
+         FLOAT_TYPEV4 aa = FLOAT_TYPEV4(data_a[idx]);
++#if defined(FIXED_A_V4)
++        store_a4(col, k_pair / 2, FLOAT_TYPEV4(aa));
++#else
+         store_a(col, k_pair,     aa.xy);
+         store_a(col, k_pair + 1, aa.zw);
++#endif
+         return;
+     }
+ #endif
+@@ -355,13 +383,18 @@ void load_a_to_shmem(const uint pos_a, const uint row, const uint col, const uin
  
          const float d = float(a_q4_0_p16.data[ib].d);
          const uint vui = uint(a_q4_0_p16.data[ib].qs[2*iqs]) | (uint(a_q4_0_p16.data[ib].qs[2*iqs + 1]) << 16);
@@ -562,7 +602,7 @@ index 588fb73..acb2db6 100644
      } else if (MmTypeA == GGML_TYPE_Q4_1) {
          const uint idx = pos_a + col * p.stride_a / mm_load_vec_a() + row;
          const uint k_pair = row * mm_load_vec_a() / 4;
-@@ -371,8 +395,8 @@ void load_a_to_shmem(const uint pos_a, const uint row, const uint col, const uin
+@@ -371,8 +404,8 @@ void load_a_to_shmem(const uint pos_a, const uint row, const uint col, const uin
  
          const vec2 dm = vec2(a_q4_1_p32.data[ib].dm);
          const uint vui = a_q4_1_p32.data[ib].qs[iqs];
@@ -573,7 +613,7 @@ index 588fb73..acb2db6 100644
  
          store_a(col, k_pair, FLOAT_TYPEV2(v0.xy));
          store_a(col, k_pair + 1, FLOAT_TYPEV2(v0.zw));
-@@ -425,12 +449,16 @@ void load_a_to_shmem(const uint pos_a, const uint row, const uint col, const uin
+@@ -425,12 +458,16 @@ void load_a_to_shmem(const uint pos_a, const uint row, const uint col, const uin
          const uint iqs = idx & 0x07;
  
          const float d = float(a_q8_0_p16.data[ib].d);
@@ -593,7 +633,7 @@ index 588fb73..acb2db6 100644
      } else if (MmTypeA == GGML_TYPE_Q1_0) {
          const uint idx = pos_a + col * p.stride_a / mm_load_vec_a() + row;
          const uint k_pair = row * mm_load_vec_a() / 2;
-@@ -468,9 +496,9 @@ void load_a_to_shmem(const uint pos_a, const uint row, const uint col, const uin
+@@ -468,9 +505,9 @@ void load_a_to_shmem(const uint pos_a, const uint row, const uint col, const uin
          const uint scalesi = iqs / 8;                      // 0..15
          const uint qsshift = ((iqs % 64) / 16) * 2;        // 0,2,4,6
  
@@ -606,7 +646,7 @@ index 588fb73..acb2db6 100644
  
          const vec4 v = dm.x * float(scales & 0xF) * qs - dm.y * float(scales >> 4);
  
-@@ -491,12 +519,14 @@ void load_a_to_shmem(const uint pos_a, const uint row, const uint col, const uin
+@@ -491,12 +528,14 @@ void load_a_to_shmem(const uint pos_a, const uint row, const uint col, const uin
          const uint halfsplit = ((iqs % 64) / 16);    // 0,1,2,3
          const uint qsshift = halfsplit * 2;          // 0,2,4,6
  
@@ -626,7 +666,7 @@ index 588fb73..acb2db6 100644
  
          store_a(col, k_pair, FLOAT_TYPEV2(dl * (qs.x - hm.x),
                                          dl * (qs.y - hm.y)));
-@@ -513,7 +543,7 @@ void load_a_to_shmem(const uint pos_a, const uint row, const uint col, const uin
+@@ -513,7 +552,7 @@ void load_a_to_shmem(const uint pos_a, const uint row, const uint col, const uin
          const uint is = 2 * n + b;                 // 0..7
          const uint qsi = n * 32 + (iqs % 16) * 2;  // 0,2,4..126
  
@@ -635,7 +675,7 @@ index 588fb73..acb2db6 100644
  
          const uvec3 scales = uvec3(a_q4_k_p32.data[ib].scales[0],
                                      a_q4_k_p32.data[ib].scales[1],
-@@ -527,16 +557,22 @@ void load_a_to_shmem(const uint pos_a, const uint row, const uint col, const uin
+@@ -527,16 +566,22 @@ void load_a_to_shmem(const uint pos_a, const uint row, const uint col, const uin
          const uint mbidxshift0 = (is < 4) ? scalesoffs : scalesoffs + 4;
          const uint mbidxshift1 = (is < 4) ? scalesoffs : scalesoffs + 2;
  
@@ -662,7 +702,7 @@ index 588fb73..acb2db6 100644
      } else if (MmTypeA == GGML_TYPE_Q5_K) {
          const uint idx = pos_a + col * p.stride_a / mm_load_vec_a() + row;
          const uint k_pair = row * mm_load_vec_a() / 2;
-@@ -550,7 +586,7 @@ void load_a_to_shmem(const uint pos_a, const uint row, const uint col, const uin
+@@ -550,7 +595,7 @@ void load_a_to_shmem(const uint pos_a, const uint row, const uint col, const uin
          const uint qsi = n * 32 + (iqs % 16) * 2;  // 0,2,4..126
          const uint qhi = (iqs % 16) * 2;           // 0,2,4..30
  
@@ -671,7 +711,7 @@ index 588fb73..acb2db6 100644
  
          const uvec3 scales = uvec3(a_q5_k_p32.data[ib].scales[0],
                                      a_q5_k_p32.data[ib].scales[1],
-@@ -564,18 +600,23 @@ void load_a_to_shmem(const uint pos_a, const uint row, const uint col, const uin
+@@ -564,18 +609,23 @@ void load_a_to_shmem(const uint pos_a, const uint row, const uint col, const uin
          const uint mbidxshift0 = (is < 4) ? scalesoffs : scalesoffs + 4;
          const uint mbidxshift1 = (is < 4) ? scalesoffs : scalesoffs + 2;
  
@@ -699,7 +739,7 @@ index 588fb73..acb2db6 100644
      } else if (MmTypeA == GGML_TYPE_Q6_K) {
          const uint idx = pos_a + col * p.stride_a / mm_load_vec_a() + row;
          const uint k_pair = row * mm_load_vec_a() / 2;
-@@ -591,11 +632,11 @@ void load_a_to_shmem(const uint pos_a, const uint row, const uint col, const uin
+@@ -591,11 +641,11 @@ void load_a_to_shmem(const uint pos_a, const uint row, const uint col, const uin
          const uint qsi = n * 32 + (iqs % 32);       // 0..63
          const uint qhi = n * 16 + (iqs % 16);       // 0..31
  
@@ -713,7 +753,7 @@ index 588fb73..acb2db6 100644
  
          store_a(col, k_pair, FLOAT_TYPEV2(q.x, q.y));
      } else if (MmTypeA == GGML_TYPE_TQ1_0) {
-@@ -636,6 +677,7 @@ void load_a_to_shmem(const uint pos_a, const uint row, const uint col, const uin
+@@ -636,6 +686,7 @@ void load_a_to_shmem(const uint pos_a, const uint row, const uint col, const uin
  #endif
  }
  
@@ -721,16 +761,62 @@ index 588fb73..acb2db6 100644
  #if !defined(MUL_MAT_ID)
  void load_b_to_shmem(const uint pos_b, const uint row, const uint col, const uint idx_n, const uint block, const uint end_k) {
  #if LOAD_VEC_B == 8
-@@ -721,3 +763,4 @@ void load_b_to_shmem(const uint pos_b, const uint row, const uint col, const uin
+@@ -721,3 +772,4 @@ void load_b_to_shmem(const uint pos_b, const uint row, const uint col, const uin
      }
  }
  #endif
 +#endif // MULMAT_FIXED_TILES
 diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp b/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
-index fb99f8f..86099af 100644
+index fb99f8f..0833c14 100644
 --- a/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
 +++ b/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
-@@ -663,6 +663,60 @@ void matmul_shaders(bool fp16, MatMulIdType matmul_id_type, bool coopmat, bool c
+@@ -617,6 +617,45 @@ void matmul_shaders(bool fp16, MatMulIdType matmul_id_type, bool coopmat, bool c
+             if (!coopmat2) {
+                 string_to_spv(shader_name + "_" + tname + "_f32" + dot2_sfx, source_name, merge_maps(merge_maps(base_dict, float_type_dict), {{data_a_key, "1"}, {"LOAD_VEC_A", load_vec}, {"LOAD_VEC_B", load_vec}, {"B_TYPE", aligned_b_type_f32}, {"B_TYPE_SCALAR", "float"}, {"B_TYPEV4", "vec4"}, {"D_TYPE", "float"}}), fp16, coopmat, coopmat2, f16acc);
+             }
++
++            // Fixed-tile aligned f32 variants for the non-coopmat subgroup path.
++            // Compile-time tile dimensions let the driver unroll the accumulator
++            // loops into registers instead of indexing local arrays.
++            if (tname == "f32" && fp16 && !f16acc && !coopmat && !coopmat2 &&
++                matmul_id_type == MatMulIdType::NONE && !dot2) {
++                static const char * fixed_keys[11] = {
++                    "FIXED_BLOCK_SIZE", "FIXED_BM", "FIXED_BN", "FIXED_BK",
++                    "FIXED_WM", "FIXED_WN", "FIXED_WMITER", "FIXED_TM",
++                    "FIXED_TN", "FIXED_TK", "FIXED_WARP",
++                };
++                struct fixed_tile_def {
++                    const char * sfx;
++                    const char * dims[11];
++                };
++                static const fixed_tile_def fixed_tiles[2] = {
++                    {"fixed_s", {"64", "32", "32", "32", "32", "32", "2", "2", "2", "1", "64"}},
++                    {"fixed_m", {"64", "64", "64", "32", "64", "64", "2", "4", "4", "1", "64"}},
++                };
++                const std::map<std::string, std::string> f32_base = {
++                    {"DATA_A_F32", "1"},
++                    {"LOAD_VEC_A", load_vec},
++                    {"LOAD_VEC_B", load_vec},
++                    {"B_TYPE", aligned_b_type_f32},
++                    {"B_TYPE_SCALAR", "float"},
++                    {"B_TYPEV4", "vec4"},
++                    {"D_TYPE", "float"},
++                    {"MULMAT_FIXED_TILES", "1"},
++                    {"FIXED_A_V4", "1"},
++                };
++                for (const auto & ft : fixed_tiles) {
++                    std::map<std::string, std::string> fd = merge_maps(merge_maps(base_dict, float_type_dict), f32_base);
++                    for (int k = 0; k < 11; k++) {
++                        fd[fixed_keys[k]] = ft.dims[k];
++                    }
++                    string_to_spv(shader_name + "_" + tname + "_f32_" + ft.sfx, source_name, fd,
++                                  fp16, coopmat, coopmat2, false);
++                }
++            }
+             continue;
+         }
+ 
+@@ -663,6 +702,60 @@ void matmul_shaders(bool fp16, MatMulIdType matmul_id_type, bool coopmat, bool c
          if (coopmat2 && (tname == "q4_k" || tname == "q5_k")) {
              string_to_spv(shader_name + "_" + tname + "_f16" + dot2_sfx, source_name, merge_maps(merge_maps(base_dict, float_type_dict), {{data_a_key, "1"}, {"LOAD_VEC_A", load_vec}, {"LOAD_VEC_B", load_vec}, {"B_TYPE", aligned_b_type_f16}, {"B_TYPE_SCALAR", "float16_t"}, {"B_TYPEV4", "f16vec4"}, {"D_TYPE", "float"}}), fp16, coopmat, coopmat2, f16acc);
          }

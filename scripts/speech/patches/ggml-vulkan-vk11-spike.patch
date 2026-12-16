@@ -139,13 +139,14 @@
      ) {
          GGML_ASSERT(!key.stream_k || (!key.mul_mat_id && param_count == 3 && push_constant_size == sizeof(vk_mat_mat_push_constants) && create_aligned));
          // Non-ID matmul shaders declare the Stream-K scratch binding in all specializations.
-@@ -2563,10 +2665,24 @@
+@@ -2563,10 +2665,25 @@
                      }
                      spec[stream_k_spec_id] = 1;
                  }
 +                size_t a_len = spv_len;
 +                const void * a_data = spv_data;
-+                if (fixed_aligned_tiles && !key.stream_k && tc.narrow_n_max == 0 && tc.warptile.size() >= 4 && tc.warptile[3] == 32) {
++                if (fixed_aligned_tiles && !key.stream_k && tc.narrow_n_max == 0 && tc.warptile.size() >= 4 &&
++                    (tc.warptile[3] == 32 || key.type_a == GGML_TYPE_F32)) {
 +                    for (const auto& ft : *fixed_aligned_tiles) {
 +                        // Fixed shaders have compile-time tile dimensions; only the
 +                        // workgroup tile footprint (BM, BN) must match the dispatch.
@@ -165,7 +166,7 @@
                      tc.wg_denoms, spec, tc.align,
                      disable_robustness, rfs, rsgs);
              }
-@@ -2979,6 +3095,21 @@
+@@ -2979,6 +3096,37 @@
                  create_mm_pipelines(key, tc, name, len, data, pc_size, pc, qs, false, rsgs > 0, rsgs);
              }
          };
@@ -184,10 +185,43 @@
 +                create_mm_pipelines(key, tc, name, len, data, pc_size, pc, qs, false, false, 0, true, false, &fixed);
 +            }
 +        };
++        auto sg_create_fixed = [&](vk_matmul_pipeline_key key, const std::vector<vk_tile_config>& tc_base,
++                                   const std::string& name, size_t len, const void* data,
++                                   size_t fixed_s_len, const void* fixed_s_data,
++                                   size_t fixed_m_len, const void* fixed_m_data,
++                                   uint32_t pc_size, uint32_t pc) {
++            auto tc = filter_tc(tc_base, key.type_a, key.mul_mat_id);
++            if (!tc.empty()) {
++                const std::vector<vk_fixed_mm_tile> fixed = {
++                    { fixed_s_data, fixed_s_len, {  64, 32, 32, 32, 32, 32, 2, 2, 2, 1, 64 } },
++                    { fixed_m_data, fixed_m_len, {  64, 64, 64, 32, 64, 64, 2, 4, 4, 1, 64 } },
++                };
++                create_mm_pipelines(key, tc, name, len, data, pc_size, pc,
++                    [&](const std::vector<uint32_t>& wt, bool a) { return ggml_vk_mul_mm_spec(wt, a); },
++                    false, false, 0, true, false, &fixed);
++            }
++        };
  #if defined(GGML_VULKAN_INTEGER_DOT_GLSLC_SUPPORT)
          auto sg_create_mmq = [&](vk_matmul_pipeline_key key, const std::vector<vk_tile_config>& tc_base,
                                   const std::string& name, size_t len, const void* data, uint32_t pc_size, uint32_t pc,
-@@ -3013,10 +3144,33 @@
+@@ -3004,7 +3152,15 @@
+             #define SPV_DOT2(NAME) (device->dot2_f16 ? NAME ## _dot2_len : NAME ## _len), (device->dot2_f16 ? NAME ## _dot2_data : NAME ## _data)
+             #define SPV_DOT2_F16ACC(NAME) (device->dot2_f16 ? NAME ## _dot2_f16acc_len : NAME ## _f16acc_len), (device->dot2_f16 ? NAME ## _dot2_f16acc_data : NAME ## _f16acc_data)
+ 
+-            sg_create({GGML_TYPE_F32, GGML_TYPE_F32, false, false}, tc_mm, "matmul_f32_f32", SPV_DOT2(matmul_f32_f32), sizeof(vk_mat_mat_push_constants), 3);
++            if (device->dot2_f16) {
++                sg_create({GGML_TYPE_F32, GGML_TYPE_F32, false, false}, tc_mm, "matmul_f32_f32", SPV_DOT2(matmul_f32_f32), sizeof(vk_mat_mat_push_constants), 3);
++            } else {
++                sg_create_fixed({GGML_TYPE_F32, GGML_TYPE_F32, false, false}, tc_mm, "matmul_f32_f32",
++                    matmul_f32_f32_len, matmul_f32_f32_data,
++                    matmul_f32_f32_fixed_s_len, matmul_f32_f32_fixed_s_data,
++                    matmul_f32_f32_fixed_m_len, matmul_f32_f32_fixed_m_data,
++                    sizeof(vk_mat_mat_push_constants), 3);
++            }
+             sg_create({GGML_TYPE_F32, GGML_TYPE_F16, false, false}, tc_mm, "matmul_f32_f16", SPV_DOT2(matmul_f32_f16), sizeof(vk_mat_mat_push_constants), 3);
+             sg_create({GGML_TYPE_F16, GGML_TYPE_F16, false, true},  tc_mm, "matmul_f16_f16acc",     SPV_DOT2_F16ACC(matmul_f16),     sizeof(vk_mat_mat_push_constants), 3);
+             sg_create({GGML_TYPE_F16, GGML_TYPE_F16, false, false}, tc_mm, "matmul_f16",            SPV_DOT2(matmul_f16),            sizeof(vk_mat_mat_push_constants), 3);
+@@ -3013,10 +3169,33 @@
              // BF16 - no dot2
              sg_create({GGML_TYPE_BF16, GGML_TYPE_BF16, false, false}, tc_mm, "matmul_bf16", matmul_bf16_len, matmul_bf16_data, sizeof(vk_mat_mat_push_constants), 3);
  
@@ -225,7 +259,7 @@
      #define X_SG(TYPE, tstr) \
              sg_create({TYPE, GGML_TYPE_F32, false, true},  tc_mmq, "matmul_" #tstr "_f32_f16acc", SPV_DOT2_F16ACC(matmul_##tstr##_f32), sizeof(vk_mat_mat_push_constants), 3); \
              sg_create({TYPE, GGML_TYPE_F32, false, false}, tc_mmq, "matmul_" #tstr "_f32",        SPV_DOT2(matmul_##tstr##_f32),        sizeof(vk_mat_mat_push_constants), 3);
-@@ -3129,9 +3283,10 @@
+@@ -3129,9 +3308,10 @@
              sg_create({GGML_TYPE_F16, GGML_TYPE_F32, false, false}, tc_mm, "matmul_f16_f32", matmul_f16_f32_fp32_len, matmul_f16_f32_fp32_data, sizeof(vk_mat_mat_push_constants), 3);
              sg_create({GGML_TYPE_BF16, GGML_TYPE_BF16, false, false}, tc_mm, "matmul_bf16",  matmul_bf16_fp32_len,    matmul_bf16_fp32_data,    sizeof(vk_mat_mat_push_constants), 3);
  
@@ -239,7 +273,7 @@
      #define X_SG_FP32(TYPE, tstr) \
              sg_create({TYPE, GGML_TYPE_F32, false, false}, tc_mmq, "matmul_" #tstr "_f32", matmul_##tstr##_f32_fp32_len, matmul_##tstr##_f32_fp32_data, sizeof(vk_mat_mat_push_constants), 3);
              FOR_EACH_LUT_TYPE(X_SG_FP32)
-@@ -3184,6 +3339,7 @@
+@@ -3184,6 +3364,7 @@
              }
          }
      }
@@ -247,7 +281,7 @@
  #undef FOR_EACH_LUT_TYPE
  #undef FOR_EACH_LUT_TYPE_NONFP4
  #undef FOR_EACH_LUT_FP4_TYPE
-@@ -4611,6 +4767,11 @@
+@@ -4611,6 +4792,11 @@
          const char* GGML_VK_DISABLE_GRAPH_OPTIMIZE = getenv("GGML_VK_DISABLE_GRAPH_OPTIMIZE");
          device->disable_graph_optimize = GGML_VK_DISABLE_GRAPH_OPTIMIZE != nullptr;
          device->disable_narrow_mul_mat = getenv("GGML_VK_DISABLE_NARROW_MUL_MAT") != nullptr;
@@ -259,7 +293,7 @@
  
          bool fp16_storage = false;
          bool fp16_compute = false;
-@@ -5109,8 +5270,50 @@
+@@ -5109,8 +5295,50 @@
              device_extensions.push_back("VK_EXT_device_fault");
          }
  
@@ -310,7 +344,7 @@
          device->device_fault = device->device_fault && fault_features.deviceFault;
  
          device->has_internally_synchronized_queues = internally_synchronized_queues_features.internallySynchronizedQueues;
-@@ -5445,6 +5648,18 @@
+@@ -5445,6 +5673,18 @@
  #endif
          device->name = GGML_VK_NAME + std::to_string(idx);
  
@@ -329,7 +363,7 @@
          device_create_info
              .setFlags(vk::DeviceCreateFlags())
              .setQueueCreateInfos(device_queue_create_infos)
-@@ -15690,13 +15905,15 @@
+@@ -15690,13 +15930,15 @@
                  ctx->num_additional_fused_ops = num_adds - 1;
                  fusion_string = "MULTI_ADD";
                  std::fill_n(op_srcs_fused_elementwise, ctx->num_additional_fused_ops + 1, true);
@@ -347,7 +381,7 @@
                  ctx->num_additional_fused_ops = 1;
                  fusion_string = "MUL_MAT_ADD";
                  op_srcs_fused_elementwise[0] = false;
-@@ -16725,6 +16942,15 @@
+@@ -16725,6 +16967,15 @@
      ggml_backend_vk_device_context * ctx = (ggml_backend_vk_device_context *)dev->context;
      const vk_device& device = ggml_vk_get_device(ctx->device);
  
@@ -363,7 +397,7 @@
      const bool uses_bda = (op->op == GGML_OP_IM2COL || op->op == GGML_OP_IM2COL_3D) &&
                            device->shader_int64 && device->buffer_device_address;
  
-@@ -17470,7 +17696,12 @@
+@@ -17470,7 +17721,12 @@
          vk::Semaphore sem = vkev->tl_semaphore.s;
          uint64_t val = vkev->tl_semaphore.value;
          vk::SemaphoreWaitInfo swi{vk::SemaphoreWaitFlags{}, sem, val};
