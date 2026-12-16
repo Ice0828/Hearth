@@ -1,0 +1,793 @@
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/dequant_funcs.glsl b/ggml/src/ggml-vulkan/vulkan-shaders/dequant_funcs.glsl
+index 911ceac..5f71a27 100644
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/dequant_funcs.glsl
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/dequant_funcs.glsl
+@@ -4,6 +4,14 @@
+ 
+ #include "types.glsl"
+ 
++vec4 unpack8_u(uint v) {
++    return vec4(float(v & 0xFFu), float((v >> 8) & 0xFFu), float((v >> 16) & 0xFFu), float(v >> 24));
++}
++float unpack8_s8(uint b) {
++    b &= 0xFFu;
++    return float(int(b) - ((b & 0x80u) != 0u ? 256 : 0));
++}
++
+ #if defined(DATA_A_F32)
+ FLOAT_TYPE dequantize1(uint ib, uint iqs, uint a_offset) {
+     return data_a[a_offset + ib];
+@@ -121,9 +129,9 @@ vec2 dequantize(uint ib, uint iqs, uint a_offset) {
+     return vec2(int(data_a[a_offset + ib].qs[iqs]), int(data_a[a_offset + ib].qs[iqs + 1]));
+ }
+ vec4 dequantize4(uint ib, uint iqs, uint a_offset) {
+-    const i8vec2 v0 = unpack8(int32_t(data_a_packed16[a_offset + ib].qs[iqs/2])).xy; // vec4 used due to #12147
+-    const i8vec2 v1 = unpack8(int32_t(data_a_packed16[a_offset + ib].qs[iqs/2 + 1])).xy;
+-    return vec4(v0.x, v0.y, v1.x, v1.y);
++    const uint w0 = uint(data_a_packed16[a_offset + ib].qs[iqs/2]) & 0xFFFFu;
++    const uint w1 = uint(data_a_packed16[a_offset + ib].qs[iqs/2 + 1]) & 0xFFFFu;
++    return vec4(unpack8_s8(w0), unpack8_s8(w0 >> 8), unpack8_s8(w1), unpack8_s8(w1 >> 8));
+ }
+ #endif
+ 
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/dot_product_funcs.glsl b/ggml/src/ggml-vulkan/vulkan-shaders/dot_product_funcs.glsl
+index d7a9804..ceb94dc 100644
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/dot_product_funcs.glsl
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/dot_product_funcs.glsl
+@@ -45,6 +45,13 @@ ACC_TYPEV2 dot_product_v2(FLOAT_TYPEV2 a0, FLOAT_TYPEV2 a1, FLOAT_TYPEV2 b, ACC_
+     acc = fma(ACC_TYPEV2(a0.y, a1.y), ACC_TYPEV2(b.y), acc);
+     return fma(ACC_TYPEV2(a0.x, a1.x), ACC_TYPEV2(b.x), acc);
+ }
++
++#ifdef MULMAT_FIXED_TILES
++ACC_TYPEV2 dot_product_v2_bcast2(FLOAT_TYPEV2 a0, FLOAT_TYPEV2 a1, FLOAT_TYPEV2 b1, FLOAT_TYPEV2 b0, ACC_TYPEV2 acc) {
++    acc = fma(ACC_TYPEV2(a0.y, a1.y), b1, acc);
++    return fma(ACC_TYPEV2(a0.x, a1.x), b0, acc);
++}
++#endif
+ #else
+ ACC_TYPEV2 dot_product_v2(FLOAT_TYPEV4 a0, FLOAT_TYPEV4 a1, FLOAT_TYPEV4 b, ACC_TYPEV2 acc) {
+     return ACC_TYPEV2(dot_product(a0, b, acc.x), dot_product(a1, b, acc.y));
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_q4_k.comp b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_q4_k.comp
+index 93fbacc..f88b79b 100644
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_q4_k.comp
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_q4_k.comp
+@@ -4,6 +4,10 @@
+ 
+ #include "mul_mat_vec_base.glsl"
+ 
++vec4 unpack8_u(uint v) {
++    return vec4(float(v & 0xFFu), float((v >> 8) & 0xFFu), float((v >> 16) & 0xFFu), float(v >> 24));
++}
++
+ layout(local_size_x_id = 0, local_size_y = 1, local_size_z = 1) in;
+ 
+ FLOAT_TYPE temp[NUM_COLS][NUM_ROWS];
+@@ -22,8 +26,8 @@ void calc_superblock(const uint a_offset, const uint b_offset, const uint v_im,
+ 
+         const uint32_t scale_0_4_l = (scale4_u32 << 16) | scale0_u32;
+         const uint32_t scale_0_4_h = (scale_0_4_l & 0xC0C0C0C0) >> 2;
+-        const vec4 scale_0_4_l_f = vec4(unpack8(scale_0_4_l & 0x3F3F3F3F));
+-        const vec4 scale8_f = vec4(unpack8((((scale8_u32 << 12) | scale8_u32) & 0x0F0F0F0F) | scale_0_4_h));
++        const vec4 scale_0_4_l_f = unpack8_u(scale_0_4_l & 0x3F3F3F3F);
++        const vec4 scale8_f = unpack8_u((((scale8_u32 << 12) | scale8_u32) & 0x0F0F0F0F) | scale_0_4_h);
+ 
+         const FLOAT_TYPE sc0 = scale_0_4_l_f.x;
+         const FLOAT_TYPE sc1 = scale_0_4_l_f.y;
+@@ -42,10 +46,10 @@ void calc_superblock(const uint a_offset, const uint b_offset, const uint v_im,
+         const uint32_t qs64_u32_lo4 = qs64_u32 & 0x0F0F0F0F;
+         const uint32_t qs64_u32_hi4 = (qs64_u32 >> 4) & 0x0F0F0F0F;
+ 
+-        const vec4 qs0_lo4 = vec4(unpack8(qs0_u32_lo4));
+-        const vec4 qs64_lo4 = vec4(unpack8(qs64_u32_lo4));
+-        const vec4 qs0_hi4 = vec4(unpack8(qs0_u32_hi4));
+-        const vec4 qs64_hi4 = vec4(unpack8(qs64_u32_hi4));
++        const vec4 qs0_lo4 = unpack8_u(qs0_u32_lo4);
++        const vec4 qs64_lo4 = unpack8_u(qs64_u32_lo4);
++        const vec4 qs0_hi4 = unpack8_u(qs0_u32_hi4);
++        const vec4 qs64_hi4 = unpack8_u(qs64_u32_hi4);
+ 
+         const FLOAT_TYPE q4_0  = qs0_lo4.x;
+         const FLOAT_TYPE q4_1  = qs0_lo4.y;
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_q5_k.comp b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_q5_k.comp
+index 54d7e1b..8886610 100644
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_q5_k.comp
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_q5_k.comp
+@@ -4,6 +4,10 @@
+ 
+ #include "mul_mat_vec_base.glsl"
+ 
++vec4 unpack8_u(uint v) {
++    return vec4(float(v & 0xFFu), float((v >> 8) & 0xFFu), float((v >> 16) & 0xFFu), float(v >> 24));
++}
++
+ layout(local_size_x_id = 0, local_size_y = 1, local_size_z = 1) in;
+ 
+ FLOAT_TYPE temp[NUM_COLS][NUM_ROWS];
+@@ -22,8 +26,8 @@ void calc_superblock(const uint a_offset, const uint b_offset, const uint v_im,
+ 
+         const uint32_t scale_0_4_l = (scale4_u32 << 16) | scale0_u32;
+         const uint32_t scale_0_4_h = (scale_0_4_l & 0xC0C0C0C0) >> 2;
+-        const vec4 scale_0_4_l_f = vec4(unpack8(scale_0_4_l & 0x3F3F3F3F));
+-        const vec4 scale8_f = vec4(unpack8((((scale8_u32 << 12) | scale8_u32) & 0x0F0F0F0F) | scale_0_4_h));
++        const vec4 scale_0_4_l_f = unpack8_u(scale_0_4_l & 0x3F3F3F3F);
++        const vec4 scale8_f = unpack8_u((((scale8_u32 << 12) | scale8_u32) & 0x0F0F0F0F) | scale_0_4_h);
+ 
+         const FLOAT_TYPE sc0 = scale_0_4_l_f.x;
+         const FLOAT_TYPE sc1 = scale_0_4_l_f.y;
+@@ -54,10 +58,10 @@ void calc_superblock(const uint a_offset, const uint b_offset, const uint v_im,
+         qs64_80_u32_lo4 += qs64_80_lo4_offset16;
+         qs64_80_u32_hi4 += qs64_80_hi4_offset16;
+ 
+-        const vec4 qs0_16_lo4 = vec4(unpack8(qs0_16_u32_lo4));
+-        const vec4 qs64_80_lo4 = vec4(unpack8(qs64_80_u32_lo4));
+-        const vec4 qs0_16_hi4 = vec4(unpack8(qs0_16_u32_hi4));
+-        const vec4 qs64_80_hi4 = vec4(unpack8(qs64_80_u32_hi4));
++        const vec4 qs0_16_lo4 = unpack8_u(qs0_16_u32_lo4);
++        const vec4 qs64_80_lo4 = unpack8_u(qs64_80_u32_lo4);
++        const vec4 qs0_16_hi4 = unpack8_u(qs0_16_u32_hi4);
++        const vec4 qs64_80_hi4 = unpack8_u(qs64_80_u32_hi4);
+ 
+         const FLOAT_TYPE q4_0  = qs0_16_lo4.x;
+         const FLOAT_TYPE q4_1  = qs0_16_lo4.y;
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_q6_k.comp b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_q6_k.comp
+index 3e89d91..5b69878 100644
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_q6_k.comp
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_q6_k.comp
+@@ -4,6 +4,10 @@
+ 
+ #include "mul_mat_vec_base.glsl"
+ 
++vec4 unpack8_u(uint v) {
++    return vec4(float(v & 0xFFu), float((v >> 8) & 0xFFu), float((v >> 16) & 0xFFu), float(v >> 24));
++}
++
+ layout(local_size_x_id = 0, local_size_y = 1, local_size_z = 1) in;
+ 
+ shared FLOAT_TYPE sccache[2][BLOCK_SIZE/16][16];
+@@ -46,10 +50,10 @@ void calc_superblock(const uint a_offset, const uint b_offset, const uint itid,
+         const uint32_t q2_u32 = ql0_u32_hi4  | qh4_u32;
+         const uint32_t q3_u32 = ql32_u32_hi4 | qh6_u32;
+ 
+-        const vec4 q0 = vec4(unpack8(q0_u32)) - 32;
+-        const vec4 q1 = vec4(unpack8(q1_u32)) - 32;
+-        const vec4 q2 = vec4(unpack8(q2_u32)) - 32;
+-        const vec4 q3 = vec4(unpack8(q3_u32)) - 32;
++        const vec4 q0 = unpack8_u(q0_u32) - 32;
++        const vec4 q1 = unpack8_u(q1_u32) - 32;
++        const vec4 q2 = unpack8_u(q2_u32) - 32;
++        const vec4 q3 = unpack8_u(q3_u32) - 32;
+ 
+         if (all_threads) {
+             sccache[csel][ix][itid] = FLOAT_TYPE(data_a[ib0 + i].scales[itid]);
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mm.comp b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mm.comp
+index 68de763..76195d8 100644
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mm.comp
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mm.comp
+@@ -33,8 +33,20 @@
+ 
+ #ifdef MULMAT_QUANT
+ #include "ggml_type_ids.glsl"
++#ifdef QUANT_SINGLE_TYPE
++// Single-type compile: fold the type selection at compile time so only one
++// quant branch survives optimization. The spec constant at id 12 is kept only
++// for the generic shader layout; the fixed-tile variant has no spec constants.
++#ifdef MULMAT_FIXED_TILES
++#define MmTypeA QUANT_SINGLE_TYPE
++#else
++layout (constant_id = 12) const uint MmTypeA_spec = QUANT_SINGLE_TYPE;
++#define MmTypeA QUANT_SINGLE_TYPE
++#endif
++#else
+ layout (constant_id = 12) const uint MmTypeA = 0;
+ #endif
++#endif
+ 
+ #include "types.glsl"
+ #include "dot_product_funcs.glsl"
+@@ -49,7 +61,24 @@ layout (constant_id = 12) const uint MmTypeA = 0;
+ #define LOAD_VEC_B 1
+ #endif
+ 
++#ifdef MULMAT_FIXED_TILES
++// Fixed-tile specialization: all tile dimensions are compile-time constants so
++// the GLSL unroll pragmas actually unroll and the accumulators stay in registers.
++const uint ALIGNED = 1;
++const uint BLOCK_SIZE = FIXED_BLOCK_SIZE;
++const uint BM = FIXED_BM;
++const uint BN = FIXED_BN;
++const uint BK = FIXED_BK;
++const uint WM = FIXED_WM;
++const uint WN = FIXED_WN;
++const uint WMITER = FIXED_WMITER;
++const uint TM = FIXED_TM;
++const uint TN = FIXED_TN;
++const uint TK = FIXED_TK;
++const uint WARP = FIXED_WARP;
++#else
+ layout (constant_id = 11) const uint ALIGNED = 0;
++#endif
+ 
+ #ifdef MULMAT_QUANT
+ 
+@@ -77,7 +106,11 @@ uint mm_load_vec_a() {
+ #define TO_FLOAT_TYPE FLOAT_TYPE
+ #endif
+ 
++#ifdef MULMAT_FIXED_TILES
++layout(local_size_x = FIXED_BLOCK_SIZE, local_size_y = 1, local_size_z = 1) in;
++#else
+ layout(local_size_x_id = 0, local_size_y = 1, local_size_z = 1) in;
++#endif
+ 
+ #ifndef MULMAT_QUANT
+ layout (binding = 0) readonly buffer A {A_TYPE data_a[];};
+@@ -174,6 +207,7 @@ layout (push_constant) uniform parameter
+ #endif
+ } p;
+ 
++#ifndef MULMAT_FIXED_TILES
+ layout (constant_id = 0) const uint BLOCK_SIZE = 64;
+ layout (constant_id = 1) const uint BM = 64;
+ layout (constant_id = 2) const uint BN = 64;
+@@ -192,6 +226,9 @@ layout (constant_id = 10) const uint WARP = 32;
+ layout (constant_id = 3) const uint BK = 16;  // Assumed to be 32 if working with a quant
+ #define BK_STEP 2
+ #endif
++#else
++#define BK_STEP 2
++#endif
+ 
+ #ifdef COOPMAT
+ #ifdef MULMAT_QUANT
+@@ -206,12 +243,30 @@ const uint SHMEM_STRIDE_PAD = 1;
+ const bool APPLY_SLM_A_RESHAPE = false;
+ #endif
+ #ifndef MUL_MAT_ID
++#ifdef MULMAT_FIXED_TILES
++const bool stream_k = false;
++#else
+ layout(constant_id = 15) const bool stream_k = false;
+ #endif
++#endif
+ #define SHMEM_STRIDE (BK / 2 + SHMEM_STRIDE_PAD)
+ 
++#ifdef MULMAT_FIXED_TILES
++#if defined(FIXED_A_V4)
++const uint FIXED_A_STRIDE = BK / 4 + 1;
++shared FLOAT_TYPEV4 buf_av[BM * FIXED_A_STRIDE];
++#else
++shared FLOAT_TYPEV2 buf_a[BM * SHMEM_STRIDE];
++#endif
++#if FIXED_TN == 4
++shared FLOAT_TYPEV4 buf_bv[BK * (BN / 4)];
++#else
++shared FLOAT_TYPEV2 buf_bv[BK * (BN / 2)];
++#endif
++#else
+ shared FLOAT_TYPEV2 buf_a[BM * SHMEM_STRIDE];
+ shared FLOAT_TYPEV2 buf_b[BN * SHMEM_STRIDE];
++#endif
+ 
+ #define NUM_WARPS (BLOCK_SIZE / WARP)
+ 
+@@ -226,6 +281,43 @@ shared ACC_TYPE coopmat_stage[TM * TN * NUM_WARPS];
+ #include "iq_shmem_init.glsl"
+ #endif
+ 
++#if defined(MULMAT_FIXED_TILES) && defined(FIXED_A_V4)
++#if FIXED_TN == 4
++#define FIXED_DOT_K(KK, COMP) \
++    { \
++        const FLOAT_TYPEV4 fixed_b4 = buf_bv[(4 * i4 + (KK)) * (BN / 4) + b_col4]; \
++        FLOAT_TYPEV2 fixed_bb[TN]; \
++        fixed_bb[0] = fixed_b4.xx; fixed_bb[1] = fixed_b4.yy; \
++        fixed_bb[2] = fixed_b4.zz; fixed_bb[3] = fixed_b4.ww; \
++        [[unroll]] for (uint cc = 0; cc < TN; cc++) { \
++            [[unroll]] for (uint wsir = 0; wsir < WMITER; wsir++) { \
++                [[unroll]] for (uint cr = 0; cr < TM / 2; cr++) { \
++                    const uint sums_idx = (wsic * TN + cc) * WMITER * (TM / 2) + wsir * (TM / 2) + cr; \
++                    const FLOAT_TYPEV2 fixed_ap = FLOAT_TYPEV2(cache_a4[wsir * TM + 2 * cr].COMP, cache_a4[wsir * TM + 2 * cr + 1].COMP); \
++                    sums[sums_idx] = fma(fixed_ap, fixed_bb[cc], sums[sums_idx]); \
++                } \
++            } \
++        } \
++    }
++#else
++#define FIXED_DOT_K(KK, COMP) \
++    { \
++        const FLOAT_TYPEV2 fixed_b2 = buf_bv[(4 * i4 + (KK)) * (BN / 2) + b_col2]; \
++        FLOAT_TYPEV2 fixed_bb[TN]; \
++        fixed_bb[0] = fixed_b2.xx; fixed_bb[1] = fixed_b2.yy; \
++        [[unroll]] for (uint cc = 0; cc < TN; cc++) { \
++            [[unroll]] for (uint wsir = 0; wsir < WMITER; wsir++) { \
++                [[unroll]] for (uint cr = 0; cr < TM / 2; cr++) { \
++                    const uint sums_idx = (wsic * TN + cc) * WMITER * (TM / 2) + wsir * (TM / 2) + cr; \
++                    const FLOAT_TYPEV2 fixed_ap = FLOAT_TYPEV2(cache_a4[wsir * TM + 2 * cr].COMP, cache_a4[wsir * TM + 2 * cr + 1].COMP); \
++                    sums[sums_idx] = fma(fixed_ap, fixed_bb[cc], sums[sums_idx]); \
++                } \
++            } \
++        } \
++    }
++#endif
++#endif
++
+ void main() {
+ #ifdef MUL_MAT_ID
+     const uint tile_idx = gl_WorkGroupID.y + gl_WorkGroupID.z * gl_NumWorkGroups.y;
+@@ -276,8 +368,17 @@ void main() {
+ 
+     const uint tiw = gl_LocalInvocationID.x % WARP;
+ 
++#ifdef MULMAT_FIXED_TILES
++    // Interleave the 8x8 thread grid so each 16-lane shared-memory phase
++    // covers a balanced 4x4 block (4 distinct A rows and 4 distinct B cols).
++    const uint fixed_lane16 = tiw & 15u;
++    const uint fixed_phase = tiw >> 4;
++    const uint tiwr = ((fixed_phase & 1u) << 2) | (fixed_lane16 & 3u);
++    const uint tiwc = ((fixed_phase >> 1) << 2) | (fixed_lane16 >> 2);
++#else
+     const uint tiwr = tiw % (WSUBM / TM);
+     const uint tiwc = tiw / (WSUBM / TM);
++#endif
+ #endif
+ 
+     const uint warp_r = warp_i % (BM / WM);
+@@ -386,8 +487,12 @@ void main() {
+ #if defined(DATA_A_F32) || defined(DATA_A_F16)
+     FLOAT_TYPEV4 cache_a[WMITER * TM];
+     FLOAT_TYPEV4 cache_b;
++#else
++#if defined(MULMAT_FIXED_TILES) && defined(FIXED_A_V4)
++    FLOAT_TYPEV4 cache_a4[WMITER * TM];
+ #else
+     FLOAT_TYPEV2 cache_a[WMITER * TM];
++#endif
+     FLOAT_TYPEV2 cache_b;
+ #endif
+ 
+@@ -396,6 +501,36 @@ void main() {
+     }
+ #endif
+ 
++#if defined(MULMAT_FIXED_TILES) && !defined(COOPMAT)
++    uint fixed_a_base[WMITER * TM];
++    uint fixed_b_base[WNITER * TN];
++    [[unroll]] for (uint wsir = 0; wsir < WMITER; wsir++) {
++        [[unroll]] for (uint j = 0; j < TM; j++) {
++#if defined(FIXED_A_V4)
++            fixed_a_base[wsir * TM + j] = (warp_r * WM + wsir * WSUBM + tiwr * TM + j) * FIXED_A_STRIDE;
++#else
++            fixed_a_base[wsir * TM + j] = (warp_r * WM + wsir * WSUBM + tiwr * TM + j) * SHMEM_STRIDE;
++#endif
++        }
++    }
++    [[unroll]] for (uint wsic = 0; wsic < WNITER; wsic++) {
++        [[unroll]] for (uint cc = 0; cc < TN; cc++) {
++            fixed_b_base[wsic * TN + cc] = (warp_c * WN + wsic * WSUBN + tiwc * TN + cc) * SHMEM_STRIDE;
++        }
++    }
++#if FIXED_TN == 4
++    uint fixed_b_col[WNITER];
++    [[unroll]] for (uint wsic = 0; wsic < WNITER; wsic++) {
++        fixed_b_col[wsic] = (warp_c * WN + wsic * WSUBN + tiwc * TN) / 4;
++    }
++#else
++    uint fixed_b_col[WNITER];
++    [[unroll]] for (uint wsic = 0; wsic < WNITER; wsic++) {
++        fixed_b_col[wsic] = (warp_c * WN + wsic * WSUBN + tiwc * TN) / 2;
++    }
++#endif
++#endif
++
+     for (uint block = start_k; block < end_k; block += BK) {
+         [[unroll]] for (uint l = 0; l < BM; l += loadstride_a) {
+             load_a_to_shmem(pos_a, loadr_a, loadc_a + l, ir * BM + loadc_a + l, block, end_k);
+@@ -403,6 +538,33 @@ void main() {
+         #ifdef MUL_MAT_ID
+         if (gl_LocalInvocationID.x < required_work_items) {
+         #endif
++#ifdef MULMAT_FIXED_TILES
++        {
++            const uint b_k = gl_LocalInvocationID.x % BK;
++            const uint b_col_off = gl_LocalInvocationID.x / BK;
++#if FIXED_TN == 4
++            const uint b_base = pos_b * LOAD_VEC_B + b_k;
++            [[unroll]] for (uint l = 0; l < BN / 4; l += BLOCK_SIZE / BK) {
++                const uint col4 = b_col_off + l;
++                const uint base = b_base + col4 * 4 * p.stride_b;
++                buf_bv[b_k * (BN / 4) + col4] = FLOAT_TYPEV4(
++                    TO_FLOAT_TYPE(data_b_scalar[base]),
++                    TO_FLOAT_TYPE(data_b_scalar[base + p.stride_b]),
++                    TO_FLOAT_TYPE(data_b_scalar[base + 2 * p.stride_b]),
++                    TO_FLOAT_TYPE(data_b_scalar[base + 3 * p.stride_b]));
++            }
++#else
++            const uint b_base = pos_b * LOAD_VEC_B + b_k;
++            [[unroll]] for (uint l = 0; l < BN / 2; l += BLOCK_SIZE / BK) {
++                const uint col2 = b_col_off + l;
++                const uint base = b_base + col2 * 2 * p.stride_b;
++                buf_bv[b_k * (BN / 2) + col2] = FLOAT_TYPEV2(
++                    TO_FLOAT_TYPE(data_b_scalar[base]),
++                    TO_FLOAT_TYPE(data_b_scalar[base + p.stride_b]));
++            }
++#endif
++        }
++#else
+         [[unroll]] for (uint l = 0; l < BN; l += loadstride_b) {
+ #if !defined(MUL_MAT_ID)
+             load_b_to_shmem(pos_b, loadr_b, loadc_b + l, ic * BN + loadc_b + l, block, end_k);
+@@ -410,6 +572,7 @@ void main() {
+             load_b_to_shmem(pos_b, loadr_b, loadc_b + l, ic, _ne1, block, end_k);
+ #endif
+         }
++#endif
+         #ifdef MUL_MAT_ID
+         }
+         #endif
+@@ -438,6 +601,71 @@ void main() {
+ #ifdef MUL_MAT_ID
+         }
+ #endif
++#else
++#ifdef MULMAT_FIXED_TILES
++#if defined(FIXED_A_V4)
++        uint fixed_k_steps = (p.k_split != 0) ? (BK / 4) : (BK / 4 + 1);
++        for (uint i4 = 0; i4 < fixed_k_steps; i4++) {
++            [[unroll]] for (uint wsir = 0; wsir < WMITER; wsir++) {
++                [[unroll]] for (uint j = 0; j < TM; j++) {
++                    cache_a4[wsir * TM + j] = buf_av[fixed_a_base[wsir * TM + j] + i4];
++                }
++            }
++            [[unroll]] for (uint wsic = 0; wsic < WNITER; wsic++) {
++#if FIXED_TN == 4
++                const uint b_col4 = fixed_b_col[wsic];
++#else
++                const uint b_col2 = fixed_b_col[wsic];
++#endif
++                // Preserve the pair order (k1, k0, k3, k2) of the 2-k dot product.
++                FIXED_DOT_K(1, y)
++                FIXED_DOT_K(0, x)
++                FIXED_DOT_K(3, w)
++                FIXED_DOT_K(2, z)
++            }
++        }
++#else
++        // Keep the inner k-step loop rolled: fully unrolling it bloats the shader
++        // past the Adreno instruction cache. A runtime-dependent bound prevents
++        // glslc from constant-folding it back to a fully unrolled body.
++        uint fixed_k_steps = (p.k_split != 0) ? (BK / BK_STEP) : (BK / BK_STEP + 1);
++        for (uint i = 0; i < fixed_k_steps; i++) {
++            // Load from shared into cache
++            [[unroll]] for (uint wsir = 0; wsir < WMITER; wsir++) {
++                [[unroll]] for (uint j = 0; j < TM; j++) {
++                    cache_a[wsir * TM + j] = buf_a[fixed_a_base[wsir * TM + j] + i];
++                }
++            }
++
++            [[unroll]] for (uint wsic = 0; wsic < WNITER; wsic++) {
++#if FIXED_TN == 4
++                const uint b_col4 = fixed_b_col[wsic];
++                const FLOAT_TYPEV4 b4_0 = buf_bv[(2 * i) * (BN / 4) + b_col4];
++                const FLOAT_TYPEV4 b4_1 = buf_bv[(2 * i + 1) * (BN / 4) + b_col4];
++                FLOAT_TYPEV2 bb0[TN];
++                FLOAT_TYPEV2 bb1[TN];
++                bb0[0] = b4_0.xx; bb0[1] = b4_0.yy; bb0[2] = b4_0.zz; bb0[3] = b4_0.ww;
++                bb1[0] = b4_1.xx; bb1[1] = b4_1.yy; bb1[2] = b4_1.zz; bb1[3] = b4_1.ww;
++#else
++                const uint b_col2 = fixed_b_col[wsic];
++                const FLOAT_TYPEV2 b2_0 = buf_bv[(2 * i) * (BN / 2) + b_col2];
++                const FLOAT_TYPEV2 b2_1 = buf_bv[(2 * i + 1) * (BN / 2) + b_col2];
++                FLOAT_TYPEV2 bb0[TN];
++                FLOAT_TYPEV2 bb1[TN];
++                bb0[0] = b2_0.xx; bb0[1] = b2_0.yy;
++                bb1[0] = b2_1.xx; bb1[1] = b2_1.yy;
++#endif
++                [[unroll]] for (uint cc = 0; cc < TN; cc++) {
++                    [[unroll]] for (uint wsir = 0; wsir < WMITER; wsir++) {
++                        [[unroll]] for (uint cr = 0; cr < TM / 2; cr++) {
++                            const uint sums_idx = (wsic * TN + cc) * WMITER * (TM / 2) + wsir * (TM / 2) + cr;
++                            sums[sums_idx] = dot_product_v2_bcast2(cache_a[wsir * TM + 2 * cr], cache_a[wsir * TM + 2 * cr + 1], bb1[cc], bb0[cc], sums[sums_idx]);
++                        }
++                    }
++                }
++            }
++        }
++#endif
+ #else
+         [[unroll]] for (uint i = 0; i < BK / BK_STEP; i++) {
+             // Load from shared into cache
+@@ -473,6 +701,7 @@ void main() {
+ 
+         }
+ #endif
++#endif // COOPMAT
+ 
+         barrier();
+     }
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mm_funcs.glsl b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mm_funcs.glsl
+index 588fb73..acb2db6 100644
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mm_funcs.glsl
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mm_funcs.glsl
+@@ -1,3 +1,13 @@
++// Avoid unpack8()/8-bit vector bitcasts on Adreno 0615.95 (shader link failure).
++vec4 unpack8_u(uint v) {
++    return vec4(float(v & 0xFFu), float((v >> 8) & 0xFFu), float((v >> 16) & 0xFFu), float(v >> 24));
++}
++
++float unpack8_s8(int v) {
++    const uint b = uint(v) & 0xFFu;
++    return float(b >= 0x80u ? int(b) - 256 : int(b));
++}
++
+ // k_pair is the K coordinate measured in FLOAT_TYPEV2 elements.
+ uint a_shmem_index(uint m, uint k_pair) {
+     if (APPLY_SLM_A_RESHAPE) {
+@@ -14,8 +24,17 @@ uint a_shmem_stride() {
+ }
+ 
+ void store_a(uint m, uint k_pair, FLOAT_TYPEV2 value) {
++#ifdef FIXED_A_V4
++    // Unused when FIXED_A_V4 selects the 4-wide A shared layout.
++#else
+     buf_a[a_shmem_index(m, k_pair)] = value;
++#endif
+ }
++#ifdef FIXED_A_V4
++void store_a4(uint m, uint k_chunk, FLOAT_TYPEV4 value) {
++    buf_av[m * FIXED_A_STRIDE + k_chunk] = value;
++}
++#endif
+ 
+ void load_a_to_shmem(const uint pos_a, const uint row, const uint col, const uint idx_m, const uint block, const uint end_k) {
+ #if defined(DATA_A_F32) || defined(DATA_A_F16)
+@@ -355,13 +374,18 @@ void load_a_to_shmem(const uint pos_a, const uint row, const uint col, const uin
+ 
+         const float d = float(a_q4_0_p16.data[ib].d);
+         const uint vui = uint(a_q4_0_p16.data[ib].qs[2*iqs]) | (uint(a_q4_0_p16.data[ib].qs[2*iqs + 1]) << 16);
+-        const vec4 v0 = (vec4(unpack8(vui & 0x0F0F0F0F)) - 8.0f) * d;
+-        const vec4 v1 = (vec4(unpack8((vui >> 4) & 0x0F0F0F0F)) - 8.0f) * d;
++        const vec4 v0 = (unpack8_u(vui & 0x0F0F0F0F) - 8.0f) * d;
++        const vec4 v1 = (unpack8_u((vui >> 4) & 0x0F0F0F0F) - 8.0f) * d;
+ 
++#ifdef FIXED_A_V4
++        store_a4(col, k_pair / 2, FLOAT_TYPEV4(v0));
++        store_a4(col, (k_pair + 8) / 2, FLOAT_TYPEV4(v1));
++#else
+         store_a(col, k_pair, FLOAT_TYPEV2(v0.xy));
+         store_a(col, k_pair + 1, FLOAT_TYPEV2(v0.zw));
+         store_a(col, k_pair + 8, FLOAT_TYPEV2(v1.xy));
+         store_a(col, k_pair + 9, FLOAT_TYPEV2(v1.zw));
++#endif
+     } else if (MmTypeA == GGML_TYPE_Q4_1) {
+         const uint idx = pos_a + col * p.stride_a / mm_load_vec_a() + row;
+         const uint k_pair = row * mm_load_vec_a() / 4;
+@@ -371,8 +395,8 @@ void load_a_to_shmem(const uint pos_a, const uint row, const uint col, const uin
+ 
+         const vec2 dm = vec2(a_q4_1_p32.data[ib].dm);
+         const uint vui = a_q4_1_p32.data[ib].qs[iqs];
+-        const vec4 v0 = vec4(unpack8(vui & 0x0F0F0F0F)) * dm.x + dm.y;
+-        const vec4 v1 = vec4(unpack8((vui >> 4) & 0x0F0F0F0F)) * dm.x + dm.y;
++        const vec4 v0 = unpack8_u(vui & 0x0F0F0F0F) * dm.x + dm.y;
++        const vec4 v1 = unpack8_u((vui >> 4) & 0x0F0F0F0F) * dm.x + dm.y;
+ 
+         store_a(col, k_pair, FLOAT_TYPEV2(v0.xy));
+         store_a(col, k_pair + 1, FLOAT_TYPEV2(v0.zw));
+@@ -425,12 +449,16 @@ void load_a_to_shmem(const uint pos_a, const uint row, const uint col, const uin
+         const uint iqs = idx & 0x07;
+ 
+         const float d = float(a_q8_0_p16.data[ib].d);
+-        const i8vec2 v0 = unpack8(int32_t(a_q8_0_p16.data[ib].qs[2*iqs])).xy; // vec4 used due to #12147
+-        const i8vec2 v1 = unpack8(int32_t(a_q8_0_p16.data[ib].qs[2*iqs + 1])).xy;
+-        const vec4 v = vec4(v0.x, v0.y, v1.x, v1.y) * d;
++        const int32_t w0 = int32_t(a_q8_0_p16.data[ib].qs[2*iqs]);
++        const int32_t w1 = int32_t(a_q8_0_p16.data[ib].qs[2*iqs + 1]);
++        const vec4 v = vec4(unpack8_s8(w0), unpack8_s8(w0 >> 8), unpack8_s8(w1), unpack8_s8(w1 >> 8)) * d;
+ 
++#ifdef FIXED_A_V4
++        store_a4(col, k_pair / 2, FLOAT_TYPEV4(v));
++#else
+         store_a(col, k_pair, FLOAT_TYPEV2(v.xy));
+         store_a(col, k_pair + 1, FLOAT_TYPEV2(v.zw));
++#endif
+     } else if (MmTypeA == GGML_TYPE_Q1_0) {
+         const uint idx = pos_a + col * p.stride_a / mm_load_vec_a() + row;
+         const uint k_pair = row * mm_load_vec_a() / 2;
+@@ -468,9 +496,9 @@ void load_a_to_shmem(const uint pos_a, const uint row, const uint col, const uin
+         const uint scalesi = iqs / 8;                      // 0..15
+         const uint qsshift = ((iqs % 64) / 16) * 2;        // 0,2,4,6
+ 
+-        const vec4 qs = vec4(unpack8((a_q2_k_p32.data[ib].qs[qsi / 2] >> qsshift) & 0x03030303));
+-        const uint scales = a_q2_k.data[ib].scales[scalesi];
+-        const vec2 dm = vec2(a_q2_k.data[ib].dm);
++        const vec4 qs = unpack8_u((a_q2_k_p32.data[ib].qs[qsi / 2] >> qsshift) & 0x03030303);
++        const uint scales = (a_q2_k_p32.data[ib].scales[scalesi / 4] >> (8 * (scalesi & 3))) & 0xFF;
++        const vec2 dm = vec2(a_q2_k_p32.data[ib].dm);
+ 
+         const vec4 v = dm.x * float(scales & 0xF) * qs - dm.y * float(scales >> 4);
+ 
+@@ -491,12 +519,14 @@ void load_a_to_shmem(const uint pos_a, const uint row, const uint col, const uin
+         const uint halfsplit = ((iqs % 64) / 16);    // 0,1,2,3
+         const uint qsshift = halfsplit * 2;          // 0,2,4,6
+ 
+-        const int8_t us = int8_t(((a_q3_k.data[ib].scales[is % 8] >> (4 * int(is / 8))) & 0xF)
+-                                | (((a_q3_k.data[ib].scales[8 + (is % 4)] >> (2 * int(is / 4))) & 3) << 4));
+-        const float dl = float(a_q3_k.data[ib].d) * float(us - 32);
++        const uint sc_lo = (uint(a_q3_k_p16.data[ib].scales[(is % 8) / 2]) >> (8 * ((is % 8) & 1))) & 0xFF;
++        const uint sc_hi = (uint(a_q3_k_p16.data[ib].scales[(8 + (is % 4)) / 2]) >> (8 * ((is % 4) & 1))) & 0xFF;
++        const int8_t us = int8_t(((sc_lo >> (4 * int(is / 8))) & 0xF)
++                                | (((sc_hi >> (2 * int(is / 4))) & 3) << 4));
++        const float dl = float(a_q3_k_p16.data[ib].d) * float(us - 32);
+ 
+-        const vec2 qs = vec2(unpack8((uint(a_q3_k_p16.data[ib].qs[qsi / 2]) >> qsshift) & 0x0303).xy);
+-        const vec2 hm = vec2(unpack8(((uint(a_q3_k_p16.data[ib].hmask[hmi / 2]) >> (4 * n + halfsplit)) & 0x0101 ^ 0x0101) << 2).xy);
++        const vec2 qs = unpack8_u((uint(a_q3_k_p16.data[ib].qs[qsi / 2]) >> qsshift) & 0x0303).xy;
++        const vec2 hm = unpack8_u(((uint(a_q3_k_p16.data[ib].hmask[hmi / 2]) >> (4 * n + halfsplit)) & 0x0101 ^ 0x0101) << 2).xy;
+ 
+         store_a(col, k_pair, FLOAT_TYPEV2(dl * (qs.x - hm.x),
+                                         dl * (qs.y - hm.y)));
+@@ -513,7 +543,7 @@ void load_a_to_shmem(const uint pos_a, const uint row, const uint col, const uin
+         const uint is = 2 * n + b;                 // 0..7
+         const uint qsi = n * 32 + (iqs % 16) * 2;  // 0,2,4..126
+ 
+-        const vec2 loadd = vec2(a_q4_k.data[ib].dm);
++        const vec2 loadd = vec2(a_q4_k_p32.data[ib].dm);
+ 
+         const uvec3 scales = uvec3(a_q4_k_p32.data[ib].scales[0],
+                                     a_q4_k_p32.data[ib].scales[1],
+@@ -527,16 +557,22 @@ void load_a_to_shmem(const uint pos_a, const uint row, const uint col, const uin
+         const uint mbidxshift0 = (is < 4) ? scalesoffs : scalesoffs + 4;
+         const uint mbidxshift1 = (is < 4) ? scalesoffs : scalesoffs + 2;
+ 
+-        const uint8_t sc    = uint8_t(((scales[scidx0] >> scidxshift0) & 0xF) | ((scales[0] >> scidxshift1) & 0x30));
+-        const uint8_t mbyte = uint8_t(((scales[mbidx0] >> mbidxshift0) & 0xF) | ((scales[1] >> mbidxshift1) & 0x30));
++        const uint sc    = ((scales[scidx0] >> scidxshift0) & 0xF) | ((scales[0] >> scidxshift1) & 0x30);
++        const uint mbyte = ((scales[mbidx0] >> mbidxshift0) & 0xF) | ((scales[1] >> mbidxshift1) & 0x30);
+ 
+         const float d = loadd.x * sc;
+-        const float m = -loadd.y * mbyte;
++        const float neg_dy = uintBitsToFloat(floatBitsToUint(loadd.y) ^ 0x80000000u);
++        const float m = neg_dy * mbyte;
+ 
+-        const vec4 q = vec4(unpack8((a_q4_k_p32.data[ib].qs[qsi / 4] >> (b * 4)) & 0x0F0F0F0F));
++        const uint qw = (a_q4_k_p32.data[ib].qs[qsi / 4] >> (b * 4)) & 0x0F0F0F0F;
++        const vec4 q = vec4(float(qw & 0xFFu), float((qw >> 8) & 0xFFu), float((qw >> 16) & 0xFFu), float(qw >> 24));
+ 
++#ifdef FIXED_A_V4
++        store_a4(col, k_pair / 2, FLOAT_TYPEV4(fma(d, q.x, m), fma(d, q.y, m), fma(d, q.z, m), fma(d, q.w, m)));
++#else
+         store_a(col, k_pair, FLOAT_TYPEV2(fma(d, q.x, m), fma(d, q.y, m)));
+         store_a(col, k_pair + 1, FLOAT_TYPEV2(fma(d, q.z, m), fma(d, q.w, m)));
++#endif
+     } else if (MmTypeA == GGML_TYPE_Q5_K) {
+         const uint idx = pos_a + col * p.stride_a / mm_load_vec_a() + row;
+         const uint k_pair = row * mm_load_vec_a() / 2;
+@@ -550,7 +586,7 @@ void load_a_to_shmem(const uint pos_a, const uint row, const uint col, const uin
+         const uint qsi = n * 32 + (iqs % 16) * 2;  // 0,2,4..126
+         const uint qhi = (iqs % 16) * 2;           // 0,2,4..30
+ 
+-        const vec2 loadd = vec2(a_q5_k.data[ib].dm);
++        const vec2 loadd = vec2(a_q5_k_p32.data[ib].dm);
+ 
+         const uvec3 scales = uvec3(a_q5_k_p32.data[ib].scales[0],
+                                     a_q5_k_p32.data[ib].scales[1],
+@@ -564,18 +600,23 @@ void load_a_to_shmem(const uint pos_a, const uint row, const uint col, const uin
+         const uint mbidxshift0 = (is < 4) ? scalesoffs : scalesoffs + 4;
+         const uint mbidxshift1 = (is < 4) ? scalesoffs : scalesoffs + 2;
+ 
+-        const uint8_t sc    = uint8_t(((scales[scidx0] >> scidxshift0) & 0xF) | ((scales[0] >> scidxshift1) & 0x30));
+-        const uint8_t mbyte = uint8_t(((scales[mbidx0] >> mbidxshift0) & 0xF) | ((scales[1] >> mbidxshift1) & 0x30));
++        const uint sc    = ((scales[scidx0] >> scidxshift0) & 0xF) | ((scales[0] >> scidxshift1) & 0x30);
++        const uint mbyte = ((scales[mbidx0] >> mbidxshift0) & 0xF) | ((scales[1] >> mbidxshift1) & 0x30);
+ 
+         const float d = loadd.x * sc;
+-        const float m = -loadd.y * mbyte;
++        const float neg_dy = uintBitsToFloat(floatBitsToUint(loadd.y) ^ 0x80000000u);
++        const float m = neg_dy * mbyte;
+ 
+         const uint qs = (a_q5_k_p32.data[ib].qs[qsi / 4] >> (b * 4)) & 0x0F0F0F0F;
+         const uint qh = ((a_q5_k_p32.data[ib].qh[qhi / 4] >> (iqs / 16)) & 0x01010101) << 4;
+-        const vec4 q = vec4(unpack8(qs | qh));
++        const vec4 q = unpack8_u(qs | qh);
+ 
++#ifdef FIXED_A_V4
++        store_a4(col, k_pair / 2, FLOAT_TYPEV4(fma(d, q.x, m), fma(d, q.y, m), fma(d, q.z, m), fma(d, q.w, m)));
++#else
+         store_a(col, k_pair, FLOAT_TYPEV2(fma(d, q.x, m), fma(d, q.y, m)));
+         store_a(col, k_pair + 1, FLOAT_TYPEV2(fma(d, q.z, m), fma(d, q.w, m)));
++#endif
+     } else if (MmTypeA == GGML_TYPE_Q6_K) {
+         const uint idx = pos_a + col * p.stride_a / mm_load_vec_a() + row;
+         const uint k_pair = row * mm_load_vec_a() / 2;
+@@ -591,11 +632,11 @@ void load_a_to_shmem(const uint pos_a, const uint row, const uint col, const uin
+         const uint qsi = n * 32 + (iqs % 32);       // 0..63
+         const uint qhi = n * 16 + (iqs % 16);       // 0..31
+ 
+-        const float dscale = float(a_q6_k.data[ib].d) * float(a_q6_k.data[ib].scales[is]);
++        const float dscale = float(a_q6_k_p16.data[ib].d) * float(int8_t(int(a_q6_k_p16.data[ib].scales[is / 2]) >> (8 * int(is & 1))));
+ 
+         const uint ql = (uint(a_q6_k_p16.data[ib].ql[qsi]) >> b) & 0x0F0F;
+         const uint qh = (uint(a_q6_k_p16.data[ib].qh[qhi]) >> qhshift) & 0x0303;
+-        const vec2 q = (vec2(unpack8(ql | (qh << 4)).xy) - 32) * dscale;
++        const vec2 q = (unpack8_u(ql | (qh << 4)).xy - 32) * dscale;
+ 
+         store_a(col, k_pair, FLOAT_TYPEV2(q.x, q.y));
+     } else if (MmTypeA == GGML_TYPE_TQ1_0) {
+@@ -636,6 +677,7 @@ void load_a_to_shmem(const uint pos_a, const uint row, const uint col, const uin
+ #endif
+ }
+ 
++#ifndef MULMAT_FIXED_TILES
+ #if !defined(MUL_MAT_ID)
+ void load_b_to_shmem(const uint pos_b, const uint row, const uint col, const uint idx_n, const uint block, const uint end_k) {
+ #if LOAD_VEC_B == 8
+@@ -721,3 +763,4 @@ void load_b_to_shmem(const uint pos_b, const uint row, const uint col, const uin
+     }
+ }
+ #endif
++#endif // MULMAT_FIXED_TILES
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp b/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
+index fb99f8f..86099af 100644
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
+@@ -663,6 +663,60 @@ void matmul_shaders(bool fp16, MatMulIdType matmul_id_type, bool coopmat, bool c
+         if (coopmat2 && (tname == "q4_k" || tname == "q5_k")) {
+             string_to_spv(shader_name + "_" + tname + "_f16" + dot2_sfx, source_name, merge_maps(merge_maps(base_dict, float_type_dict), {{data_a_key, "1"}, {"LOAD_VEC_A", load_vec}, {"LOAD_VEC_B", load_vec}, {"B_TYPE", aligned_b_type_f16}, {"B_TYPE_SCALAR", "float16_t"}, {"B_TYPEV4", "f16vec4"}, {"D_TYPE", "float"}}), fp16, coopmat, coopmat2, f16acc);
+         }
++
++        // Per-type quantization shaders: compile mul_mm.comp with a compile-time
++        // type constant so only one quant branch survives optimization. Needed
++        // for drivers (e.g. Adreno 0615.95 on Vulkan 1.1) that fail to link the
++        // combined matmul_quant_* shader.
++        if (!coopmat && !coopmat2 && matmul_id_type == MatMulIdType::NONE && !dot2 && (!f16acc || fp16)) {
++            const std::map<std::string, std::string> quant_defs = merge_maps(merge_maps(base_dict, float_type_dict), {
++                {"MULMAT_QUANT", "1"},
++                {"QUANT_SINGLE_TYPE", "GGML_TYPE_" + to_uppercase(tname)},
++                {"LOAD_VEC_B", load_vec},
++                {"B_TYPE", aligned_b_type_f32},
++                {"B_TYPE_SCALAR", "float"},
++                {"B_TYPEV4", "vec4"},
++                {"D_TYPE", "float"},
++            });
++            string_to_spv(shader_name + "_" + tname + "_f32" + dot2_sfx, source_name, quant_defs,
++                          fp16, coopmat, coopmat2, f16acc);
++
++            // Fixed-tile aligned variants (fp16 + f16acc) for the small/medium tile
++            // configs used by the subgroup path. Compiling the tile dimensions as
++            // constants lets the driver fully unroll the inner loops into register FMAs
++            // instead of indexing local arrays from specialization constants.
++            const bool fixed_type = (tname == "q4_0" || tname == "q8_0" ||
++                                     tname == "q4_k" || tname == "q5_k" || tname == "q6_k");
++            if (fp16 && f16acc && fixed_type) {
++                static const char * fixed_keys[11] = {
++                    "FIXED_BLOCK_SIZE", "FIXED_BM", "FIXED_BN", "FIXED_BK",
++                    "FIXED_WM", "FIXED_WN", "FIXED_WMITER", "FIXED_TM",
++                    "FIXED_TN", "FIXED_TK", "FIXED_WARP",
++                };
++                struct fixed_tile_def {
++                    const char * sfx;
++                    const char * dims[11];
++                };
++                static const fixed_tile_def fixed_tiles[2] = {
++                    {"fixed_s", {"64", "32", "32", "32", "32", "32", "2", "2", "2", "1", "64"}},
++                    {"fixed_m", {"64", "64", "64", "32", "64", "64", "2", "4", "4", "1", "64"}},
++                };
++                for (const auto & ft : fixed_tiles) {
++                    std::map<std::string, std::string> fd = quant_defs;
++                    fd["MULMAT_FIXED_TILES"] = "1";
++                    if (tname != "q6_k") {
++                        fd["FIXED_A_V4"] = "1";
++                    }
++                    for (int k = 0; k < 11; k++) {
++                        fd[fixed_keys[k]] = ft.dims[k];
++                    }
++                    // f16acc is already folded into base_dict (ACC_TYPE etc.); pass
++                    // false so the symbol name stays matmul_<type>_f32_f16acc_<sfx>.
++                    string_to_spv(shader_name + "_" + tname + "_f32_f16acc_" + ft.sfx, source_name, fd,
++                                  fp16, coopmat, coopmat2, false);
++                }
++            }
++        }
+     }
+ 
+     // Quant shader: one SPIR-V for all quant types, selected via MmTypeA spec constant

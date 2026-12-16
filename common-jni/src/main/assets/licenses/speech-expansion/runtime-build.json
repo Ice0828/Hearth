@@ -18,8 +18,10 @@
     "scripts/speech/build-expansion-runtimes.sh": "beaa0a84a48f724aba9c27d81a95b196eb779e0af091ffe8e70a8c6d9a6e8f2b",
     "scripts/speech/expansion-runtime-sources.py": "06005e044f52fec5dea57b7a20621a3180552126400a20e79c9cd221bb147e71",
     "scripts/speech/patches/ggml-vulkan-bda-guard.patch": "27453e06ee243e7c603a916b9cad1d4580935eca3b43da60b9e33fadc1f139b4",
+    "scripts/speech/patches/ggml-vulkan-vk11-spike-shaders.patch": "a0a21996176660658af3c25886b4883c344b996a464eb8301ef13c346e0bf688",
+    "scripts/speech/patches/ggml-vulkan-vk11-spike.patch": "d4bd59a8198a839f04d57212b49405b6d4848929ed7a97310e653793fc9f777d",
     "scripts/speech/patches/transcribepsy-vulkan-bda-guard.patch": "23e8c0f5c88fbdfd6fd1ea4fb9b4cbd91781d7db47023d300ade16401579ccb8",
-    "scripts/speech/transcribe-cpp.cmake": "4b804238c14973654da40328f18ac793b8fb34dc88dc001c7fe08c55aaaa949e"
+    "scripts/speech/transcribe-cpp.cmake": "7bd0bcae7e11ec55717f3eccd0b64ee1579610f0454262774ff63ee5193da336"
   },
   "artifacts": [
     {
@@ -37,13 +39,13 @@
         "libc.so"
       ],
       "minPageAlignment": 16384,
-      "sourceSetSha256": "787ea1b2baca505d21a64b2aa625440aa8210a3993d677f97beb59fe46332027"
+      "sourceSetSha256": "4a15ca72481fdf40b84602007f584917a05cd6cb1ab8d5c48813f529279506c1"
     },
     {
       "abi": "arm64-v8a",
       "file": "libhearth_transcribe_cpp_vulkan.so",
-      "bytes": 40992888,
-      "sha256": "e0de7c5df5a7bf5c5a234cddcf5ea2f39bcef153559e0a2148444b007e7ed6a4",
+      "bytes": 42025352,
+      "sha256": "e64a5d5c05dbbfc2bbc3e1c5e5a78cef2b5f3cf1502d3d89f1be81b35dfc02c7",
       "acceleration": "vulkan",
       "dependencies": [
         "liblog.so",
@@ -55,7 +57,7 @@
         "libc.so"
       ],
       "minPageAlignment": 16384,
-      "sourceSetSha256": "787ea1b2baca505d21a64b2aa625440aa8210a3993d677f97beb59fe46332027"
+      "sourceSetSha256": "4a15ca72481fdf40b84602007f584917a05cd6cb1ab8d5c48813f529279506c1"
     }
   ],
   "publicExports": [

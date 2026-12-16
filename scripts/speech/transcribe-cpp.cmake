@@ -46,6 +46,14 @@ if(HEARTH_SPEECH_ACCELERATION STREQUAL "vulkan")
   if(NOT HEARTH_PATCH_RESULT EQUAL 0)
     message(FATAL_ERROR "ggml-vulkan BDA guard patch failed (${HEARTH_PATCH_RESULT}): ${HEARTH_PATCH_ERROR}${HEARTH_PATCH_OUTPUT}")
   endif()
+  # Fork-only spike: per-extension feature structs for devices that report core
+  # Vulkan 1.1 while exposing the 1.2 capabilities through extensions.
+  set(HEARTH_VK11_PATCH "${HEARTH_PATCH_DIR}/ggml-vulkan-vk11-spike.patch")
+  execute_process(COMMAND "${HEARTH_PATCH_TOOL}" -p1 -d "${CMAKE_BINARY_DIR}/vendored" --batch --forward -i "${HEARTH_VK11_PATCH}"
+    RESULT_VARIABLE HEARTH_VK11_RESULT OUTPUT_VARIABLE HEARTH_VK11_OUTPUT ERROR_VARIABLE HEARTH_VK11_ERROR)
+  if(NOT HEARTH_VK11_RESULT EQUAL 0)
+    message(FATAL_ERROR "ggml-vulkan VK 1.1 spike patch failed (${HEARTH_VK11_RESULT}): ${HEARTH_VK11_ERROR}${HEARTH_VK11_OUTPUT}")
+  endif()
   target_include_directories(ggml-vulkan PRIVATE "${TRANSCRIBE_SOURCE}/${HEARTH_VENDOR_REL}")
   get_target_property(HEARTH_VULKAN_SOURCES ggml-vulkan SOURCES)
   list(FILTER HEARTH_VULKAN_SOURCES EXCLUDE REGEX "ggml-vulkan(-buffers)?\\.cpp$")

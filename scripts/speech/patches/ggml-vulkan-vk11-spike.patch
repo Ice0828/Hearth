@@ -1,0 +1,379 @@
+--- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -571,6 +571,72 @@
+     return true;
+ }
+ 
++// Work around an Adreno 730 (0615.95) driver bug where linking a mul_mat_vec
++// specialization with NUM_COLS == 1 fails with VK_ERROR_UNKNOWN (device lost /
++// "Failed to link shaders") even though the value is identical to the shader's
++// default. Freeze SpecId 2 (NUM_COLS) from OpSpecConstant to OpConstant and
++// drop its specialization map entry. Semantics are unchanged because the value
++// is already 1.
++static bool ggml_vk_freeze_cols_one(const uint32_t * code, size_t word_count, std::vector<uint32_t> & out) {
++    if (word_count < 5) {
++        return false;
++    }
++    uint32_t target = 0;
++    size_t decorate_pos = SIZE_MAX;
++    size_t pos = 5;
++    while (pos < word_count) {
++        uint32_t w = code[pos];
++        uint32_t len = w >> spv::WordCountShift;
++        uint32_t op  = w & spv::OpCodeMask;
++        if (len == 0 || pos + len > word_count) {
++            return false;
++        }
++        if (op == spv::OpDecorate && len >= 4 && code[pos + 2] == spv::DecorationSpecId && code[pos + 3] == 2) {
++            target = code[pos + 1];
++            decorate_pos = pos;
++            break;
++        }
++        pos += len;
++    }
++    if (target == 0 || decorate_pos == SIZE_MAX) {
++        return false;
++    }
++    out.assign(code, code + word_count);
++    bool replaced = false;
++    pos = 5;
++    while (pos < word_count) {
++        uint32_t w = code[pos];
++        uint32_t len = w >> spv::WordCountShift;
++        uint32_t op  = w & spv::OpCodeMask;
++        if (op == spv::OpSpecConstant && len >= 4 && code[pos + 2] == target) {
++            out[pos] = (len << spv::WordCountShift) | spv::OpConstant;
++            replaced = true;
++        }
++        pos += len;
++    }
++    if (!replaced) {
++        out.clear();
++        return false;
++    }
++    std::vector<uint32_t> cleaned;
++    cleaned.reserve(out.size());
++    cleaned.insert(cleaned.end(), out.begin(), out.begin() + 5);
++    pos = 5;
++    while (pos < word_count) {
++        uint32_t len = out[pos] >> spv::WordCountShift;
++        if (len == 0 || pos + len > word_count) {
++            out.clear();
++            return false;
++        }
++        if (pos != decorate_pos) {
++            cleaned.insert(cleaned.end(), out.begin() + pos, out.begin() + pos + len);
++        }
++        pos += len;
++    }
++    out.swap(cleaned);
++    return true;
++}
++
+ static void ggml_vk_create_pipeline_func(vk_device& device, vk_pipeline& pipeline, size_t spv_size, const void* spv_data, const std::string entrypoint,
+                                          uint32_t parameter_count, std::array<uint32_t, 3> wg_denoms, std::vector<uint32_t> specialization_constants,
+                                          bool disable_robustness, bool require_full_subgroups, uint32_t required_subgroup_size) {
+@@ -686,6 +752,18 @@
+     }
+ #endif
+ 
++    if (specialization_constants.size() >= 3 && specialization_constants[2] == 1 &&
++        pipeline->name.rfind("mul_mat_vec", 0) == 0) {
++        const uint32_t * src   = spirv.empty() ? reinterpret_cast<const uint32_t *>(spv_data) : spirv.data();
++        size_t           src_n = spirv.empty() ? spv_size / sizeof(uint32_t) : spirv.size();
++        std::vector<uint32_t> frozen;
++        if (ggml_vk_freeze_cols_one(src, src_n, frozen)) {
++            spirv = std::move(frozen);
++            shader_module_create_info = vk::ShaderModuleCreateInfo({}, spirv.size() * sizeof(uint32_t), spirv.data());
++            specialization_constants.erase(specialization_constants.begin() + 2);
++        }
++    }
++
+     try {
+         pipeline->shader_module = device->device.createShaderModule(shader_module_create_info);
+     } catch (const vk::SystemError& e) {
+@@ -2482,6 +2560,23 @@
+         GGML_TYPE_Q2_K, GGML_TYPE_Q3_K, GGML_TYPE_Q4_K, GGML_TYPE_Q5_K, GGML_TYPE_Q6_K, GGML_TYPE_TQ1_0, GGML_TYPE_TQ2_0,
+     };
+ 
++    // Per-type quant mul_mm shaders (compiled from mul_mm.comp with QUANT_SINGLE_TYPE).
++#define FOR_EACH_NON_LUT_QUANT_TYPE(X) \
++    X(GGML_TYPE_Q1_0, q1_0) \
++    X(GGML_TYPE_Q2_0, q2_0) \
++    X(GGML_TYPE_Q4_0, q4_0) \
++    X(GGML_TYPE_Q4_1, q4_1) \
++    X(GGML_TYPE_Q5_0, q5_0) \
++    X(GGML_TYPE_Q5_1, q5_1) \
++    X(GGML_TYPE_Q8_0, q8_0) \
++    X(GGML_TYPE_Q2_K, q2_k) \
++    X(GGML_TYPE_Q3_K, q3_k) \
++    X(GGML_TYPE_Q4_K, q4_k) \
++    X(GGML_TYPE_Q5_K, q5_k) \
++    X(GGML_TYPE_Q6_K, q6_k) \
++    X(GGML_TYPE_TQ1_0, tq1_0) \
++    X(GGML_TYPE_TQ2_0, tq2_0)
++
+ #define FOR_EACH_LUT_TYPE_NONFP4(X) \
+     X(GGML_TYPE_IQ1_S,   iq1_s)   \
+     X(GGML_TYPE_IQ1_M,   iq1_m)   \
+@@ -2502,6 +2597,12 @@
+     const int mul_mat_id_param_count = 5;
+     constexpr uint32_t stream_k_spec_id = 15;
+ 
++    struct vk_fixed_mm_tile {
++        const void * spv_data;
++        size_t spv_len;
++        std::array<uint32_t, 11> warptile;
++    };
++
+     using spec_fn_t = std::function<std::vector<uint32_t>(const std::vector<uint32_t>&, bool)>;
+     auto const &create_mm_pipelines = [&](
+         const vk_matmul_pipeline_key& key,
+@@ -2510,7 +2611,8 @@
+         uint32_t push_constant_size, uint32_t param_count,
+         const spec_fn_t& spec_fn,
+         bool disable_robustness = false, bool require_full_subgroups = false, uint32_t required_subgroup_size = 0,
+-        bool create_aligned = true, bool pin_subgroup_to_warp = false
++        bool create_aligned = true, bool pin_subgroup_to_warp = false,
++        const std::vector<vk_fixed_mm_tile>* fixed_aligned_tiles = nullptr
+     ) {
+         GGML_ASSERT(!key.stream_k || (!key.mul_mat_id && param_count == 3 && push_constant_size == sizeof(vk_mat_mat_push_constants) && create_aligned));
+         // Non-ID matmul shaders declare the Stream-K scratch binding in all specializations.
+@@ -2563,10 +2665,24 @@
+                     }
+                     spec[stream_k_spec_id] = 1;
+                 }
++                size_t a_len = spv_len;
++                const void * a_data = spv_data;
++                if (fixed_aligned_tiles && !key.stream_k && tc.narrow_n_max == 0 && tc.warptile.size() >= 4 && tc.warptile[3] == 32) {
++                    for (const auto& ft : *fixed_aligned_tiles) {
++                        // Fixed shaders have compile-time tile dimensions; only the
++                        // workgroup tile footprint (BM, BN) must match the dispatch.
++                        if (tc.warptile[1] == ft.warptile[1] && tc.warptile[2] == ft.warptile[2]) {
++                            a_len = ft.spv_len;
++                            a_data = ft.spv_data;
++                            spec.clear(); // fixed shader has no specialization constants
++                            break;
++                        }
++                    }
++                }
+                 const std::string name = shader_name + (key.stream_k ? "_stream_k_" : "_aligned_") + std::to_string(i);
+                 ggml_vk_create_pipeline(device, vec[i].aligned,
+                     vec[i].aligned->name.empty() ? name.c_str() : vec[i].aligned->name.c_str(),
+-                    spv_len, spv_data, "main", param_count, push_constant_size,
++                    a_len, a_data, "main", param_count, push_constant_size,
+                     tc.wg_denoms, spec, tc.align,
+                     disable_robustness, rfs, rsgs);
+             }
+@@ -2979,6 +3095,21 @@
+                 create_mm_pipelines(key, tc, name, len, data, pc_size, pc, qs, false, rsgs > 0, rsgs);
+             }
+         };
++        auto sg_create_quant_fixed = [&](vk_matmul_pipeline_key key, const std::vector<vk_tile_config>& tc_base,
++                                   const std::string& name, size_t len, const void* data,
++                                   size_t fixed_s_len, const void* fixed_s_data,
++                                   size_t fixed_m_len, const void* fixed_m_data,
++                                   uint32_t pc_size, uint32_t pc) {
++            auto tc = filter_tc(tc_base, key.type_a, key.mul_mat_id);
++            if (!tc.empty()) {
++                const std::vector<vk_fixed_mm_tile> fixed = {
++                    { fixed_s_data, fixed_s_len, {  64, 32, 32, 32, 32, 32, 2, 2, 2, 1, 64 } },
++                    { fixed_m_data, fixed_m_len, {  64, 64, 64, 32, 64, 64, 2, 4, 4, 1, 64 } },
++                };
++                spec_fn_t qs = [&, type_a=key.type_a](const std::vector<uint32_t>& wt, bool a) { return ggml_vk_mul_mm_spec_quant(wt, a, (uint32_t)type_a); };
++                create_mm_pipelines(key, tc, name, len, data, pc_size, pc, qs, false, false, 0, true, false, &fixed);
++            }
++        };
+ #if defined(GGML_VULKAN_INTEGER_DOT_GLSLC_SUPPORT)
+         auto sg_create_mmq = [&](vk_matmul_pipeline_key key, const std::vector<vk_tile_config>& tc_base,
+                                  const std::string& name, size_t len, const void* data, uint32_t pc_size, uint32_t pc,
+@@ -3013,10 +3144,33 @@
+             // BF16 - no dot2
+             sg_create({GGML_TYPE_BF16, GGML_TYPE_BF16, false, false}, tc_mm, "matmul_bf16", matmul_bf16_len, matmul_bf16_data, sizeof(vk_mat_mat_push_constants), 3);
+ 
+-            for (const auto type : non_lut_quant_types) {
+-                sg_create_quant({type, GGML_TYPE_F32, false, true},  tc_mmq, "matmul_quant_f32_f16acc", SPV_DOT2_F16ACC(matmul_quant_f32), sizeof(vk_mat_mat_push_constants), 3);
+-                sg_create_quant({type, GGML_TYPE_F32, false, false}, tc_mmq, "matmul_quant_f32",        SPV_DOT2(matmul_quant_f32),        sizeof(vk_mat_mat_push_constants), 3);
+-            }
++#define X_SG_QUANT(TYPE, tstr) \
++            sg_create_quant({TYPE, GGML_TYPE_F32, false, true},  tc_mmq, "matmul_" #tstr "_f32_f16acc", matmul_##tstr##_f32_f16acc_len, matmul_##tstr##_f32_f16acc_data, sizeof(vk_mat_mat_push_constants), 3); \
++            sg_create_quant({TYPE, GGML_TYPE_F32, false, false}, tc_mmq, "matmul_" #tstr "_f32",        matmul_##tstr##_f32_len,        matmul_##tstr##_f32_data,        sizeof(vk_mat_mat_push_constants), 3);
++#define X_SG_QUANT_FIXED(TYPE, tstr) \
++            sg_create_quant_fixed({TYPE, GGML_TYPE_F32, false, true}, tc_mmq, "matmul_" #tstr "_f32_f16acc", \
++                matmul_##tstr##_f32_f16acc_len, matmul_##tstr##_f32_f16acc_data, \
++                matmul_##tstr##_f32_f16acc_fixed_s_len, matmul_##tstr##_f32_f16acc_fixed_s_data, \
++                matmul_##tstr##_f32_f16acc_fixed_m_len, matmul_##tstr##_f32_f16acc_fixed_m_data, \
++                sizeof(vk_mat_mat_push_constants), 3); \
++            sg_create_quant({TYPE, GGML_TYPE_F32, false, false}, tc_mmq, "matmul_" #tstr "_f32", \
++                matmul_##tstr##_f32_len, matmul_##tstr##_f32_data, sizeof(vk_mat_mat_push_constants), 3);
++            X_SG_QUANT_FIXED(GGML_TYPE_Q4_0, q4_0)
++            X_SG_QUANT_FIXED(GGML_TYPE_Q8_0, q8_0)
++            X_SG_QUANT_FIXED(GGML_TYPE_Q4_K, q4_k)
++            X_SG_QUANT_FIXED(GGML_TYPE_Q5_K, q5_k)
++            X_SG_QUANT_FIXED(GGML_TYPE_Q6_K, q6_k)
++            X_SG_QUANT(GGML_TYPE_Q1_0, q1_0)
++            X_SG_QUANT(GGML_TYPE_Q2_0, q2_0)
++            X_SG_QUANT(GGML_TYPE_Q4_1, q4_1)
++            X_SG_QUANT(GGML_TYPE_Q5_0, q5_0)
++            X_SG_QUANT(GGML_TYPE_Q5_1, q5_1)
++            X_SG_QUANT(GGML_TYPE_Q2_K, q2_k)
++            X_SG_QUANT(GGML_TYPE_Q3_K, q3_k)
++            X_SG_QUANT(GGML_TYPE_TQ1_0, tq1_0)
++            X_SG_QUANT(GGML_TYPE_TQ2_0, tq2_0)
++#undef X_SG_QUANT
++#undef X_SG_QUANT_FIXED
+     #define X_SG(TYPE, tstr) \
+             sg_create({TYPE, GGML_TYPE_F32, false, true},  tc_mmq, "matmul_" #tstr "_f32_f16acc", SPV_DOT2_F16ACC(matmul_##tstr##_f32), sizeof(vk_mat_mat_push_constants), 3); \
+             sg_create({TYPE, GGML_TYPE_F32, false, false}, tc_mmq, "matmul_" #tstr "_f32",        SPV_DOT2(matmul_##tstr##_f32),        sizeof(vk_mat_mat_push_constants), 3);
+@@ -3129,9 +3283,10 @@
+             sg_create({GGML_TYPE_F16, GGML_TYPE_F32, false, false}, tc_mm, "matmul_f16_f32", matmul_f16_f32_fp32_len, matmul_f16_f32_fp32_data, sizeof(vk_mat_mat_push_constants), 3);
+             sg_create({GGML_TYPE_BF16, GGML_TYPE_BF16, false, false}, tc_mm, "matmul_bf16",  matmul_bf16_fp32_len,    matmul_bf16_fp32_data,    sizeof(vk_mat_mat_push_constants), 3);
+ 
+-            for (const auto type : non_lut_quant_types) {
+-                sg_create_quant({type, GGML_TYPE_F32, false, false}, tc_mmq, "matmul_quant_f32", matmul_quant_f32_fp32_len, matmul_quant_f32_fp32_data, sizeof(vk_mat_mat_push_constants), 3);
+-            }
++#define X_SG_QUANT_FP32(TYPE, tstr) \
++            sg_create_quant({TYPE, GGML_TYPE_F32, false, false}, tc_mmq, "matmul_" #tstr "_f32", matmul_##tstr##_f32_fp32_len, matmul_##tstr##_f32_fp32_data, sizeof(vk_mat_mat_push_constants), 3);
++            FOR_EACH_NON_LUT_QUANT_TYPE(X_SG_QUANT_FP32)
++#undef X_SG_QUANT_FP32
+     #define X_SG_FP32(TYPE, tstr) \
+             sg_create({TYPE, GGML_TYPE_F32, false, false}, tc_mmq, "matmul_" #tstr "_f32", matmul_##tstr##_f32_fp32_len, matmul_##tstr##_f32_fp32_data, sizeof(vk_mat_mat_push_constants), 3);
+             FOR_EACH_LUT_TYPE(X_SG_FP32)
+@@ -3184,6 +3339,7 @@
+             }
+         }
+     }
++#undef FOR_EACH_NON_LUT_QUANT_TYPE
+ #undef FOR_EACH_LUT_TYPE
+ #undef FOR_EACH_LUT_TYPE_NONFP4
+ #undef FOR_EACH_LUT_FP4_TYPE
+@@ -4611,6 +4767,11 @@
+         const char* GGML_VK_DISABLE_GRAPH_OPTIMIZE = getenv("GGML_VK_DISABLE_GRAPH_OPTIMIZE");
+         device->disable_graph_optimize = GGML_VK_DISABLE_GRAPH_OPTIMIZE != nullptr;
+         device->disable_narrow_mul_mat = getenv("GGML_VK_DISABLE_NARROW_MUL_MAT") != nullptr;
++        if (device->properties.apiVersion < VK_API_VERSION_1_2) {
++            // Spike: the narrow-N mul_mm tile configs appear to hang the Adreno
++            // Vulkan 1.1 GPU when fed the dequantize + matmul_f16 path with n=1.
++            device->disable_narrow_mul_mat = true;
++        }
+ 
+         bool fp16_storage = false;
+         bool fp16_compute = false;
+@@ -5109,8 +5270,50 @@
+             device_extensions.push_back("VK_EXT_device_fault");
+         }
+ 
++        // Hearth (Vulkan 1.1 spike): a device whose core version is 1.1 can still
++        // expose the 1.2 capabilities through extensions. Such drivers ignore the
++        // aggregated VkPhysicalDeviceVulkan12Features in the creation chain, so
++        // shaderFloat16/shaderInt8 never get enabled and the Adreno compiler fails
++        // to link the f16 shaders. Chain the per-extension feature structs too.
++        const uint32_t hearth_device_api = device->physical_device.getProperties().apiVersion;
++        const bool hearth_vk11 = hearth_device_api < VK_API_VERSION_1_2;
++        VkPhysicalDeviceShaderFloat16Int8Features hearth_f16i8{};
++        VkPhysicalDevice8BitStorageFeatures hearth_8bit{};
++        VkPhysicalDeviceTimelineSemaphoreFeatures hearth_timeline{};
++        VkPhysicalDeviceBufferDeviceAddressFeatures hearth_bda{};
++        if (hearth_vk11) {
++            hearth_f16i8.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES;
++            hearth_f16i8.pNext = &hearth_8bit;
++            hearth_8bit.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_8BIT_STORAGE_FEATURES;
++            hearth_8bit.pNext = &hearth_timeline;
++            hearth_timeline.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES;
++            hearth_timeline.pNext = &hearth_bda;
++            hearth_bda.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES;
++            hearth_bda.pNext = nullptr;
++            // Keep BDA off: the core entry point is not exported on this device.
++            hearth_bda.bufferDeviceAddress = VK_FALSE;
++            hearth_bda.bufferDeviceAddressCaptureReplay = VK_FALSE;
++            // Place the per-extension structs immediately after the core 1.1
++            // struct rather than at the tail: a 1.1 driver that stops walking
++            // pNext at the unknown VkPhysicalDeviceVulkan12Features must still
++            // see these.
++            hearth_bda.pNext = vk11_features.pNext;
++            vk11_features.pNext = (VkBaseOutStructure *)&hearth_f16i8;
++        }
++
+         vkGetPhysicalDeviceFeatures2(device->physical_device, &device_features2);
+ 
++        if (hearth_vk11) {
++            // Mirror the aggregated 1.2 query into the per-extension structs; on a
++            // 1.1 device the driver may populate only one of the two.
++            if (!hearth_f16i8.shaderFloat16 && vk12_features.shaderFloat16) hearth_f16i8.shaderFloat16 = VK_TRUE;
++            if (!hearth_f16i8.shaderInt8 && vk12_features.shaderInt8) hearth_f16i8.shaderInt8 = VK_TRUE;
++            if (!hearth_8bit.storageBuffer8BitAccess && vk12_features.storageBuffer8BitAccess) hearth_8bit.storageBuffer8BitAccess = VK_TRUE;
++            if (!hearth_8bit.uniformAndStorageBuffer8BitAccess && vk12_features.uniformAndStorageBuffer8BitAccess) hearth_8bit.uniformAndStorageBuffer8BitAccess = VK_TRUE;
++            if (!hearth_8bit.storagePushConstant8 && vk12_features.storagePushConstant8) hearth_8bit.storagePushConstant8 = VK_TRUE;
++            if (!hearth_timeline.timelineSemaphore && vk12_features.timelineSemaphore) hearth_timeline.timelineSemaphore = VK_TRUE;
++        }
++
+         device->device_fault = device->device_fault && fault_features.deviceFault;
+ 
+         device->has_internally_synchronized_queues = internally_synchronized_queues_features.internallySynchronizedQueues;
+@@ -5445,6 +5648,18 @@
+ #endif
+         device->name = GGML_VK_NAME + std::to_string(idx);
+ 
++        if (hearth_vk11) {
++            auto hearth_add_ext = [&](const char * name) {
++                if (std::find(device_extensions.begin(), device_extensions.end(), name) == device_extensions.end()) {
++                    device_extensions.push_back(name);
++                }
++            };
++            hearth_add_ext("VK_KHR_shader_float16_int8");
++            hearth_add_ext("VK_KHR_8bit_storage");
++            hearth_add_ext("VK_KHR_timeline_semaphore");
++            hearth_add_ext("VK_KHR_buffer_device_address");
++        }
++
+         device_create_info
+             .setFlags(vk::DeviceCreateFlags())
+             .setQueueCreateInfos(device_queue_create_infos)
+@@ -15690,13 +15905,15 @@
+                 ctx->num_additional_fused_ops = num_adds - 1;
+                 fusion_string = "MULTI_ADD";
+                 std::fill_n(op_srcs_fused_elementwise, ctx->num_additional_fused_ops + 1, true);
+-            } else if (ggml_vk_can_fuse(ctx, cgraph, i, { GGML_OP_MUL_MAT, GGML_OP_ADD, GGML_OP_ADD })) {
++            } else if (ctx->device->properties.apiVersion >= VK_API_VERSION_1_2 &&
++                       ggml_vk_can_fuse(ctx, cgraph, i, { GGML_OP_MUL_MAT, GGML_OP_ADD, GGML_OP_ADD })) {
+                 ctx->num_additional_fused_ops = 2;
+                 fusion_string = "MUL_MAT_ADD_ADD";
+                 op_srcs_fused_elementwise[0] = false;
+                 op_srcs_fused_elementwise[1] = true;
+                 op_srcs_fused_elementwise[2] = true;
+-            } else if (ggml_vk_can_fuse(ctx, cgraph, i, { GGML_OP_MUL_MAT, GGML_OP_ADD })) {
++            } else if (ctx->device->properties.apiVersion >= VK_API_VERSION_1_2 &&
++                       ggml_vk_can_fuse(ctx, cgraph, i, { GGML_OP_MUL_MAT, GGML_OP_ADD })) {
+                 ctx->num_additional_fused_ops = 1;
+                 fusion_string = "MUL_MAT_ADD";
+                 op_srcs_fused_elementwise[0] = false;
+@@ -16725,6 +16942,15 @@
+     ggml_backend_vk_device_context * ctx = (ggml_backend_vk_device_context *)dev->context;
+     const vk_device& device = ggml_vk_get_device(ctx->device);
+ 
++    // Hearth (Vulkan 1.1 spike): Adreno 0615.95 returns an all-zero im2col
++    // tensor for the encoder pre-encode 3x3/stride-2 conv (K=9, large N), so
++    // the following mul_mat contributes nothing and the conv output is just
++    // the bias. Place IM2COL on the CPU backend for Vulkan 1.1 devices; the
++    // matmul itself still runs on the GPU.
++    if (op->op == GGML_OP_IM2COL && device->properties.apiVersion < VK_API_VERSION_1_2) {
++        return false;
++    }
++
+     const bool uses_bda = (op->op == GGML_OP_IM2COL || op->op == GGML_OP_IM2COL_3D) &&
+                           device->shader_int64 && device->buffer_device_address;
+ 
+@@ -17470,7 +17696,12 @@
+         vk::Semaphore sem = vkev->tl_semaphore.s;
+         uint64_t val = vkev->tl_semaphore.value;
+         vk::SemaphoreWaitInfo swi{vk::SemaphoreWaitFlags{}, sem, val};
+-        VK_CHECK(device->device.waitSemaphores(swi, UINT64_MAX), "event_synchronize", device);
++        if (device->physical_device.getProperties().apiVersion < VK_API_VERSION_1_2) {
++            // Promoted 1.2 core entry point: resolve the KHR alias instead.
++            VK_CHECK(device->device.waitSemaphoresKHR(swi, UINT64_MAX), "event_synchronize", device);
++        } else {
++            VK_CHECK(device->device.waitSemaphores(swi, UINT64_MAX), "event_synchronize", device);
++        }
+ 
+         // Reset and move submitted events
+         for (auto& event : vkev->events_submitted) {
