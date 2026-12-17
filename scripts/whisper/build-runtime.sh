@@ -5,6 +5,27 @@ WORK="$REPO/build/whisper-runtime"
 SOURCE="$REPO/common-jni/src/main/cpp/whisper/upstream"
 PLATFORM="${1:-android}"
 python3 "$REPO/scripts/whisper/source-pin.py" "$SOURCE" "$REPO/common-jni/src/main/cpp/whisper/whisper_runtime_api.h"
+# Vulkan 1.1 compatibility patches are applied to a build-tree copy; the pinned
+# vendored tree above stays byte-clean. The marker avoids re-copying (and
+# restamping all generated shaders) when the patch set has not changed.
+PATCH_DIR="$REPO/scripts/whisper/patches"
+PATCHES=("$PATCH_DIR/whisper-vulkan-vk11-spike.patch" "$PATCH_DIR/whisper-vulkan-vk11-spike-shaders.patch")
+for patch_file in "${PATCHES[@]}"; do
+ [ -f "$patch_file" ] || { echo "Missing Whisper Vulkan patch: $patch_file" >&2; exit 2; }
+done
+VENDOR="$WORK/vendored/whisper"
+VENDOR_MARKER="$WORK/vendored/whisper.patches"
+fingerprint="$(sha256sum "${PATCHES[@]}")"
+current="$(cat "$VENDOR_MARKER" 2>/dev/null || true)"
+if [ "$current" != "$fingerprint" ]; then
+ rm -rf "$VENDOR"
+ mkdir -p "$(dirname "$VENDOR")"
+ cp -a "$SOURCE" "$VENDOR"
+ for patch_file in "${PATCHES[@]}"; do
+  patch -p1 -d "$VENDOR" --batch --forward -i "$patch_file"
+ done
+ printf '%s\n' "$fingerprint" > "$VENDOR_MARKER"
+fi
 # Inputs are shared with translation, but build directories never are. The
 # dependency bootstrap is deliberately explicit and SHA-pinned.
 DEPS="$REPO/build/translation-runtime"
@@ -29,7 +50,7 @@ NDK="${ANDROID_NDK_HOME:-$HOME/Library/Android/sdk/ndk/27.0.12077973}"
 GLSLC="${HEARTH_GLSLC:-$NDK/shader-tools/darwin-x86_64/glslc}"
 if [ ! -x "$GLSLC" ]; then echo 'Set HEARTH_GLSLC to a modern host glslc' >&2; exit 2; fi
 python3 "$REPO/scripts/whisper/prepare-source.py" "$SOURCE/src/whisper.cpp" "$WORK/whisper-gpu.cpp"
-FLAGS=(-DCMAKE_BUILD_TYPE=Release -DWHISPER_ROOT="$SOURCE" -DCPP="$REPO/common-jni/src/main/cpp"
+FLAGS=(-DCMAKE_BUILD_TYPE=Release -DWHISPER_ROOT="$VENDOR" -DCPP="$REPO/common-jni/src/main/cpp"
  -DPATCHED_WHISPER="$WORK/whisper-gpu.cpp" -DVulkan_INCLUDE_DIR="$DEPS/Vulkan-Headers/include"
  -DVulkan_GLSLC_EXECUTABLE="$GLSLC" "-DSPIRV-Headers_DIR=$DEPS/vulkan-deps/share/cmake/SPIRV-Headers")
 if [ "$PLATFORM" = android ]; then

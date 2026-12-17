@@ -21,7 +21,8 @@ shutil.copy2(source, target)
 strip = next(ndk.glob('toolchains/llvm/prebuilt/*/bin/llvm-strip'))
 subprocess.run([strip, '--strip-unneeded', target], check=True)
 sha = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
-inputs = [p for p in (root / 'scripts/whisper').glob('*') if p.is_file()]
+inputs = [p for p in (root / 'scripts/whisper').rglob('*')
+          if p.is_file() and '__pycache__' not in p.parts]
 inputs += [root / f'common-jni/src/main/cpp/whisper/{n}' for n in
            ('whisper_runtime_api.h', 'whisper_vulkan_plugin.cpp', 'vulkan_exports.map')]
 inputs += [root / 'scripts/native_abis.py']

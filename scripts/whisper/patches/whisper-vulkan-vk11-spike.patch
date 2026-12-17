@@ -1,0 +1,345 @@
+--- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -21,6 +21,19 @@
+ 
+ #include <vulkan/vulkan.hpp>
+ 
++// Hearth: SPIR-V headers are needed to rewrite the NUM_COLS specialization
++// constant for Adreno 730 (0615.95); different SDK layouts expose it under
++// different include paths.
++#if __has_include(<spirv/unified1/spirv.hpp>)
++#    include <spirv/unified1/spirv.hpp>
++#elif __has_include(<spirv-headers/spirv.hpp>)
++#    include <spirv-headers/spirv.hpp>
++#elif __has_include(<spirv.hpp>)
++#    include <spirv.hpp>
++#else
++#    include <spirv/unified1/spirv.hpp>
++#endif
++
+ #include <algorithm>
+ #include <cmath>
+ #include <iomanip>
+@@ -1844,6 +1857,70 @@
+ static std::mutex compile_count_mutex;
+ static std::condition_variable compile_count_cond;
+ 
++// Hearth: Adreno 730 (0615.95) fails to link a mul_mat_vec specialization when
++// NUM_COLS (SpecId 2) is 1, returning VK_ERROR_UNKNOWN / "Failed to link
++// shaders." even though the value matches the shader default. Freeze SpecId 2
++// to OpConstant and drop its specialization map entry; semantics are identical.
++static bool ggml_vk_freeze_cols_one(const uint32_t * code, size_t word_count, std::vector<uint32_t> & out) {
++    if (word_count < 5) {
++        return false;
++    }
++    uint32_t target = 0;
++    size_t decorate_pos = SIZE_MAX;
++    size_t pos = 5;
++    while (pos < word_count) {
++        uint32_t w = code[pos];
++        uint32_t len = w >> spv::WordCountShift;
++        uint32_t op  = w & spv::OpCodeMask;
++        if (len == 0 || pos + len > word_count) {
++            return false;
++        }
++        if (op == spv::OpDecorate && len >= 4 && code[pos + 2] == spv::DecorationSpecId && code[pos + 3] == 2) {
++            target = code[pos + 1];
++            decorate_pos = pos;
++            break;
++        }
++        pos += len;
++    }
++    if (target == 0 || decorate_pos == SIZE_MAX) {
++        return false;
++    }
++    out.assign(code, code + word_count);
++    bool replaced = false;
++    pos = 5;
++    while (pos < word_count) {
++        uint32_t w = code[pos];
++        uint32_t len = w >> spv::WordCountShift;
++        uint32_t op  = w & spv::OpCodeMask;
++        if (op == spv::OpSpecConstant && len >= 4 && code[pos + 2] == target) {
++            out[pos] = (len << spv::WordCountShift) | spv::OpConstant;
++            replaced = true;
++        }
++        pos += len;
++    }
++    if (!replaced) {
++        out.clear();
++        return false;
++    }
++    std::vector<uint32_t> cleaned;
++    cleaned.reserve(out.size());
++    cleaned.insert(cleaned.end(), out.begin(), out.begin() + 5);
++    pos = 5;
++    while (pos < word_count) {
++        uint32_t len = out[pos] >> spv::WordCountShift;
++        if (len == 0 || pos + len > word_count) {
++            out.clear();
++            return false;
++        }
++        if (pos != decorate_pos) {
++            cleaned.insert(cleaned.end(), out.begin() + pos, out.begin() + pos + len);
++        }
++        pos += len;
++    }
++    out.swap(cleaned);
++    return true;
++}
++
+ static void ggml_vk_create_pipeline_func(vk_device& device, vk_pipeline& pipeline, size_t spv_size, const void* spv_data, const std::string entrypoint,
+                                          uint32_t parameter_count, std::array<uint32_t, 3> wg_denoms, std::vector<uint32_t> specialization_constants,
+                                          bool disable_robustness, bool require_full_subgroups, uint32_t required_subgroup_size) {
+@@ -1855,6 +1932,18 @@
+     GGML_ASSERT(wg_denoms[0] > 0 && wg_denoms[1] > 0 && wg_denoms[2] > 0); // NOLINT
+ 
+     vk::ShaderModuleCreateInfo shader_module_create_info({}, spv_size, reinterpret_cast<const uint32_t *>(spv_data));
++    std::vector<uint32_t> spv;
++    if (specialization_constants.size() >= 3 && specialization_constants[2] == 1 &&
++        pipeline->name.rfind("mul_mat_vec", 0) == 0) {
++        const uint32_t * src = reinterpret_cast<const uint32_t *>(spv_data);
++        const size_t src_n = spv_size / sizeof(uint32_t);
++        std::vector<uint32_t> frozen;
++        if (ggml_vk_freeze_cols_one(src, src_n, frozen)) {
++            spv = std::move(frozen);
++            shader_module_create_info = vk::ShaderModuleCreateInfo({}, spv.size() * sizeof(uint32_t), spv.data());
++            specialization_constants.erase(specialization_constants.begin() + 2);
++        }
++    }
+     pipeline->shader_module = device->device.createShaderModule(shader_module_create_info);
+ 
+     vk::PushConstantRange pcr(
+@@ -4114,6 +4203,9 @@
+         bool pipeline_robustness = false;
+         bool coopmat2_support = false;
+         bool pipeline_executable_properties_support = false;
++        bool hearth_has_8bit_ext = false;
++        bool hearth_has_timeline_ext = false;
++        bool hearth_has_f16i8_ext = false;
+         device->coopmat_support = false;
+         device->integer_dot_product = false;
+         bool bfloat16_support = false;
+@@ -4125,6 +4217,11 @@
+                 fp16_storage = true;
+             } else if (strcmp("VK_KHR_shader_float16_int8", properties.extensionName) == 0) {
+                 fp16_compute = true;
++                hearth_has_f16i8_ext = true;
++            } else if (strcmp("VK_KHR_8bit_storage", properties.extensionName) == 0) {
++                hearth_has_8bit_ext = true;
++            } else if (strcmp("VK_KHR_timeline_semaphore", properties.extensionName) == 0) {
++                hearth_has_timeline_ext = true;
+             } else if (strcmp("VK_NV_shader_sm_builtins", properties.extensionName) == 0) {
+                 sm_builtins = true;
+             } else if (strcmp("VK_AMD_shader_core_properties2", properties.extensionName) == 0) {
+@@ -4278,6 +4375,8 @@
+ 
+         const bool force_disable_f16 = getenv("GGML_VK_DISABLE_F16") != nullptr;
+ 
++        const bool hearth_vk11 = device->properties.apiVersion < VK_API_VERSION_1_2;
++
+         device->fp16 = !force_disable_f16 && fp16_storage && fp16_compute;
+ 
+         if (!ggml_vk_khr_cooperative_matrix_support(device->properties, driver_props, device->architecture)) {
+@@ -4285,6 +4384,12 @@
+         }
+ 
+         device->integer_dot_product = device->integer_dot_product && shader_integer_dot_product_props.integerDotProduct4x8BitPackedSignedAccelerated;
++        if (hearth_vk11) {
++            // Hearth: the integer-dot-product mul_mmq shaders rely on unpack8()
++            // and packed 8-bit dot helpers that this 1.1 driver miscompiles;
++            // keep the standard dequant matmul path instead.
++            device->integer_dot_product = false;
++        }
+ 
+         std::vector<vk::QueueFamilyProperties> queue_family_props = device->physical_device.getQueueFamilyProperties();
+ 
+@@ -4325,6 +4430,41 @@
+ 
+         last_struct = (VkBaseOutStructure *)&vk12_features;
+ 
++        // Hearth: a core 1.1 device can expose the 1.2 capabilities through
++        // extensions while ignoring the aggregated VkPhysicalDeviceVulkan12Features
++        // struct. Chain the per-extension feature structs immediately after
++        // VkPhysicalDeviceVulkan11Features (before Vulkan12Features) and mirror
++        // their results into the aggregate. BDA stays off: its core entry point
++        // is not exported on this driver (guarded below after createDevice).
++        const bool hearth_chain_f16i8 = hearth_vk11 && hearth_has_f16i8_ext;
++        const bool hearth_chain_8bit = hearth_vk11 && hearth_has_8bit_ext;
++        const bool hearth_chain_timeline = hearth_vk11 && hearth_has_timeline_ext;
++        VkPhysicalDeviceShaderFloat16Int8Features hearth_f16i8_features{};
++        VkPhysicalDevice8BitStorageFeatures hearth_8bit_features{};
++        VkPhysicalDeviceTimelineSemaphoreFeatures hearth_timeline_features{};
++        if (hearth_vk11) {
++            VkBaseOutStructure * hearth_tail = (VkBaseOutStructure *)&vk11_features;
++            if (hearth_chain_f16i8) {
++                hearth_f16i8_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES;
++                hearth_f16i8_features.pNext = nullptr;
++                hearth_tail->pNext = (VkBaseOutStructure *)&hearth_f16i8_features;
++                hearth_tail = (VkBaseOutStructure *)&hearth_f16i8_features;
++            }
++            if (hearth_chain_8bit) {
++                hearth_8bit_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_8BIT_STORAGE_FEATURES;
++                hearth_8bit_features.pNext = nullptr;
++                hearth_tail->pNext = (VkBaseOutStructure *)&hearth_8bit_features;
++                hearth_tail = (VkBaseOutStructure *)&hearth_8bit_features;
++            }
++            if (hearth_chain_timeline) {
++                hearth_timeline_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES;
++                hearth_timeline_features.pNext = nullptr;
++                hearth_tail->pNext = (VkBaseOutStructure *)&hearth_timeline_features;
++                hearth_tail = (VkBaseOutStructure *)&hearth_timeline_features;
++            }
++            hearth_tail->pNext = (VkBaseOutStructure *)&vk12_features;
++        }
++
+         VkPhysicalDevicePipelineRobustnessFeaturesEXT pl_robustness_features;
+         pl_robustness_features.pNext = nullptr;
+         pl_robustness_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_ROBUSTNESS_FEATURES_EXT;
+@@ -4407,6 +4547,30 @@
+ 
+         vkGetPhysicalDeviceFeatures2(device->physical_device, &device_features2);
+ 
++        if (hearth_vk11) {
++            // Keep the aggregate and per-extension results consistent whichever
++            // query this 1.1 driver fills.
++            if (hearth_chain_f16i8) {
++                if (!hearth_f16i8_features.shaderFloat16 && vk12_features.shaderFloat16) hearth_f16i8_features.shaderFloat16 = VK_TRUE;
++                if (!hearth_f16i8_features.shaderInt8 && vk12_features.shaderInt8) hearth_f16i8_features.shaderInt8 = VK_TRUE;
++                if (!vk12_features.shaderFloat16 && hearth_f16i8_features.shaderFloat16) vk12_features.shaderFloat16 = VK_TRUE;
++                if (!vk12_features.shaderInt8 && hearth_f16i8_features.shaderInt8) vk12_features.shaderInt8 = VK_TRUE;
++            }
++            if (hearth_chain_8bit) {
++                if (!hearth_8bit_features.storageBuffer8BitAccess && vk12_features.storageBuffer8BitAccess) hearth_8bit_features.storageBuffer8BitAccess = VK_TRUE;
++                if (!hearth_8bit_features.uniformAndStorageBuffer8BitAccess && vk12_features.uniformAndStorageBuffer8BitAccess) hearth_8bit_features.uniformAndStorageBuffer8BitAccess = VK_TRUE;
++                if (!hearth_8bit_features.storagePushConstant8 && vk12_features.storagePushConstant8) hearth_8bit_features.storagePushConstant8 = VK_TRUE;
++                if (!vk12_features.storageBuffer8BitAccess && hearth_8bit_features.storageBuffer8BitAccess) vk12_features.storageBuffer8BitAccess = VK_TRUE;
++                if (!vk12_features.uniformAndStorageBuffer8BitAccess && hearth_8bit_features.uniformAndStorageBuffer8BitAccess) vk12_features.uniformAndStorageBuffer8BitAccess = VK_TRUE;
++                if (!vk12_features.storagePushConstant8 && hearth_8bit_features.storagePushConstant8) vk12_features.storagePushConstant8 = VK_TRUE;
++            }
++            if (hearth_chain_timeline) {
++                if (!hearth_timeline_features.timelineSemaphore && vk12_features.timelineSemaphore) hearth_timeline_features.timelineSemaphore = VK_TRUE;
++                if (!vk12_features.timelineSemaphore && hearth_timeline_features.timelineSemaphore) vk12_features.timelineSemaphore = VK_TRUE;
++            }
++            vk12_features.bufferDeviceAddress = VK_FALSE;
++        }
++
+         device->pipeline_executable_properties_support = pipeline_executable_properties_support;
+ 
+         device->fp16 = device->fp16 && vk12_features.shaderFloat16;
+@@ -4652,6 +4816,23 @@
+ #endif
+         device->name = GGML_VK_NAME + std::to_string(idx);
+ 
++        if (hearth_vk11) {
++            auto hearth_add_ext = [&](const char * name) {
++                if (std::find(device_extensions.begin(), device_extensions.end(), name) == device_extensions.end()) {
++                    device_extensions.push_back(name);
++                }
++            };
++            if (hearth_has_f16i8_ext) {
++                hearth_add_ext("VK_KHR_shader_float16_int8");
++            }
++            if (hearth_has_8bit_ext) {
++                hearth_add_ext("VK_KHR_8bit_storage");
++            }
++            if (hearth_has_timeline_ext) {
++                hearth_add_ext("VK_KHR_timeline_semaphore");
++            }
++        }
++
+         device_create_info = {
+             vk::DeviceCreateFlags(),
+             device_queue_create_infos,
+@@ -4661,6 +4842,17 @@
+         device_create_info.setPNext(&device_features2);
+         device->device = device->physical_device.createDevice(device_create_info);
+ 
++        // Hearth: vkGetInstanceProcAddr() can return a loader trampoline for
++        // Vulkan 1.2 promoted entry points even when the ICD does not export
++        // them, so a non-null dynamic-dispatch slot is not proof the call works.
++        // Resolve against the created device and fall back to the non-BDA path.
++        if (device->buffer_device_address &&
++            vkGetDeviceProcAddr(device->device, "vkGetBufferDeviceAddress") == nullptr) {
++            GGML_LOG_WARN("ggml_vulkan: %s: vkGetDeviceProcAddr(vkGetBufferDeviceAddress) is null, disabling buffer device address\n",
++                device->name.c_str());
++            device->buffer_device_address = false;
++        }
++
+         // Queues
+         ggml_vk_create_queue(device, device->compute_queue, compute_queue_family_index, 0, { vk::PipelineStageFlagBits::eComputeShader | vk::PipelineStageFlagBits::eTransfer }, false);
+ 
+@@ -6136,7 +6328,12 @@
+     if ((ctx->device->mul_mat_s[src0_type] && (m <= 32 || n <= 32)) || (!ctx->device->mul_mat_m[src0_type] && !ctx->device->mul_mat_l[src0_type])) {
+         return aligned ? mmp->a_s : mmp->s;
+     }
+-    if ((ctx->device->mul_mat_m[src0_type] && (m <= 64 || n <= 64)) || !ctx->device->mul_mat_l[src0_type]) {
++    // Hearth: on Vulkan 1.1 (Adreno 730 0615.95, subgroup size 64) the large
++    // 128x128 mul_mm tile spills heavily and a single dispatch can exceed the
++    // KGSL GPU watchdog, losing the device. Cap vk11 selection at medium.
++    if ((ctx->device->mul_mat_m[src0_type] &&
++         (m <= 64 || n <= 64 || ctx->device->properties.apiVersion < VK_API_VERSION_1_2)) ||
++        !ctx->device->mul_mat_l[src0_type]) {
+         return aligned ? mmp->a_m : mmp->m;
+     }
+     return aligned ? mmp->a_l : mmp->l;
+@@ -6202,7 +6399,9 @@
+     if ((ctx->device->mul_mat_id_s[src0_type] && (m <= 32 || n <= 32)) || (!ctx->device->mul_mat_id_m[src0_type] && !ctx->device->mul_mat_id_l[src0_type])) {
+         return aligned ? mmp->a_s : mmp->s;
+     }
+-    if ((ctx->device->mul_mat_id_m[src0_type] && (m <= 64 || n <= 64)) || !ctx->device->mul_mat_id_l[src0_type]) {
++    if ((ctx->device->mul_mat_id_m[src0_type] &&
++         (m <= 64 || n <= 64 || ctx->device->properties.apiVersion < VK_API_VERSION_1_2)) ||
++        !ctx->device->mul_mat_id_l[src0_type]) {
+         return aligned ? mmp->a_m : mmp->m;
+     }
+     return aligned ? mmp->a_l : mmp->l;
+@@ -12799,9 +12998,11 @@
+             uint32_t num_adds = ggml_vk_fuse_multi_add(ctx, cgraph, i);
+             if (num_adds) {
+                 ctx->num_additional_fused_ops = num_adds - 1;
+-            } else if (ggml_vk_can_fuse(ctx, cgraph, i, { GGML_OP_MUL_MAT, GGML_OP_ADD, GGML_OP_ADD })) {
++            } else if (ctx->device->properties.apiVersion >= VK_API_VERSION_1_2 &&
++                       ggml_vk_can_fuse(ctx, cgraph, i, { GGML_OP_MUL_MAT, GGML_OP_ADD, GGML_OP_ADD })) {
+                 ctx->num_additional_fused_ops = 2;
+-            } else if (ggml_vk_can_fuse(ctx, cgraph, i, { GGML_OP_MUL_MAT, GGML_OP_ADD })) {
++            } else if (ctx->device->properties.apiVersion >= VK_API_VERSION_1_2 &&
++                       ggml_vk_can_fuse(ctx, cgraph, i, { GGML_OP_MUL_MAT, GGML_OP_ADD })) {
+                 ctx->num_additional_fused_ops = 1;
+             } else if (ggml_vk_can_fuse(ctx, cgraph, i, { GGML_OP_MUL_MAT_ID, GGML_OP_ADD_ID, GGML_OP_MUL })) {
+                 ctx->num_additional_fused_ops = 2;
+@@ -12847,7 +13048,11 @@
+ 
+         // Signal the almost_ready fence when the graph is mostly complete (< 20% remaining)
+         bool almost_ready = (cgraph->n_nodes - i) < cgraph->n_nodes / 5;
+-        bool submit = (submitted_nodes >= nodes_per_submit) ||
++        // Hearth: the vk11 fallback matmul path is much slower than the native
++        // Vulkan 1.2 path. Submit one graph node per batch on Vulkan 1.1 so a
++        // multi-matmul submission cannot exceed the KGSL GPU watchdog timeout.
++        bool submit = ctx->device->properties.apiVersion < VK_API_VERSION_1_2 ||
++                      (submitted_nodes >= nodes_per_submit) ||
+                       (mul_mat_bytes_per_submit != 0 && mul_mat_bytes >= mul_mat_bytes_per_submit) ||
+                       (i + ctx->num_additional_fused_ops >= last_node) ||
+                       (almost_ready && !ctx->almost_ready_fence_pending);
+@@ -13373,6 +13578,21 @@
+ }
+ 
+ static bool ggml_backend_vk_device_supports_op(ggml_backend_dev_t dev, const ggml_tensor * op) {
++    ggml_backend_vk_device_context * ctx = (ggml_backend_vk_device_context *)dev->context;
++    const vk_device& device = ggml_vk_get_device(ctx->device);
++
++    // Hearth: Adreno 0615.95 on a Vulkan 1.1 core returns an all-zero im2col
++    // tensor; keep IM2COL on the CPU backend while matmul stays on the GPU.
++    if (op->op == GGML_OP_IM2COL && device->properties.apiVersion < VK_API_VERSION_1_2) {
++        return false;
++    }
++
++    // Hearth: flash attention on the Vulkan 1.1 path stalls the Adreno 730 GPU
++    // and trips the KGSL watchdog; keep it on the CPU backend.
++    if (op->op == GGML_OP_FLASH_ATTN_EXT && device->properties.apiVersion < VK_API_VERSION_1_2) {
++        return false;
++    }
++
+     switch (op->op) {
+         case GGML_OP_UNARY:
+             switch (ggml_get_unary_op(op)) {
