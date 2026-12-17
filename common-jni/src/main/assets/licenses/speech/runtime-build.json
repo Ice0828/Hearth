@@ -28,7 +28,7 @@
         "libc++_shared.so",
         "libc.so"
       ],
-      "sourceSetSha256": "dd05752c7d10b583326b4ebdf660070978c1c29d57bb57bd909d7d938a7fd761"
+      "sourceSetSha256": "85791ee0a9e0713497fc9d6c7bbc1128a9604575ec11668d069bc4630b3b2e3a"
     },
     {
       "abi": "arm64-v8a",
@@ -43,7 +43,7 @@
         "libc++_shared.so",
         "libc.so"
       ],
-      "sourceSetSha256": "dd05752c7d10b583326b4ebdf660070978c1c29d57bb57bd909d7d938a7fd761"
+      "sourceSetSha256": "85791ee0a9e0713497fc9d6c7bbc1128a9604575ec11668d069bc4630b3b2e3a"
     },
     {
       "abi": "arm64-v8a",
@@ -59,7 +59,7 @@
         "libc++_shared.so",
         "libc.so"
       ],
-      "sourceSetSha256": "dd05752c7d10b583326b4ebdf660070978c1c29d57bb57bd909d7d938a7fd761"
+      "sourceSetSha256": "85791ee0a9e0713497fc9d6c7bbc1128a9604575ec11668d069bc4630b3b2e3a"
     },
     {
       "abi": "armeabi-v7a",
@@ -75,7 +75,7 @@
         "libc++_shared.so",
         "libc.so"
       ],
-      "sourceSetSha256": "dd05752c7d10b583326b4ebdf660070978c1c29d57bb57bd909d7d938a7fd761"
+      "sourceSetSha256": "85791ee0a9e0713497fc9d6c7bbc1128a9604575ec11668d069bc4630b3b2e3a"
     },
     {
       "abi": "armeabi-v7a",
@@ -90,7 +90,7 @@
         "libc++_shared.so",
         "libc.so"
       ],
-      "sourceSetSha256": "dd05752c7d10b583326b4ebdf660070978c1c29d57bb57bd909d7d938a7fd761"
+      "sourceSetSha256": "85791ee0a9e0713497fc9d6c7bbc1128a9604575ec11668d069bc4630b3b2e3a"
     },
     {
       "abi": "armeabi-v7a",
@@ -106,7 +106,7 @@
         "libc++_shared.so",
         "libc.so"
       ],
-      "sourceSetSha256": "dd05752c7d10b583326b4ebdf660070978c1c29d57bb57bd909d7d938a7fd761"
+      "sourceSetSha256": "85791ee0a9e0713497fc9d6c7bbc1128a9604575ec11668d069bc4630b3b2e3a"
     },
     {
       "abi": "x86",
@@ -122,7 +122,7 @@
         "libc++_shared.so",
         "libc.so"
       ],
-      "sourceSetSha256": "dd05752c7d10b583326b4ebdf660070978c1c29d57bb57bd909d7d938a7fd761"
+      "sourceSetSha256": "85791ee0a9e0713497fc9d6c7bbc1128a9604575ec11668d069bc4630b3b2e3a"
     },
     {
       "abi": "x86",
@@ -137,7 +137,7 @@
         "libc++_shared.so",
         "libc.so"
       ],
-      "sourceSetSha256": "dd05752c7d10b583326b4ebdf660070978c1c29d57bb57bd909d7d938a7fd761"
+      "sourceSetSha256": "85791ee0a9e0713497fc9d6c7bbc1128a9604575ec11668d069bc4630b3b2e3a"
     },
     {
       "abi": "x86",
@@ -153,7 +153,7 @@
         "libc++_shared.so",
         "libc.so"
       ],
-      "sourceSetSha256": "dd05752c7d10b583326b4ebdf660070978c1c29d57bb57bd909d7d938a7fd761"
+      "sourceSetSha256": "85791ee0a9e0713497fc9d6c7bbc1128a9604575ec11668d069bc4630b3b2e3a"
     },
     {
       "abi": "x86_64",
@@ -169,7 +169,7 @@
         "libc++_shared.so",
         "libc.so"
       ],
-      "sourceSetSha256": "dd05752c7d10b583326b4ebdf660070978c1c29d57bb57bd909d7d938a7fd761"
+      "sourceSetSha256": "85791ee0a9e0713497fc9d6c7bbc1128a9604575ec11668d069bc4630b3b2e3a"
     },
     {
       "abi": "x86_64",
@@ -184,7 +184,7 @@
         "libc++_shared.so",
         "libc.so"
       ],
-      "sourceSetSha256": "dd05752c7d10b583326b4ebdf660070978c1c29d57bb57bd909d7d938a7fd761"
+      "sourceSetSha256": "85791ee0a9e0713497fc9d6c7bbc1128a9604575ec11668d069bc4630b3b2e3a"
     },
     {
       "abi": "x86_64",
@@ -200,7 +200,7 @@
         "libc++_shared.so",
         "libc.so"
       ],
-      "sourceSetSha256": "dd05752c7d10b583326b4ebdf660070978c1c29d57bb57bd909d7d938a7fd761"
+      "sourceSetSha256": "85791ee0a9e0713497fc9d6c7bbc1128a9604575ec11668d069bc4630b3b2e3a"
     }
   ],
   "adapterSources": {
@@ -221,9 +221,9 @@
     "scripts/speech/build-runtimes.sh": "cd0163b1f493ff8173f728a69a5491bb9281eb28f4e5fcd9529e007ae5b5404e",
     "scripts/speech/nemo-inject.cmake": "9b02fa9deb1ff24a7b32ef262ae9e198770b9a807123616d43069b021002c5bd",
     "scripts/speech/qwen.cmake": "f7a3d784f8d52b42429a7d882819c8d3bbc59f085c46883c6420472e1339e2dc",
-    "scripts/speech/runtime-sources.py": "a23762faea93778b7c621dd73aec6679e902ff9c4e5784d8d4d7c63854f1535c",
-    "scripts/speech/transcribe-cpp.cmake": "1ecb085a2a8eb9b80a152935b56daa4d56f8afb7b03d60e2cb99816499b59547",
-    "scripts/speech/transcribepsy.cmake": "cef51e395d9c650938f08beefe04bc44ca21b266997526c7fb640bdb7c99a8a2",
+    "scripts/speech/runtime-sources.py": "e4b85334983fe1f0eabd1c26ec3bc592b5b85938f3b72352c933269ada49be49",
+    "scripts/speech/transcribe-cpp.cmake": "7bd0bcae7e11ec55717f3eccd0b64ee1579610f0454262774ff63ee5193da336",
+    "scripts/speech/transcribepsy.cmake": "9c351c6c30ba3a70a8ee1d57947e1c2b23c9d3bcacd996230cc69fdcc16dcc5a",
     "scripts/translation/generate-opencl-shim.py": "ccf1a205370a48aab3956b6dae1767ab473f14c231197bf85758a9cc02d783a5",
     "scripts/translation/patch-opencl-backend.py": "521da9dec320649bab0f8bcf90c96d47a224920964ab4b1dacf6713119e2df37"
   },

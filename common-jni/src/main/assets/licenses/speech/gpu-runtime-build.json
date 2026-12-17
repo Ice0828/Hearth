@@ -23,7 +23,7 @@
     "scripts/speech/patches/transcribepsy-vulkan-bda-guard.patch": "23e8c0f5c88fbdfd6fd1ea4fb9b4cbd91781d7db47023d300ade16401579ccb8",
     "scripts/speech/qwen.cmake": "f7a3d784f8d52b42429a7d882819c8d3bbc59f085c46883c6420472e1339e2dc",
     "scripts/speech/runtime-sources.py": "e4b85334983fe1f0eabd1c26ec3bc592b5b85938f3b72352c933269ada49be49",
-    "scripts/speech/transcribe-cpp.cmake": "4b804238c14973654da40328f18ac793b8fb34dc88dc001c7fe08c55aaaa949e",
+    "scripts/speech/transcribe-cpp.cmake": "7bd0bcae7e11ec55717f3eccd0b64ee1579610f0454262774ff63ee5193da336",
     "scripts/speech/transcribepsy.cmake": "9c351c6c30ba3a70a8ee1d57947e1c2b23c9d3bcacd996230cc69fdcc16dcc5a",
     "scripts/translation/generate-opencl-shim.py": "ccf1a205370a48aab3956b6dae1767ab473f14c231197bf85758a9cc02d783a5",
     "scripts/translation/patch-opencl-backend.py": "521da9dec320649bab0f8bcf90c96d47a224920964ab4b1dacf6713119e2df37"
@@ -50,7 +50,7 @@
         "libc.so"
       ],
       "acceleration": "opencl",
-      "sourceSetSha256": "dd05752c7d10b583326b4ebdf660070978c1c29d57bb57bd909d7d938a7fd761"
+      "sourceSetSha256": "4f045c6fe42eb3b02c831f2c8a626325eb10537a2f097775cbb482dcf18f98e3"
     },
     {
       "abi": "arm64-v8a",
@@ -68,7 +68,7 @@
         "libc.so"
       ],
       "acceleration": "vulkan",
-      "sourceSetSha256": "34882baf062f44d5571d0a5fac7e78ea250e274ec4805eb18934a9e7f23d50ba"
+      "sourceSetSha256": "4f045c6fe42eb3b02c831f2c8a626325eb10537a2f097775cbb482dcf18f98e3"
     }
   ],
   "dependencies": {
