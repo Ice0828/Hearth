@@ -1,0 +1,37 @@
+#version 450
+// Streaming Q5_0 read + unpack + add. Each invocation handles one 32-weight
+// block packed in 24 bytes (6 uint words; 2 bytes padding for alignment):
+//   word0: fp16 scale d (low 16 bits)
+//   word1: qh  (32 high bits, 1 per weight)
+//   word2..5: qs (16 bytes, low nibbles = weights 0..15, high = 16..31)
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+layout(std430, binding = 0) readonly buffer Q5 { uint w[]; };
+layout(std430, binding = 1) writeonly buffer Out { float out_data[]; };
+shared float sums[64];
+
+void main() {
+    uint block = gl_GlobalInvocationID.x;
+    uint base = block * 6u;
+    float d = unpackHalf2x16(w[base]).x;
+    uint qh = w[base + 1u];
+    uint qs[4] = uint[4](w[base + 2u], w[base + 3u], w[base + 4u], w[base + 5u]);
+    float acc = 0.0;
+    for (uint j = 0; j < 16u; ++j) {
+        uint byte_idx = j >> 2u;
+        uint byte_shift = (j & 3u) * 8u;
+        uint low = (qs[byte_idx] >> byte_shift) & 0xFu;
+        uint high = (qs[byte_idx] >> (byte_shift + 4u)) & 0xFu;
+        uint b0 = (qh >> j) & 1u;
+        uint b1 = (qh >> (j + 16u)) & 1u;
+        acc += d * (float(low | (b0 << 4u)) - 16.0);
+        acc += d * (float(high | (b1 << 4u)) - 16.0);
+    }
+    uint lx = gl_LocalInvocationID.x;
+    sums[lx] = acc;
+    barrier();
+    for (uint stride = 32u; stride > 0u; stride >>= 1u) {
+        if (lx < stride) sums[lx] += sums[lx + stride];
+        barrier();
+    }
+    if (lx == 0u) out_data[gl_WorkGroupID.x] = sums[0];
+}

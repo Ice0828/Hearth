@@ -1,0 +1,29 @@
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan.cpp b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+--- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -13206,8 +13206,12 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
+ 
+     vk_context compute_ctx;
+     if (vk_perf_logger_enabled) {
+-        // allocate/resize the query pool
+-        if (ctx->device->num_queries < cgraph->n_nodes + 1) {
++        // allocate/resize the query pool. vkResetQueryPool is a Vulkan 1.2 core
++        // entry point and its dynamic dispatch pointer is null on Vulkan 1.1
++        // devices (e.g. Adreno 730), so recreate the pool there instead
++        // (creating a query pool implicitly resets all of its queries).
++        if (ctx->device->num_queries < cgraph->n_nodes + 1 ||
++            ctx->device->properties.apiVersion < VK_API_VERSION_1_2) {
+             if (ctx->device->query_pool) {
+                 ctx->device->device.destroyQueryPool(ctx->device->query_pool);
+             }
+@@ -13218,7 +13222,9 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
+             ctx->device->num_queries = query_create_info.queryCount;
+         }
+ 
+-        ctx->device->device.resetQueryPool(ctx->device->query_pool, 0, cgraph->n_nodes+1);
++        if (ctx->device->properties.apiVersion >= VK_API_VERSION_1_2) {
++            ctx->device->device.resetQueryPool(ctx->device->query_pool, 0, cgraph->n_nodes+1);
++        }
+ 
+         GGML_ASSERT(ctx->compute_ctx.expired());
+         compute_ctx = ggml_vk_create_context(ctx, ctx->compute_cmd_pool);

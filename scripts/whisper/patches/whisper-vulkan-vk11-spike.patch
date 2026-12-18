@@ -361,7 +361,7 @@
          return aligned ? mmp->a_m : mmp->m;
      }
      return aligned ? mmp->a_l : mmp->l;
-@@ -7694,7 +7914,133 @@
+@@ -7694,7 +7914,147 @@
      return supported;
  }
  
@@ -394,6 +394,14 @@
 +    if (q->nb[0] != sizeof(float) || k->nb[0] != sizeof(uint16_t) || v->nb[0] != sizeof(uint16_t) || dst->nb[0] != sizeof(float)) {
 +        return false;
 +    }
++    // The shader indexes K/V as f16vec4 rows and works in whole float/half elements.
++    if ((q->nb[1] % sizeof(float)) != 0 || (q->nb[2] % sizeof(float)) != 0 || (q->nb[3] % sizeof(float)) != 0 ||
++        (k->nb[1] % (4 * sizeof(uint16_t))) != 0 || (k->nb[2] % (4 * sizeof(uint16_t))) != 0 ||
++        (k->nb[3] % (4 * sizeof(uint16_t))) != 0 ||
++        (v->nb[1] % (4 * sizeof(uint16_t))) != 0 || (v->nb[2] % (4 * sizeof(uint16_t))) != 0 ||
++        (v->nb[3] % (4 * sizeof(uint16_t))) != 0) {
++        return false;
++    }
 +    // contiguous output [D, H, T, batch]
 +    if (dst->nb[1] != (size_t) HSV * sizeof(float) ||
 +        dst->nb[2] != (size_t) HSV * H * sizeof(float) ||
@@ -401,7 +409,13 @@
 +        return false;
 +    }
 +    if (mask != nullptr) {
-+        if (mask->type != GGML_TYPE_F16 || mask->ne[0] != KV || mask->ne[1] < (int64_t) N || mask->nb[0] != sizeof(uint16_t)) {
++        if (mask->type != GGML_TYPE_F16 || mask->ne[0] != KV || mask->ne[1] < (int64_t) N ||
++            mask->nb[0] != sizeof(uint16_t) || mask->nb[1] != (size_t) KV * sizeof(uint16_t)) {
++            return false;
++        }
++        if ((mask->ne[2] != 1 || mask->ne[3] != 1) &&
++            (mask->nb[2] != (size_t) mask->ne[1] * mask->nb[1] ||
++             mask->nb[3] != (size_t) mask->ne[2] * mask->nb[2])) {
 +            return false;
 +        }
 +    }

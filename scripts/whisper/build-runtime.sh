@@ -9,7 +9,7 @@ python3 "$REPO/scripts/whisper/source-pin.py" "$SOURCE" "$REPO/common-jni/src/ma
 # vendored tree above stays byte-clean. The marker avoids re-copying (and
 # restamping all generated shaders) when the patch set has not changed.
 PATCH_DIR="$REPO/scripts/whisper/patches"
-PATCHES=("$PATCH_DIR/whisper-vulkan-vk11-spike.patch" "$PATCH_DIR/whisper-vulkan-vk11-spike-shaders.patch" "$PATCH_DIR/whisper-vulkan-fixed-tile.patch" "$PATCH_DIR/whisper-greedy-sampling.patch")
+PATCHES=("$PATCH_DIR/whisper-vulkan-vk11-spike.patch" "$PATCH_DIR/whisper-vulkan-vk11-spike-shaders.patch" "$PATCH_DIR/whisper-vulkan-fixed-tile.patch" "$PATCH_DIR/whisper-greedy-sampling.patch" "$PATCH_DIR/whisper-f16-weights.patch" "$PATCH_DIR/whisper-decode-dispatch.patch" "$PATCH_DIR/whisper-perf-logger.patch")
 for patch_file in "${PATCHES[@]}"; do
  [ -f "$patch_file" ] || { echo "Missing Whisper Vulkan patch: $patch_file" >&2; exit 2; }
 done

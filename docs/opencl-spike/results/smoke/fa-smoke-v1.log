@@ -1,0 +1,9 @@
+device: QUALCOMM Adreno(TM) (OpenCL 3.0 Adreno(TM) 730)
+compile: file=flash_attn_f16.cl kernel=flash_attn_f16_v1 opts="-cl-std=CL2.0 -cl-mad-enable -D KERNEL_NAME=flash_attn_f16_v1 -D BLOCK_N=32" err=0 (CL_SUCCESS) compile_ms=77.8
+--- build log (5 bytes) ---
+Pass
+--- end build log ---
+kernel info: max_wg=896 local_mem=8192 pref_wg_multiple=64
+fa variant=v1 n_q=1500 n_kv=1500 n_head=16 block_m=64 block_n=32
+dumped 1536000 floats to out/fa_v1_1500.bin
+RESULT {"kernel":"fa","variant":"v1","nq":1500,"nkv":1500,"head":16,"block_n":32,"iters":2,"median_ms":202.9179,"min_ms":202.8521,"max_ms":202.9179,"wall_ms":409.6720,"gflops":45.417,"compile_ms":77.8,"max_wg":896,"local_mem":8192,"checksum":-163.774052,"maxabs":0.027928,"flops":9216000000}

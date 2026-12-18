@@ -176,28 +176,57 @@
  #endif
 --- /dev/null
 +++ b/ggml/src/ggml-vulkan/vulkan-shaders/flash_attn_tiled.comp
-@@ -0,0 +1,277 @@
+@@ -0,0 +1,344 @@
 +#version 450
 +
 +#extension GL_EXT_control_flow_attributes : enable
 +#extension GL_EXT_shader_16bit_storage : require
 +#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
 +#extension GL_EXT_shader_explicit_arithmetic_types_int32 : require
++#extension GL_KHR_shader_subgroup_basic : enable
++#extension GL_KHR_shader_subgroup_shuffle : enable
 +
 +#ifndef HEAD_DIM
 +#define HEAD_DIM 64
 +#endif
 +#ifndef TILE_BC
-+#define TILE_BC 64
++#define TILE_BC 32
 +#endif
 +#ifndef BR
 +#define BR 8
 +#endif
++#ifndef ROW_SPLIT
++#define ROW_SPLIT 4
++#endif
++#ifndef D_SPLIT
++// D=80 does not split into 8 lanes times 4-wide vectors; use 4 lanes.
++#if HEAD_DIM == 80
++#define D_SPLIT 4
++#else
++#define D_SPLIT 8
++#endif
++#endif
++#ifndef TGRP
++#define TGRP 64
++#endif
 +
-+#define TEAM_SIZE 64
++// Vulkan 1.1-safe tiled flash attention (f16 K/V, f32 Q/accumulation).
++// Workgroup layout: ROW_SPLIT independent 8-row tiles, each handled by a
++// TGRP-thread row group (TGRP == 64 matches the Adreno 730 wave size and lets
++// each row group use full-wave subgroup shuffles). Within a row group,
++// D_SPLIT lanes cooperate on each key column (partial QK dots reduced with
++// subgroupShuffleXor) and each lane owns HEAD_DIM/D_SPLIT/4 output vec4 chunks
++// for its columns. K/V are read directly from global memory (no shared staging);
++// only the Q tile and the cross-subgroup merge scratch live in shared memory.
++// Kept at zero barriers inside the KV tile loop.
++
++#define TEAM_SIZE (ROW_SPLIT * TGRP)
 +#define HEAD_DIM4 (HEAD_DIM / 4)
-+#define TILE_BC4 (TILE_BC / 4)
-+#define MAX_DL ((HEAD_DIM + TEAM_SIZE - 1) / TEAM_SIZE)
++#define D_CHUNKS (HEAD_DIM / D_SPLIT / 4)
++#define OUT_CHUNKS (HEAD_DIM / D_SPLIT / 4)
++#define COLS_PER_ITER (TGRP / D_SPLIT)
++#define COLS_PER_THREAD (TILE_BC / COLS_PER_ITER)
++#define ROWS_PER_THREAD (BR / ROW_SPLIT)
 +
 +layout(local_size_x = TEAM_SIZE, local_size_y = 1, local_size_z = 1) in;
 +
@@ -246,19 +275,26 @@
 +
 +layout (binding = 0) readonly buffer Q {float data_q[];};
 +layout (binding = 1) readonly buffer K {f16vec4 data_kv4[];};
-+layout (binding = 2) readonly buffer V {float16_t data_v[];};
++layout (binding = 2) readonly buffer V {f16vec4 data_vv4[];};
 +layout (binding = 3) readonly buffer M {float16_t data_m[];};
 +layout (binding = 4) readonly buffer S {float data_s[];};
 +layout (binding = 5) writeonly buffer O {float data_o[];};
 +
++// Q tile shared across the workgroup: [BR][HEAD_DIM/4] f32 vec4.
++// Cross-subgroup merge scratch is only used when the hardware subgroup is
++// smaller than TGRP (e.g. NVIDIA subgroup 32); it stays small enough that
++// Adreno's 32 KiB shared-memory budget still fits the maximum workgroups.
 +shared vec4 q_sh[BR][HEAD_DIM4];
-+shared vec4 p_sh[BR][TILE_BC4];
-+shared float red_sh[BR][TEAM_SIZE];
-+shared f16vec4 k_sh[TILE_BC][HEAD_DIM4 + 1];
-+shared f16vec4 vt_sh[HEAD_DIM][TILE_BC4 + 1];
++shared float sh_m[ROW_SPLIT][ROWS_PER_THREAD][D_SPLIT];
++shared float sh_l[ROW_SPLIT][ROWS_PER_THREAD][D_SPLIT];
++shared vec4 sh_o[ROW_SPLIT][ROWS_PER_THREAD][D_SPLIT][OUT_CHUNKS];
 +
 +void main() {
 +    const uint32_t tid = gl_LocalInvocationID.x;
++    const uint32_t row_group = tid / TGRP;
++    const uint32_t group_tid = tid % TGRP;
++    const uint32_t d_tid = group_tid % D_SPLIT;
++    const uint32_t col_tid = group_tid / D_SPLIT;
 +
 +    const uint32_t iq1 = gl_WorkGroupID.x;
 +    const uint32_t iq2 = gl_WorkGroupID.y;
@@ -270,18 +306,16 @@
 +    const uint32_t k_base = (iq2 * p.nb12 + iq3 * p.nb13) / 2;
 +    const uint32_t v_base = (iq2 * p.nb22 + iq3 * p.nb23) / 2;
 +    const uint32_t q_stride = p.nb01;
-+    const uint32_t k_stride = p.nb11;
-+    const uint32_t v_stride = p.nb21;
++    const uint32_t k_row4 = p.nb11 / 4;
++    const uint32_t v_row4 = p.nb21 / 4;
++    const uint32_t k_base4 = k_base / 4;
++    const uint32_t v_base4 = v_base / 4;
 +
 +    const float NEG = uintBitsToFloat(0xFEFFFFFFu);
 +
-+    uint32_t m_off = 0;
-+    if (p.nem2 != 1 || p.nem3 != 1) {
-+        m_off = ((iq3 % p.nem3) * p.nem2 + (iq2 % p.nem2)) * p.nem1 * p.KV;
-+    }
-+    const bool has_mask = (p.mask_n_head_log2 & MASK_ENABLE_BIT) != 0;
-+
-+    for (uint32_t idx = tid; idx < BR * HEAD_DIM4; idx += TEAM_SIZE) {
++    // Cooperative Q tile load into shared (scaled).
++    const uint32_t total_q = BR * HEAD_DIM4;
++    for (uint32_t idx = tid; idx < total_q; idx += TEAM_SIZE) {
 +        const uint32_t r = idx / HEAD_DIM4;
 +        const uint32_t d4 = idx % HEAD_DIM4;
 +        const uint32_t row = row_base + r;
@@ -292,148 +326,176 @@
 +        }
 +        q_sh[r][d4] = v;
 +    }
++    barrier();
 +
-+    float acc[BR][MAX_DL];
-+    float m_reg[BR];
-+    float l_reg[BR];
++    uint32_t m_off = 0;
++    if (p.nem2 != 1 || p.nem3 != 1) {
++        m_off = ((iq3 % p.nem3) * p.nem2 + (iq2 % p.nem2)) * p.nem1 * p.KV;
++    }
++    const bool has_mask = (p.mask_n_head_log2 & MASK_ENABLE_BIT) != 0;
 +
-+    [[unroll]] for (uint32_t r = 0; r < BR; ++r) {
-+        m_reg[r] = NEG;
-+        l_reg[r] = 0.0;
-+        [[unroll]] for (uint32_t dl = 0; dl < MAX_DL; ++dl) {
-+            acc[r][dl] = 0.0;
++    float Mf[ROWS_PER_THREAD];
++    float Lf[ROWS_PER_THREAD];
++    vec4 Of[ROWS_PER_THREAD][OUT_CHUNKS];
++    [[unroll]] for (uint32_t r = 0; r < ROWS_PER_THREAD; ++r) {
++        Mf[r] = NEG;
++        Lf[r] = 0.0;
++        [[unroll]] for (uint32_t oc = 0; oc < OUT_CHUNKS; ++oc) {
++            Of[r][oc] = vec4(0.0);
 +        }
 +    }
-+    barrier();
 +
 +    const uint32_t tiles = (p.KV + TILE_BC - 1) / TILE_BC;
 +
-+    for (uint32_t tile = 0; tile < tiles; ++tile) {
-+        const uint32_t key_base = tile * TILE_BC;
++    [[dont_unroll]] for (uint32_t tile = 0; tile < tiles; ++tile) {
++        const uint32_t tile_col = tile * TILE_BC + col_tid;
 +
-+        // Load K tile (row-major [key][d4]).
-+        [[dont_unroll]] for (uint32_t idx = tid; idx < TILE_BC * HEAD_DIM4; idx += TEAM_SIZE) {
-+            const uint32_t j = idx / HEAD_DIM4;
-+            const uint32_t d4 = idx % HEAD_DIM4;
-+            const uint32_t key = key_base + j;
-+            f16vec4 kv = f16vec4(0.0);
-+            if (key < p.KV) {
-+                kv = data_kv4[(k_base + key * k_stride) / 4 + d4];
++        float Sf[ROWS_PER_THREAD][COLS_PER_THREAD];
++        [[unroll]] for (uint32_t r = 0; r < ROWS_PER_THREAD; ++r) {
++            [[unroll]] for (uint32_t c = 0; c < COLS_PER_THREAD; ++c) {
++                Sf[r][c] = 0.0;
 +            }
-+            k_sh[j][d4] = kv;
 +        }
 +
-+        // Load V tile transposed: vt_sh[d][j4] holds 4 consecutive keys for dim d.
-+        [[dont_unroll]] for (uint32_t idx = tid; idx < TILE_BC4 * HEAD_DIM; idx += TEAM_SIZE) {
-+            const uint32_t d = idx % HEAD_DIM;
-+            const uint32_t j4 = idx / HEAD_DIM;
-+            const uint32_t key0 = key_base + j4 * 4;
-+            float16_t v0 = float16_t(0.0), v1 = float16_t(0.0), v2 = float16_t(0.0), v3 = float16_t(0.0);
-+            if (key0 + 0 < p.KV) v0 = data_v[v_base + (key0 + 0) * v_stride + d];
-+            if (key0 + 1 < p.KV) v1 = data_v[v_base + (key0 + 1) * v_stride + d];
-+            if (key0 + 2 < p.KV) v2 = data_v[v_base + (key0 + 2) * v_stride + d];
-+            if (key0 + 3 < p.KV) v3 = data_v[v_base + (key0 + 3) * v_stride + d];
-+            vt_sh[d][j4] = f16vec4(v0, v1, v2, v3);
++        // QK^T: partial dot over this lane's D_SPLIT slice.
++        [[unroll]] for (uint32_t dc = 0; dc < D_CHUNKS; ++dc) {
++            const uint32_t d4 = dc * D_SPLIT + d_tid;
++            vec4 qr[ROWS_PER_THREAD];
++            [[unroll]] for (uint32_t r = 0; r < ROWS_PER_THREAD; ++r) {
++                qr[r] = q_sh[row_group * ROWS_PER_THREAD + r][d4];
++            }
++            [[unroll]] for (uint32_t c = 0; c < COLS_PER_THREAD; ++c) {
++                const uint32_t col = tile_col + c * COLS_PER_ITER;
++                f16vec4 k4 = f16vec4(0.0);
++                if (col < p.KV) {
++                    k4 = data_kv4[k_base4 + col * k_row4 + d4];
++                }
++                const vec4 kf = vec4(k4);
++                [[unroll]] for (uint32_t r = 0; r < ROWS_PER_THREAD; ++r) {
++                    Sf[r][c] += dot(qr[r], kf);
++                }
++            }
 +        }
-+        barrier();
 +
-+        // QK: each lane owns one key (tid < TILE_BC).
-+        float sc[BR];
-+        [[unroll]] for (uint32_t r = 0; r < BR; ++r) {
-+            sc[r] = NEG;
++        // Reduce the partial dots across D_SPLIT lanes (same row/col group).
++        [[unroll]] for (uint32_t r = 0; r < ROWS_PER_THREAD; ++r) {
++            [[unroll]] for (uint32_t c = 0; c < COLS_PER_THREAD; ++c) {
++                float s = Sf[r][c];
++                [[unroll]] for (uint32_t mask = 1; mask < D_SPLIT; mask <<= 1) {
++                    s += subgroupShuffleXor(s, mask);
++                }
++                Sf[r][c] = s;
++            }
 +        }
-+        if (tid < TILE_BC) {
-+            const uint32_t key = key_base + tid;
-+            if (key < p.KV) {
-+                float dots[BR];
-+                [[unroll]] for (uint32_t r = 0; r < BR; ++r) {
-+                    dots[r] = 0.0;
-+                }
-+                [[dont_unroll]] for (uint32_t d4 = 0; d4 < HEAD_DIM4; ++d4) {
-+                    const vec4 kf = vec4(k_sh[tid][d4]);
-+                    [[unroll]] for (uint32_t r = 0; r < BR; ++r) {
-+                        dots[r] += dot(q_sh[r][d4], kf);
-+                    }
-+                }
-+                [[unroll]] for (uint32_t r = 0; r < BR; ++r) {
-+                    if (row_base + r < p.N) {
-+                        float s = dots[r];
-+                        if (has_mask) {
-+                            s += float(data_m[m_off + (row_base + r) * p.KV + key]);
++
++        if (has_mask) {
++            [[unroll]] for (uint32_t r = 0; r < ROWS_PER_THREAD; ++r) {
++                const uint32_t row = row_base + row_group * ROWS_PER_THREAD + r;
++                if (row < p.N) {
++                    [[unroll]] for (uint32_t c = 0; c < COLS_PER_THREAD; ++c) {
++                        const uint32_t col = tile_col + c * COLS_PER_ITER;
++                        if (col < p.KV) {
++                            Sf[r][c] += float(data_m[m_off + row * p.KV + col]);
 +                        }
-+                        sc[r] = s;
 +                    }
 +                }
 +            }
 +        }
-+        [[unroll]] for (uint32_t r = 0; r < BR; ++r) {
-+            red_sh[r][tid] = sc[r];
-+        }
-+        barrier();
 +
-+        [[unroll]] for (uint32_t step = TEAM_SIZE / 2; step > 0; step >>= 1) {
-+            if (tid < step) {
-+                [[unroll]] for (uint32_t r = 0; r < BR; ++r) {
-+                    red_sh[r][tid] = max(red_sh[r][tid], red_sh[r][tid + step]);
++        // Online softmax update (per-thread partial max/sum over its own columns).
++        [[unroll]] for (uint32_t r = 0; r < ROWS_PER_THREAD; ++r) {
++            float rowmax = NEG;
++            [[unroll]] for (uint32_t c = 0; c < COLS_PER_THREAD; ++c) {
++                const uint32_t col = tile_col + c * COLS_PER_ITER;
++                if (col < p.KV) {
++                    rowmax = max(rowmax, Sf[r][c]);
 +                }
 +            }
-+            barrier();
++            const float Mold = Mf[r];
++            const float newM = max(Mold, rowmax);
++            const float eM = exp(Mold - newM);
++            Mf[r] = newM;
++            Lf[r] *= eM;
++            [[unroll]] for (uint32_t oc = 0; oc < OUT_CHUNKS; ++oc) {
++                Of[r][oc] *= eM;
++            }
 +        }
 +
-+        float tile_max[BR];
-+        [[unroll]] for (uint32_t r = 0; r < BR; ++r) {
-+            tile_max[r] = red_sh[r][0];
++        // P * V: this lane owns OUT_CHUNKS vec4 output dims.
++        [[unroll]] for (uint32_t c = 0; c < COLS_PER_THREAD; ++c) {
++            const uint32_t col = tile_col + c * COLS_PER_ITER;
++            const bool valid = col < p.KV;
++            float Pf[ROWS_PER_THREAD];
++            [[unroll]] for (uint32_t r = 0; r < ROWS_PER_THREAD; ++r) {
++                const uint32_t row = row_base + row_group * ROWS_PER_THREAD + r;
++                float pv = 0.0;
++                if (valid && row < p.N) {
++                    pv = exp(Sf[r][c] - Mf[r]);
++                }
++                Pf[r] = pv;
++                Lf[r] += pv;
++            }
++            [[unroll]] for (uint32_t oc = 0; oc < OUT_CHUNKS; ++oc) {
++                const uint32_t d4v = oc * D_SPLIT + d_tid;
++                f16vec4 v4 = f16vec4(0.0);
++                if (valid) {
++                    v4 = data_vv4[v_base4 + col * v_row4 + d4v];
++                }
++                const vec4 vf = vec4(v4);
++                [[unroll]] for (uint32_t r = 0; r < ROWS_PER_THREAD; ++r) {
++                    Of[r][oc] += Pf[r] * vf;
++                }
++            }
++        }
++    }
++
++    // Merge the independent per-column-group softmax partials within each row group.
++    const uint32_t HW = gl_SubgroupSize;
++    [[unroll]] for (uint32_t r = 0; r < ROWS_PER_THREAD; ++r) {
++        [[unroll]] for (uint32_t mask = D_SPLIT; mask < TGRP; mask <<= 1) {
++            if (mask < HW) {
++                const float mo = subgroupShuffleXor(Mf[r], mask);
++                const float lo = subgroupShuffleXor(Lf[r], mask);
++                const float mn = max(Mf[r], mo);
++                const float ea = exp(Mf[r] - mn);
++                const float eb = exp(mo - mn);
++                Lf[r] = Lf[r] * ea + lo * eb;
++                Mf[r] = mn;
++                [[unroll]] for (uint32_t oc = 0; oc < OUT_CHUNKS; ++oc) {
++                    const vec4 oo = subgroupShuffleXor(Of[r][oc], mask);
++                    Of[r][oc] = Of[r][oc] * ea + oo * eb;
++                }
++            }
++        }
++    }
++
++    // If TGRP spans multiple hardware subgroups, combine subgroup partials via shared memory.
++    const uint32_t local_in_sub = group_tid % HW;
++    const uint32_t sub_in_row = group_tid / HW;
++    const uint32_t n_sub = TGRP / HW;
++    [[dont_unroll]] for (uint32_t partner = 1; partner < n_sub; ++partner) {
++        if (sub_in_row == partner && local_in_sub < D_SPLIT) {
++            [[unroll]] for (uint32_t r = 0; r < ROWS_PER_THREAD; ++r) {
++                sh_m[row_group][r][local_in_sub] = Mf[r];
++                sh_l[row_group][r][local_in_sub] = Lf[r];
++                [[unroll]] for (uint32_t oc = 0; oc < OUT_CHUNKS; ++oc) {
++                    sh_o[row_group][r][local_in_sub][oc] = Of[r][oc];
++                }
++            }
 +        }
 +        barrier();
-+
-+        float alpha[BR];
-+        [[unroll]] for (uint32_t r = 0; r < BR; ++r) {
-+            const float tm = tile_max[r];
-+            float pv = 0.0;
-+            if (tm > -1.0e30) {
-+                const float new_m = max(m_reg[r], tm);
-+                alpha[r] = (m_reg[r] > -1.0e30) ? exp(m_reg[r] - new_m) : 0.0;
-+                if (sc[r] > -1.0e30) {
-+                    pv = exp(sc[r] - new_m);
-+                }
-+                m_reg[r] = new_m;
-+            } else {
-+                alpha[r] = 1.0;
-+            }
-+            red_sh[r][tid] = pv;
-+            if (tid < TILE_BC) {
-+                p_sh[r][tid / 4][tid % 4] = pv;
-+            }
-+        }
-+        barrier();
-+
-+        [[unroll]] for (uint32_t step = TEAM_SIZE / 2; step > 0; step >>= 1) {
-+            if (tid < step) {
-+                [[unroll]] for (uint32_t r = 0; r < BR; ++r) {
-+                    red_sh[r][tid] += red_sh[r][tid + step];
-+                }
-+            }
-+            barrier();
-+        }
-+
-+        [[unroll]] for (uint32_t r = 0; r < BR; ++r) {
-+            l_reg[r] = l_reg[r] * alpha[r] + red_sh[r][0];
-+            [[unroll]] for (uint32_t dl = 0; dl < MAX_DL; ++dl) {
-+                acc[r][dl] *= alpha[r];
-+            }
-+        }
-+
-+        // PV: each lane owns output dims d = tid + dl * TEAM_SIZE.
-+        [[dont_unroll]] for (uint32_t j4 = 0; j4 < TILE_BC4; ++j4) {
-+            vec4 vf[MAX_DL];
-+            [[unroll]] for (uint32_t dl = 0; dl < MAX_DL; ++dl) {
-+                const uint32_t d = tid + dl * TEAM_SIZE;
-+                vf[dl] = (d < HEAD_DIM) ? vec4(vt_sh[d][j4]) : vec4(0.0);
-+            }
-+            [[unroll]] for (uint32_t r = 0; r < BR; ++r) {
-+                const vec4 pp = p_sh[r][j4];
-+                [[unroll]] for (uint32_t dl = 0; dl < MAX_DL; ++dl) {
-+                    acc[r][dl] += dot(pp, vf[dl]);
++        if (sub_in_row == 0 && local_in_sub < D_SPLIT) {
++            [[unroll]] for (uint32_t r = 0; r < ROWS_PER_THREAD; ++r) {
++                const float mo = sh_m[row_group][r][local_in_sub];
++                const float lo = sh_l[row_group][r][local_in_sub];
++                const float mn = max(Mf[r], mo);
++                const float ea = exp(Mf[r] - mn);
++                const float eb = exp(mo - mn);
++                Lf[r] = Lf[r] * ea + lo * eb;
++                Mf[r] = mn;
++                [[unroll]] for (uint32_t oc = 0; oc < OUT_CHUNKS; ++oc) {
++                    const vec4 oo = sh_o[row_group][r][local_in_sub][oc];
++                    Of[r][oc] = Of[r][oc] * ea + oo * eb;
 +                }
 +            }
 +        }
@@ -441,14 +503,19 @@
 +    }
 +
 +    const uint32_t o_base = iq3 * p.ne2 * p.ne1 * HEAD_DIM;
-+    [[unroll]] for (uint32_t dl = 0; dl < MAX_DL; ++dl) {
-+        const uint32_t d = tid + dl * TEAM_SIZE;
-+        if (d < HEAD_DIM) {
-+            [[unroll]] for (uint32_t r = 0; r < BR; ++r) {
-+                const uint32_t row = row_base + r;
-+                if (row < p.N) {
-+                    const float inv = (l_reg[r] > 0.0 && m_reg[r] > -1.0e30) ? (1.0 / l_reg[r]) : 0.0;
-+                    data_o[o_base + iq2 * HEAD_DIM + row * (p.ne1 * HEAD_DIM) + d] = acc[r][dl] * inv;
++    if (col_tid == 0) {
++        [[unroll]] for (uint32_t r = 0; r < ROWS_PER_THREAD; ++r) {
++            const uint32_t row = row_base + row_group * ROWS_PER_THREAD + r;
++            if (row < p.N) {
++                const float inv = (Lf[r] > 0.0 && Mf[r] > NEG) ? (1.0 / Lf[r]) : 0.0;
++                [[unroll]] for (uint32_t oc = 0; oc < OUT_CHUNKS; ++oc) {
++                    const uint32_t d = (oc * D_SPLIT + d_tid) * 4;
++                    const uint32_t out_idx = o_base + iq2 * HEAD_DIM + row * (p.ne1 * HEAD_DIM) + d;
++                    const vec4 v = Of[r][oc] * inv;
++                    data_o[out_idx + 0] = v.x;
++                    data_o[out_idx + 1] = v.y;
++                    data_o[out_idx + 2] = v.z;
++                    data_o[out_idx + 3] = v.w;
 +                }
 +            }
 +        }
@@ -949,7 +1016,7 @@
      }
  
 +    // Hearth: Vulkan 1.1-safe tiled flash attention (D=64/80/128, f32 accumulation)
-+    string_to_spv("flash_attn_tiled_d64", "flash_attn_tiled.comp", {{"HEAD_DIM", "64"}, {"TILE_BC", "64"}, {"BR", "8"}});
++    string_to_spv("flash_attn_tiled_d64", "flash_attn_tiled.comp", {{"HEAD_DIM", "64"}, {"TILE_BC", "32"}, {"BR", "8"}});
 +    string_to_spv("flash_attn_tiled_d80", "flash_attn_tiled.comp", {{"HEAD_DIM", "80"}, {"TILE_BC", "32"}, {"BR", "8"}});
 +    string_to_spv("flash_attn_tiled_d128", "flash_attn_tiled.comp", {{"HEAD_DIM", "128"}, {"TILE_BC", "32"}, {"BR", "8"}});
 +

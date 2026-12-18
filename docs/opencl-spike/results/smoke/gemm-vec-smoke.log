@@ -1,0 +1,19 @@
+/home/cww/Downloads/opencl-spike/bin/cl_bench: 1 file pushed, 0 skipped. 186.4 MB/s (650120 bytes in 0.003s)
+compile: file=gemm_q5_0.cl kernel=gemm_q5_0_v8 opts="-cl-std=CL2.0 -cl-mad-enable -D KERNEL_NAME=gemm_q5_0_v8 -D BM=64 -D BN=64 -D TM=4 -D TN=4 -D HALF_LOCAL=1 -D ACC_HALF=0 -D VEC_LOAD=1" err=0 (CL_SUCCESS) compile_ms=99.3
+kernel info: max_wg=640 local_mem=8192 pref_wg_multiple=64
+RESULT {"kernel":"gemm","variant":"v8","m":1024,"n":1500,"k":1024,"iters":2,"median_ms":21.5391,"min_ms":21.5188,"max_ms":21.5391,"wall_ms":44.1970,"gflops":146.048,"compile_ms":99.3,"wg":256,"max_wg":640,"local_mem":8192,"checksum":3620.271209,"maxabs":14.748079,"flops":3145728000}
+compile: file=gemm_q5_0.cl kernel=gemm_q5_0_v9 opts="-cl-std=CL2.0 -cl-mad-enable -D KERNEL_NAME=gemm_q5_0_v9 -D BM=64 -D BN=64 -D TM=4 -D TN=4 -D HALF_LOCAL=0 -D ACC_HALF=0 -D VEC_LOAD=1" err=0 (CL_SUCCESS) compile_ms=86.6
+kernel info: max_wg=512 local_mem=16384 pref_wg_multiple=64
+RESULT {"kernel":"gemm","variant":"v9","m":1024,"n":1500,"k":1024,"iters":2,"median_ms":663.8740,"min_ms":662.6401,"max_ms":663.8740,"wall_ms":1329.1910,"gflops":4.738,"compile_ms":86.6,"wg":256,"max_wg":512,"local_mem":16384,"checksum":3620.211688,"maxabs":14.748071,"flops":3145728000}
+compile: file=gemm_q5_0.cl kernel=gemm_q5_0_v10 opts="-cl-std=CL2.0 -cl-mad-enable -D KERNEL_NAME=gemm_q5_0_v10 -D BM=64 -D BN=128 -D TM=4 -D TN=4 -D HALF_LOCAL=1 -D ACC_HALF=0 -D VEC_LOAD=1" err=0 (CL_SUCCESS) compile_ms=82.0
+kernel info: max_wg=640 local_mem=12288 pref_wg_multiple=64
+RESULT {"kernel":"gemm","variant":"v10","m":1024,"n":1500,"k":1024,"iters":2,"median_ms":23.0200,"min_ms":22.9829,"max_ms":23.0200,"wall_ms":48.8603,"gflops":136.652,"compile_ms":82.0,"wg":512,"max_wg":640,"local_mem":12288,"checksum":5830.089549,"maxabs":12.744958,"flops":3145728000}
+compile: file=gemm_q5_0.cl kernel=gemm_q5_0_v11 opts="-cl-std=CL2.0 -cl-mad-enable -D KERNEL_NAME=gemm_q5_0_v11 -D BM=64 -D BN=128 -D TM=4 -D TN=8 -D HALF_LOCAL=1 -D ACC_HALF=0 -D VEC_LOAD=1" err=0 (CL_SUCCESS) compile_ms=89.9
+kernel info: max_wg=384 local_mem=12288 pref_wg_multiple=64
+RESULT {"kernel":"gemm","variant":"v11","m":1024,"n":1500,"k":1024,"iters":2,"median_ms":18.5032,"min_ms":18.4888,"max_ms":18.5032,"wall_ms":39.1186,"gflops":170.010,"compile_ms":89.9,"wg":256,"max_wg":384,"local_mem":12288,"checksum":3620.271209,"maxabs":14.748079,"flops":3145728000}
+compile: file=gemm_q5_0.cl kernel=gemm_q5_0_v12 opts="-cl-std=CL2.0 -cl-mad-enable -D KERNEL_NAME=gemm_q5_0_v12 -D BM=128 -D BN=64 -D TM=8 -D TN=4 -D HALF_LOCAL=1 -D ACC_HALF=0 -D VEC_LOAD=0" err=0 (CL_SUCCESS) compile_ms=107.6
+kernel info: max_wg=512 local_mem=12288 pref_wg_multiple=64
+RESULT {"kernel":"gemm","variant":"v12","m":1024,"n":1500,"k":1024,"iters":2,"median_ms":57.9479,"min_ms":57.8970,"max_ms":57.9479,"wall_ms":117.5779,"gflops":54.285,"compile_ms":107.6,"wg":256,"max_wg":512,"local_mem":12288,"checksum":3620.271209,"maxabs":14.748079,"flops":3145728000}
+compile: file=gemm_q5_0.cl kernel=gemm_q5_0_v13 opts="-cl-std=CL2.0 -cl-mad-enable -D KERNEL_NAME=gemm_q5_0_v13 -D BM=64 -D BN=32 -D TM=4 -D TN=4 -D HALF_LOCAL=1 -D ACC_HALF=0 -D VEC_LOAD=1" err=0 (CL_SUCCESS) compile_ms=87.5
+kernel info: max_wg=512 local_mem=6144 pref_wg_multiple=64
+RESULT {"kernel":"gemm","variant":"v13","m":1024,"n":1500,"k":1024,"iters":2,"median_ms":23.6780,"min_ms":23.6680,"max_ms":23.6780,"wall_ms":48.5373,"gflops":132.855,"compile_ms":87.5,"wg":128,"max_wg":512,"local_mem":6144,"checksum":3620.271209,"maxabs":14.748079,"flops":3145728000}
