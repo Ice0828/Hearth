@@ -9,7 +9,7 @@ python3 "$REPO/scripts/whisper/source-pin.py" "$SOURCE" "$REPO/common-jni/src/ma
 # vendored tree above stays byte-clean. The marker avoids re-copying (and
 # restamping all generated shaders) when the patch set has not changed.
 PATCH_DIR="$REPO/scripts/whisper/patches"
-PATCHES=("$PATCH_DIR/whisper-vulkan-vk11-spike.patch" "$PATCH_DIR/whisper-vulkan-vk11-spike-shaders.patch" "$PATCH_DIR/whisper-vulkan-fixed-tile.patch")
+PATCHES=("$PATCH_DIR/whisper-vulkan-vk11-spike.patch" "$PATCH_DIR/whisper-vulkan-vk11-spike-shaders.patch" "$PATCH_DIR/whisper-vulkan-fixed-tile.patch" "$PATCH_DIR/whisper-greedy-sampling.patch")
 for patch_file in "${PATCHES[@]}"; do
  [ -f "$patch_file" ] || { echo "Missing Whisper Vulkan patch: $patch_file" >&2; exit 2; }
 done
@@ -49,7 +49,9 @@ cmake --install "$DEPS/spirv-headers-build"
 NDK="${ANDROID_NDK_HOME:-$HOME/Library/Android/sdk/ndk/27.0.12077973}"
 GLSLC="${HEARTH_GLSLC:-$NDK/shader-tools/darwin-x86_64/glslc}"
 if [ ! -x "$GLSLC" ]; then echo 'Set HEARTH_GLSLC to a modern host glslc' >&2; exit 2; fi
-python3 "$REPO/scripts/whisper/prepare-source.py" "$SOURCE/src/whisper.cpp" "$WORK/whisper-gpu.cpp"
+# Derive the GPU whisper source from the patched vendored tree so whisper.cpp fixes
+# exported in scripts/whisper/patches apply to both the CPU and Vulkan binaries.
+python3 "$REPO/scripts/whisper/prepare-source.py" "$VENDOR/src/whisper.cpp" "$WORK/whisper-gpu.cpp"
 FLAGS=(-DCMAKE_BUILD_TYPE=Release -DWHISPER_ROOT="$VENDOR" -DCPP="$REPO/common-jni/src/main/cpp"
  -DPATCHED_WHISPER="$WORK/whisper-gpu.cpp" -DVulkan_INCLUDE_DIR="$DEPS/Vulkan-Headers/include"
  -DVulkan_GLSLC_EXECUTABLE="$GLSLC" "-DSPIRV-Headers_DIR=$DEPS/vulkan-deps/share/cmake/SPIRV-Headers")

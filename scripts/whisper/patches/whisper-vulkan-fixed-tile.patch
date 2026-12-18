@@ -1,10 +1,11 @@
 --- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
 +++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
-@@ -3264,7 +3264,21 @@
+@@ -3271,8 +3271,36 @@
  
          CREATE_MM2(GGML_TYPE_Q4_0, pipeline_dequant_mul_mat_mat[GGML_TYPE_Q4_0], matmul_q4_0_f32, mmq_wg_denoms, warptile_mmq, vk_mat_mat_push_constants, 3, , 0);
          CREATE_MM2(GGML_TYPE_Q4_1, pipeline_dequant_mul_mat_mat[GGML_TYPE_Q4_1], matmul_q4_1_f32, mmq_wg_denoms, warptile_mmq, vk_mat_mat_push_constants, 3, , 0);
 -        CREATE_MM2(GGML_TYPE_Q5_0, pipeline_dequant_mul_mat_mat[GGML_TYPE_Q5_0], matmul_q5_0_f32, mmq_wg_denoms, warptile_mmq, vk_mat_mat_push_constants, 3, , 0);
+-        CREATE_MM2(GGML_TYPE_Q5_1, pipeline_dequant_mul_mat_mat[GGML_TYPE_Q5_1], matmul_q5_1_f32, mmq_wg_denoms, warptile_mmq, vk_mat_mat_push_constants, 3, , 0);
 +        // Fixed-tile Q5_0 f16acc kernels: keep unaligned and large aligned variants as-is,
 +        // and use fixed 64x64 / 64x32 aligned kernels for the medium and small tiles.
 +        if (device->mul_mat_l[GGML_TYPE_Q5_0]) {
@@ -20,9 +21,24 @@
 +            ggml_vk_create_pipeline(device, device->pipeline_dequant_mul_mat_mat[GGML_TYPE_Q5_0].f16acc->a_s, "matmul_q5_0_f32_f16acc_fixed_s", matmul_q5_0_f32_f16acc_fixed_s_len, matmul_q5_0_f32_f16acc_fixed_s_data, "main", 3, sizeof(vk_mat_mat_push_constants), s_mmq_wg_denoms, std::vector<uint32_t>(), s_align, false, false, 0);
 +        }
 +        CREATE_MM(GGML_TYPE_Q5_0, pipeline_dequant_mul_mat_mat[GGML_TYPE_Q5_0].f32acc, matmul_q5_0_f32, , mmq_wg_denoms, warptile_mmq, vk_mat_mat_push_constants, 3, , 0);
-         CREATE_MM2(GGML_TYPE_Q5_1, pipeline_dequant_mul_mat_mat[GGML_TYPE_Q5_1], matmul_q5_1_f32, mmq_wg_denoms, warptile_mmq, vk_mat_mat_push_constants, 3, , 0);
++        // Fixed-tile Q5_1 f16acc kernels: same tile geometry as Q5_0; the Q5_1
++        // dequant also adds the per-block min (m) so the f16acc path stays exact.
++        if (device->mul_mat_l[GGML_TYPE_Q5_1]) {
++            ggml_vk_create_pipeline(device, device->pipeline_dequant_mul_mat_mat[GGML_TYPE_Q5_1].f16acc->l, "matmul_q5_1_f32_f16acc_l", matmul_q5_1_f32_f16acc_len, matmul_q5_1_f32_f16acc_data, "main", 3, sizeof(vk_mat_mat_push_constants), l_mmq_wg_denoms, l_warptile_mmq, 1, false, false, 0);
++            ggml_vk_create_pipeline(device, device->pipeline_dequant_mul_mat_mat[GGML_TYPE_Q5_1].f16acc->a_l, "matmul_q5_1_f32_aligned_f16acc_l", matmul_q5_1_f32_aligned_f16acc_len, matmul_q5_1_f32_aligned_f16acc_data, "main", 3, sizeof(vk_mat_mat_push_constants), l_mmq_wg_denoms, l_warptile_mmq, l_align, false, false, 0);
++        }
++        if (device->mul_mat_m[GGML_TYPE_Q5_1]) {
++            ggml_vk_create_pipeline(device, device->pipeline_dequant_mul_mat_mat[GGML_TYPE_Q5_1].f16acc->m, "matmul_q5_1_f32_f16acc_m", matmul_q5_1_f32_f16acc_len, matmul_q5_1_f32_f16acc_data, "main", 3, sizeof(vk_mat_mat_push_constants), m_mmq_wg_denoms, m_warptile_mmq, 1, false, false, 0);
++            ggml_vk_create_pipeline(device, device->pipeline_dequant_mul_mat_mat[GGML_TYPE_Q5_1].f16acc->a_m, "matmul_q5_1_f32_f16acc_fixed_m", matmul_q5_1_f32_f16acc_fixed_m_len, matmul_q5_1_f32_f16acc_fixed_m_data, "main", 3, sizeof(vk_mat_mat_push_constants), m_mmq_wg_denoms, std::vector<uint32_t>(), m_align, false, false, 0);
++        }
++        if (device->mul_mat_s[GGML_TYPE_Q5_1]) {
++            ggml_vk_create_pipeline(device, device->pipeline_dequant_mul_mat_mat[GGML_TYPE_Q5_1].f16acc->s, "matmul_q5_1_f32_f16acc_s", matmul_q5_1_f32_f16acc_len, matmul_q5_1_f32_f16acc_data, "main", 3, sizeof(vk_mat_mat_push_constants), s_mmq_wg_denoms, s_warptile_mmq, 1, false, false, 0);
++            ggml_vk_create_pipeline(device, device->pipeline_dequant_mul_mat_mat[GGML_TYPE_Q5_1].f16acc->a_s, "matmul_q5_1_f32_f16acc_fixed_s", matmul_q5_1_f32_f16acc_fixed_s_len, matmul_q5_1_f32_f16acc_fixed_s_data, "main", 3, sizeof(vk_mat_mat_push_constants), s_mmq_wg_denoms, std::vector<uint32_t>(), s_align, false, false, 0);
++        }
++        CREATE_MM(GGML_TYPE_Q5_1, pipeline_dequant_mul_mat_mat[GGML_TYPE_Q5_1].f32acc, matmul_q5_1_f32, , mmq_wg_denoms, warptile_mmq, vk_mat_mat_push_constants, 3, , 0);
          CREATE_MM2(GGML_TYPE_Q8_0, pipeline_dequant_mul_mat_mat[GGML_TYPE_Q8_0], matmul_q8_0_f32, mmq_wg_denoms, warptile_mmq, vk_mat_mat_push_constants, 3, , 0);
  
+         CREATE_MM2(GGML_TYPE_Q2_K, pipeline_dequant_mul_mat_mat[GGML_TYPE_Q2_K], matmul_q2_k_f32, mmq_wg_denoms, warptile_mmq, vk_mat_mat_push_constants, 3, , 0);
 --- a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mm.comp
 +++ b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mm.comp
 @@ -53,7 +53,11 @@
@@ -85,21 +101,21 @@
  
  #define NUM_WARPS (BLOCK_SIZE / WARP)
  
-@@ -134,6 +163,13 @@
+@@ -133,6 +162,13 @@
+ 
  #include "mul_mm_id_funcs.glsl"
  #include "mul_mm_funcs.glsl"
- 
++
 +#ifdef MULMAT_FIXED_TILES
 +ACC_TYPE_VEC2 dot_product_v2_bcast2(FLOAT_TYPE_VEC2 a0, FLOAT_TYPE_VEC2 a1, FLOAT_TYPE_VEC2 b1, FLOAT_TYPE_VEC2 b0, ACC_TYPE_VEC2 acc) {
 +    acc = fma(ACC_TYPE_VEC2(a0.y, a1.y), ACC_TYPE_VEC2(b1), acc);
 +    return fma(ACC_TYPE_VEC2(a0.x, a1.x), ACC_TYPE_VEC2(b0), acc);
 +}
 +#endif
-+
+ 
  void main() {
  #ifdef NEEDS_INIT_IQ_SHMEM
-     init_iq_shmem(gl_WorkGroupSize);
-@@ -178,9 +214,16 @@
+@@ -178,8 +214,15 @@
  
      const uint tiw = gl_LocalInvocationID.x % WARP;
  
@@ -111,11 +127,10 @@
 +#else
      const uint tiwr = tiw % (WSUBM / TM);
      const uint tiwc = tiw / (WSUBM / TM);
- #endif
 +#endif
+ #endif
  
      const uint warp_r = warp_i % (BM / WM);
-     const uint warp_c = warp_i / (BM / WM);
 @@ -264,10 +307,62 @@
      }
  #endif
@@ -187,10 +202,13 @@
  
          barrier();
  
-@@ -294,6 +390,50 @@
-                 }
-             }
-         }
+@@ -291,6 +387,50 @@
+                     coopMatLoad(cache_b, buf_b, (warp_c * WN + cm_col * TN) * SHMEM_STRIDE + i / 2, SHMEM_STRIDE, gl_CooperativeMatrixLayoutColumnMajor);
+ 
+                     sums[cm_col * cms_per_row + cm_row] = coopMatMulAdd(cache_a, cache_b, sums[cm_col * cms_per_row + cm_row]);
++                }
++            }
++        }
 +#elif defined(MULMAT_FIXED_TILES)
 +        const uint fixed_k_steps = BK / BK_STEP + ((p.k_split == 0u) ? 1u : 0u);
 +        for (uint i = 0; i < fixed_k_steps; i++) {
@@ -232,12 +250,9 @@
 +                            sums[sums_idx] = dot_product_v2_bcast2(cache_a[wsir * TM + 2 * cr], cache_a[wsir * TM + 2 * cr + 1], bb1[cc], bb0[cc], sums[sums_idx]);
 +                        }
 +                    }
-+                }
-+            }
-+        }
- #else
-         [[unroll]] for (uint i = 0; i < BK / BK_STEP; i++) {
-             // Load from shared into cache
+                 }
+             }
+         }
 --- a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mm_funcs.glsl
 +++ b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mm_funcs.glsl
 @@ -479,6 +479,7 @@
@@ -255,11 +270,13 @@
 +#endif // MULMAT_FIXED_TILES
 --- a/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
 +++ b/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
-@@ -598,6 +598,29 @@
+@@ -596,6 +596,29 @@
+         if (tname != "f16" && tname != "f32") {
+             string_to_spv(shader_name + "_" + tname + "_f16",         source_name,  merge_maps(merge_maps(base_dict, float_type_dict), {{data_a_key, "1"}, {"LOAD_VEC_A", load_vec_a_unaligned},                           {"B_TYPE", "float16_t"},        {"D_TYPE", "float"}}), fp16, coopmat, coopmat2, f16acc);
              string_to_spv(shader_name + "_" + tname + "_f16_aligned", source_name,  merge_maps(merge_maps(base_dict, float_type_dict), {{data_a_key, "1"}, {"LOAD_VEC_A", load_vec_a},           {"LOAD_VEC_B", load_vec}, {"B_TYPE", aligned_b_type_f16}, {"D_TYPE", "float"}, {"ALIGNED", "1"}}), fp16, coopmat, coopmat2, f16acc);
-         }
- 
-+        if (fp16 && f16acc && !coopmat && !coopmat2 && matmul_id_type == MatMulIdType::NONE && tname == "q5_0") {
++        }
++
++        if (fp16 && f16acc && !coopmat && !coopmat2 && matmul_id_type == MatMulIdType::NONE && (tname == "q5_0" || tname == "q5_1")) {
 +            const std::map<std::string, std::string> fixed_defs = merge_maps(merge_maps(base_dict, float_type_dict), {
 +                {data_a_key, "1"}, {"LOAD_VEC_A", "4"}, {"LOAD_VEC_B", "1"},
 +                {"B_TYPE", "float"}, {"D_TYPE", "float"}, {"ALIGNED", "1"}, {"MULMAT_FIXED_TILES", "1"}
@@ -280,8 +297,6 @@
 +                });
 +                string_to_spv(shader_name + "_" + tname + "_f32_f16acc_fixed_m", source_name, defs, fp16, false, false, false);
 +            }
-+        }
-+
+         }
+ 
  #if defined(GGML_VULKAN_INTEGER_DOT_GLSLC_SUPPORT)
-         // Integer dot mmq performs better with f32 accumulators
-         if (!f16acc && !coopmat && !coopmat2 && (is_legacy_quant(tname) || is_k_quant(tname) || tname == "mxfp4")) {
