@@ -7,9 +7,9 @@
   "sourceNote": "Complete Hearth vendored Whisper 1.8.2/GGML 0.9.4 tree; original upstream commit not recorded",
   "binary": {
     "name": "libhearth_whisper_vulkan.so",
-    "bytes": 33407216,
-    "sha256": "856c00f28f0e11f7d388630eeca8bab188c4147b07f77b0f460b1b19e0584a42",
-    "sourceSetSha256": "0fe528389a205a7812ac4642dd0eb2d8106dd476fe8bfa87380cf48f6a538dbc"
+    "bytes": 33494160,
+    "sha256": "c6e1c1eb28e602dae651230e2e47e82e7475096ced5935acab5e36f82fc53c5b",
+    "sourceSetSha256": "64877cd3fc457ded28a2ffaa20ab1e7b7405d8f2c0bbe3f0f06e7d6b9f79321a"
   },
   "sources": {
     "common-jni/src/main/cpp/whisper/vulkan_exports.map": "86f68ed9d7b84b364648b56549490312b26d4eb7f8440cb94d602256dcda89ea",
@@ -19,8 +19,8 @@
     "scripts/whisper/CMakeLists.txt": "abc1e372d8ea04f51eca5d4c62af72297a8b7e2e46c93de8e1722af6e0812081",
     "scripts/whisper/build-runtime.sh": "70042091ee2e8cfcae23ce702c08cc78b9756aecc64fa6ab5cf4b676ba9640c0",
     "scripts/whisper/patches/whisper-vulkan-fixed-tile.patch": "3945977b71fc785a0f8c40475dd28f646004bddc92ce5317d6fbfb60e0a9e1af",
-    "scripts/whisper/patches/whisper-vulkan-vk11-spike-shaders.patch": "68f1c9e7132ce47f7d019cb2a688518940a586bf1f2bd0092da6713b88b7398f",
-    "scripts/whisper/patches/whisper-vulkan-vk11-spike.patch": "4e643826defcb501f3c051c0fd43b8df9be45cf95c9d0b5af049c7b3a7003e66",
+    "scripts/whisper/patches/whisper-vulkan-vk11-spike-shaders.patch": "d230639bb04473996a86ab9a4ca3c5511790a3654b6cf8b349dc9bbb95ad80af",
+    "scripts/whisper/patches/whisper-vulkan-vk11-spike.patch": "e4fc16c8264a4eb8ac71ad889ff99b373de114030e4c8674408a1836d1b91c3a",
     "scripts/whisper/prepare-source.py": "2172ecfb8b72b2d1c14a2c3e09fb1160b2798935515653d5641b1d0dde33dc1d",
     "scripts/whisper/smoke.cpp": "269af47fbe93a6386cc1dff62cb2772629616463209408f9ee64de27a6510b40",
     "scripts/whisper/source-pin.py": "f4015a9dee5b26acfbea44904778cff139e4f28aa6961e20110bc69041d6dbe1",

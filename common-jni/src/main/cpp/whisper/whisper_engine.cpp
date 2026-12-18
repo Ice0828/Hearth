@@ -954,9 +954,11 @@ namespace stt {
 
         whisper_context_params cp = impl_->api->whisper_context_default_params();
         cp.use_gpu = config.whisperAcceleration == "vulkan";
-        // The pinned Vulkan non-flash path dropped leading words in real
-        // tiny.en Q5/F16 fixtures (including negation). Flash attention restores
-        // CPU-equivalent text; retain the established CPU path unchanged.
+        // Flash attention on Vulkan: on Vulkan 1.1 (Adreno 730) the backend
+        // routes GGML_OP_FLASH_ATTN_EXT through the Vulkan 1.1-safe tiled
+        // kernel (flash_attn_tiled.comp) instead of the generic flash attention
+        // that stalls the GPU; on Vulkan 1.2+ the native pipelines are used.
+        // Shapes the tiled kernel cannot take fall back to the CPU backend.
         cp.flash_attn = cp.use_gpu;
 
         auto start = std::chrono::steady_clock::now();

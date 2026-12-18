@@ -1,5 +1,6 @@
---- a/ggml/src/ggml-vulkan/vulkan-shaders/dequant_funcs.glsl
-+++ b/ggml/src/ggml-vulkan/vulkan-shaders/dequant_funcs.glsl
+diff -ruN a/ggml/src/ggml-vulkan/vulkan-shaders/dequant_funcs.glsl b/ggml/src/ggml-vulkan/vulkan-shaders/dequant_funcs.glsl
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/dequant_funcs.glsl	2026-12-14 13:14:23.793057577 +0800
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/dequant_funcs.glsl	2026-12-18 20:04:32.201047579 +0800
 @@ -88,9 +88,9 @@
      return vec2(int(data_a[a_offset + ib].qs[iqs]), int(data_a[a_offset + ib].qs[iqs + 1]));
  }
@@ -85,8 +86,9 @@
      bool sign0 = (sign & 1) != 0;
      bool sign1 = (sign & 2) != 0;
      bool sign2 = (sign & 4) != 0;
---- a/ggml/src/ggml-vulkan/vulkan-shaders/dequant_iq2_s.comp
-+++ b/ggml/src/ggml-vulkan/vulkan-shaders/dequant_iq2_s.comp
+diff -ruN a/ggml/src/ggml-vulkan/vulkan-shaders/dequant_iq2_s.comp b/ggml/src/ggml-vulkan/vulkan-shaders/dequant_iq2_s.comp
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/dequant_iq2_s.comp	2026-12-14 13:14:23.794057588 +0800
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/dequant_iq2_s.comp	2026-12-18 20:04:32.201122788 +0800
 @@ -30,8 +30,8 @@
          const uint8_t sign = data_a[ib].qs[QUANT_K / 8 + 4 * ib32 + l];
          qs |= (qh << (8 - 2 * l)) & 0x300;
@@ -98,8 +100,9 @@
          data_b[b_idx + 8 * l + 0] = D_TYPE(db[l/2] * grid0.x * ((sign & 1) != 0 ? -1.0 : 1.0));
          data_b[b_idx + 8 * l + 1] = D_TYPE(db[l/2] * grid0.y * ((sign & 2) != 0 ? -1.0 : 1.0));
          data_b[b_idx + 8 * l + 2] = D_TYPE(db[l/2] * grid0.z * ((sign & 4) != 0 ? -1.0 : 1.0));
---- a/ggml/src/ggml-vulkan/vulkan-shaders/dequant_iq2_xs.comp
-+++ b/ggml/src/ggml-vulkan/vulkan-shaders/dequant_iq2_xs.comp
+diff -ruN a/ggml/src/ggml-vulkan/vulkan-shaders/dequant_iq2_xs.comp b/ggml/src/ggml-vulkan/vulkan-shaders/dequant_iq2_xs.comp
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/dequant_iq2_xs.comp	2026-12-14 13:14:23.794057588 +0800
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/dequant_iq2_xs.comp	2026-12-18 20:04:32.201140000 +0800
 @@ -29,8 +29,8 @@
          const uint sign7 = qs >> 9;
          const uint sign8 = sign7 | (bitCount(sign7) << 7); // parity bit
@@ -111,8 +114,9 @@
          data_b[b_idx + 8 * l + 0] = D_TYPE(db[l/2] * grid0.x * ((sign8 & 1) != 0 ? -1.0 : 1.0));
          data_b[b_idx + 8 * l + 1] = D_TYPE(db[l/2] * grid0.y * ((sign8 & 2) != 0 ? -1.0 : 1.0));
          data_b[b_idx + 8 * l + 2] = D_TYPE(db[l/2] * grid0.z * ((sign8 & 4) != 0 ? -1.0 : 1.0));
---- a/ggml/src/ggml-vulkan/vulkan-shaders/dequant_iq2_xxs.comp
-+++ b/ggml/src/ggml-vulkan/vulkan-shaders/dequant_iq2_xxs.comp
+diff -ruN a/ggml/src/ggml-vulkan/vulkan-shaders/dequant_iq2_xxs.comp b/ggml/src/ggml-vulkan/vulkan-shaders/dequant_iq2_xxs.comp
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/dequant_iq2_xxs.comp	2026-12-14 13:14:23.794057588 +0800
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/dequant_iq2_xxs.comp	2026-12-18 20:04:32.201156849 +0800
 @@ -35,8 +35,8 @@
          const uint sign8 = sign7 | (bitCount(sign7) << 7); // parity bit
          const uint qs = data_a[ib].qs[8 * is + l];
@@ -124,8 +128,9 @@
          data_b[b_idx + 8 * l + 0] = D_TYPE(db * grid0.x * ((sign8 & 1) != 0 ? -1.0 : 1.0));
          data_b[b_idx + 8 * l + 1] = D_TYPE(db * grid0.y * ((sign8 & 2) != 0 ? -1.0 : 1.0));
          data_b[b_idx + 8 * l + 2] = D_TYPE(db * grid0.z * ((sign8 & 4) != 0 ? -1.0 : 1.0));
---- a/ggml/src/ggml-vulkan/vulkan-shaders/dequant_iq3_s.comp
-+++ b/ggml/src/ggml-vulkan/vulkan-shaders/dequant_iq3_s.comp
+diff -ruN a/ggml/src/ggml-vulkan/vulkan-shaders/dequant_iq3_s.comp b/ggml/src/ggml-vulkan/vulkan-shaders/dequant_iq3_s.comp
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/dequant_iq3_s.comp	2026-12-14 13:14:23.794057588 +0800
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/dequant_iq3_s.comp	2026-12-18 20:04:32.201171818 +0800
 @@ -31,7 +31,7 @@
          const uint qs = data_a[ib].qs[iqs];
          const uint gidx = qs | ((qh << (8 - l)) & 256);
@@ -135,8 +140,9 @@
          data_b[b_idx + 4 * l + 0] = D_TYPE(db * grid.x * ((signs & 1) != 0 ? -1.0 : 1.0));
          data_b[b_idx + 4 * l + 1] = D_TYPE(db * grid.y * ((signs & 2) != 0 ? -1.0 : 1.0));
          data_b[b_idx + 4 * l + 2] = D_TYPE(db * grid.z * ((signs & 4) != 0 ? -1.0 : 1.0));
---- a/ggml/src/ggml-vulkan/vulkan-shaders/dequant_iq3_xxs.comp
-+++ b/ggml/src/ggml-vulkan/vulkan-shaders/dequant_iq3_xxs.comp
+diff -ruN a/ggml/src/ggml-vulkan/vulkan-shaders/dequant_iq3_xxs.comp b/ggml/src/ggml-vulkan/vulkan-shaders/dequant_iq3_xxs.comp
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/dequant_iq3_xxs.comp	2026-12-14 13:14:23.794057588 +0800
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/dequant_iq3_xxs.comp	2026-12-18 20:04:32.201190523 +0800
 @@ -37,8 +37,8 @@
          const uint sign8 = sign7 | (bitCount(sign7) << 7);
          const uint qs0 = data_a[ib].qs[8 * is + 2 * l];
@@ -148,8 +154,9 @@
          data_b[b_idx + 8 * l + 0] = D_TYPE(db * grid0.x * ((sign8 & 1) != 0 ? -1.0 : 1.0));
          data_b[b_idx + 8 * l + 1] = D_TYPE(db * grid0.y * ((sign8 & 2) != 0 ? -1.0 : 1.0));
          data_b[b_idx + 8 * l + 2] = D_TYPE(db * grid0.z * ((sign8 & 4) != 0 ? -1.0 : 1.0));
---- a/ggml/src/ggml-vulkan/vulkan-shaders/flash_attn_base.glsl
-+++ b/ggml/src/ggml-vulkan/vulkan-shaders/flash_attn_base.glsl
+diff -ruN a/ggml/src/ggml-vulkan/vulkan-shaders/flash_attn_base.glsl b/ggml/src/ggml-vulkan/vulkan-shaders/flash_attn_base.glsl
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/flash_attn_base.glsl	2026-12-14 13:14:23.795057598 +0800
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/flash_attn_base.glsl	2026-12-18 20:04:32.201215628 +0800
 @@ -117,15 +117,15 @@
  #define BLOCK_BYTE_SIZE 34
  vec4 dequantize4(uint ib, uint iqs, uint a_offset, uint binding_idx) {
@@ -172,8 +179,290 @@
      }
  }
  #endif
---- a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_iq2_s.comp
-+++ b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_iq2_s.comp
+diff -ruN a/ggml/src/ggml-vulkan/vulkan-shaders/flash_attn_tiled.comp b/ggml/src/ggml-vulkan/vulkan-shaders/flash_attn_tiled.comp
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/flash_attn_tiled.comp	1970-01-01 08:00:00.000000000 +0800
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/flash_attn_tiled.comp	2026-12-18 20:04:32.261072876 +0800
+@@ -0,0 +1,277 @@
++#version 450
++
++#extension GL_EXT_control_flow_attributes : enable
++#extension GL_EXT_shader_16bit_storage : require
++#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
++#extension GL_EXT_shader_explicit_arithmetic_types_int32 : require
++
++#ifndef HEAD_DIM
++#define HEAD_DIM 64
++#endif
++#ifndef TILE_BC
++#define TILE_BC 64
++#endif
++#ifndef BR
++#define BR 8
++#endif
++
++#define TEAM_SIZE 64
++#define HEAD_DIM4 (HEAD_DIM / 4)
++#define TILE_BC4 (TILE_BC / 4)
++#define MAX_DL ((HEAD_DIM + TEAM_SIZE - 1) / TEAM_SIZE)
++
++layout(local_size_x = TEAM_SIZE, local_size_y = 1, local_size_z = 1) in;
++
++layout(push_constant) uniform parameter {
++    uint32_t N;
++    uint32_t KV;
++
++    uint32_t ne1;
++    uint32_t ne2;
++    uint32_t ne3;
++
++    uint32_t neq2;
++    uint32_t neq3;
++    uint32_t nek2;
++    uint32_t nek3;
++    uint32_t nev2;
++    uint32_t nev3;
++    uint32_t nem1;
++    uint32_t nem2;
++    uint32_t nem3;
++
++    uint32_t nb01;
++    uint32_t nb02;
++    uint32_t nb03;
++    uint32_t nb11;
++    uint32_t nb12;
++    uint32_t nb13;
++    uint32_t nb21;
++    uint32_t nb22;
++    uint32_t nb23;
++
++    float scale;
++    float max_bias;
++    float logit_softcap;
++
++    uint32_t mask_n_head_log2;
++    float m0;
++    float m1;
++
++    uint32_t gqa_ratio;
++    uint32_t split_kv;
++    uint32_t k_num;
++} p;
++
++#define MASK_ENABLE_BIT (1 << 16)
++
++layout (binding = 0) readonly buffer Q {float data_q[];};
++layout (binding = 1) readonly buffer K {f16vec4 data_kv4[];};
++layout (binding = 2) readonly buffer V {float16_t data_v[];};
++layout (binding = 3) readonly buffer M {float16_t data_m[];};
++layout (binding = 4) readonly buffer S {float data_s[];};
++layout (binding = 5) writeonly buffer O {float data_o[];};
++
++shared vec4 q_sh[BR][HEAD_DIM4];
++shared vec4 p_sh[BR][TILE_BC4];
++shared float red_sh[BR][TEAM_SIZE];
++shared f16vec4 k_sh[TILE_BC][HEAD_DIM4 + 1];
++shared f16vec4 vt_sh[HEAD_DIM][TILE_BC4 + 1];
++
++void main() {
++    const uint32_t tid = gl_LocalInvocationID.x;
++
++    const uint32_t iq1 = gl_WorkGroupID.x;
++    const uint32_t iq2 = gl_WorkGroupID.y;
++    const uint32_t iq3 = gl_WorkGroupID.z;
++
++    const uint32_t row_base = iq1 * BR;
++
++    const uint32_t q_base = (iq2 * p.nb02 + iq3 * p.nb03) / 4;
++    const uint32_t k_base = (iq2 * p.nb12 + iq3 * p.nb13) / 2;
++    const uint32_t v_base = (iq2 * p.nb22 + iq3 * p.nb23) / 2;
++    const uint32_t q_stride = p.nb01;
++    const uint32_t k_stride = p.nb11;
++    const uint32_t v_stride = p.nb21;
++
++    const float NEG = uintBitsToFloat(0xFEFFFFFFu);
++
++    uint32_t m_off = 0;
++    if (p.nem2 != 1 || p.nem3 != 1) {
++        m_off = ((iq3 % p.nem3) * p.nem2 + (iq2 % p.nem2)) * p.nem1 * p.KV;
++    }
++    const bool has_mask = (p.mask_n_head_log2 & MASK_ENABLE_BIT) != 0;
++
++    for (uint32_t idx = tid; idx < BR * HEAD_DIM4; idx += TEAM_SIZE) {
++        const uint32_t r = idx / HEAD_DIM4;
++        const uint32_t d4 = idx % HEAD_DIM4;
++        const uint32_t row = row_base + r;
++        vec4 v = vec4(0.0);
++        if (row < p.N) {
++            const uint32_t off = q_base + row * q_stride + d4 * 4;
++            v = vec4(data_q[off + 0], data_q[off + 1], data_q[off + 2], data_q[off + 3]) * p.scale;
++        }
++        q_sh[r][d4] = v;
++    }
++
++    float acc[BR][MAX_DL];
++    float m_reg[BR];
++    float l_reg[BR];
++
++    [[unroll]] for (uint32_t r = 0; r < BR; ++r) {
++        m_reg[r] = NEG;
++        l_reg[r] = 0.0;
++        [[unroll]] for (uint32_t dl = 0; dl < MAX_DL; ++dl) {
++            acc[r][dl] = 0.0;
++        }
++    }
++    barrier();
++
++    const uint32_t tiles = (p.KV + TILE_BC - 1) / TILE_BC;
++
++    for (uint32_t tile = 0; tile < tiles; ++tile) {
++        const uint32_t key_base = tile * TILE_BC;
++
++        // Load K tile (row-major [key][d4]).
++        [[dont_unroll]] for (uint32_t idx = tid; idx < TILE_BC * HEAD_DIM4; idx += TEAM_SIZE) {
++            const uint32_t j = idx / HEAD_DIM4;
++            const uint32_t d4 = idx % HEAD_DIM4;
++            const uint32_t key = key_base + j;
++            f16vec4 kv = f16vec4(0.0);
++            if (key < p.KV) {
++                kv = data_kv4[(k_base + key * k_stride) / 4 + d4];
++            }
++            k_sh[j][d4] = kv;
++        }
++
++        // Load V tile transposed: vt_sh[d][j4] holds 4 consecutive keys for dim d.
++        [[dont_unroll]] for (uint32_t idx = tid; idx < TILE_BC4 * HEAD_DIM; idx += TEAM_SIZE) {
++            const uint32_t d = idx % HEAD_DIM;
++            const uint32_t j4 = idx / HEAD_DIM;
++            const uint32_t key0 = key_base + j4 * 4;
++            float16_t v0 = float16_t(0.0), v1 = float16_t(0.0), v2 = float16_t(0.0), v3 = float16_t(0.0);
++            if (key0 + 0 < p.KV) v0 = data_v[v_base + (key0 + 0) * v_stride + d];
++            if (key0 + 1 < p.KV) v1 = data_v[v_base + (key0 + 1) * v_stride + d];
++            if (key0 + 2 < p.KV) v2 = data_v[v_base + (key0 + 2) * v_stride + d];
++            if (key0 + 3 < p.KV) v3 = data_v[v_base + (key0 + 3) * v_stride + d];
++            vt_sh[d][j4] = f16vec4(v0, v1, v2, v3);
++        }
++        barrier();
++
++        // QK: each lane owns one key (tid < TILE_BC).
++        float sc[BR];
++        [[unroll]] for (uint32_t r = 0; r < BR; ++r) {
++            sc[r] = NEG;
++        }
++        if (tid < TILE_BC) {
++            const uint32_t key = key_base + tid;
++            if (key < p.KV) {
++                float dots[BR];
++                [[unroll]] for (uint32_t r = 0; r < BR; ++r) {
++                    dots[r] = 0.0;
++                }
++                [[dont_unroll]] for (uint32_t d4 = 0; d4 < HEAD_DIM4; ++d4) {
++                    const vec4 kf = vec4(k_sh[tid][d4]);
++                    [[unroll]] for (uint32_t r = 0; r < BR; ++r) {
++                        dots[r] += dot(q_sh[r][d4], kf);
++                    }
++                }
++                [[unroll]] for (uint32_t r = 0; r < BR; ++r) {
++                    if (row_base + r < p.N) {
++                        float s = dots[r];
++                        if (has_mask) {
++                            s += float(data_m[m_off + (row_base + r) * p.KV + key]);
++                        }
++                        sc[r] = s;
++                    }
++                }
++            }
++        }
++        [[unroll]] for (uint32_t r = 0; r < BR; ++r) {
++            red_sh[r][tid] = sc[r];
++        }
++        barrier();
++
++        [[unroll]] for (uint32_t step = TEAM_SIZE / 2; step > 0; step >>= 1) {
++            if (tid < step) {
++                [[unroll]] for (uint32_t r = 0; r < BR; ++r) {
++                    red_sh[r][tid] = max(red_sh[r][tid], red_sh[r][tid + step]);
++                }
++            }
++            barrier();
++        }
++
++        float tile_max[BR];
++        [[unroll]] for (uint32_t r = 0; r < BR; ++r) {
++            tile_max[r] = red_sh[r][0];
++        }
++        barrier();
++
++        float alpha[BR];
++        [[unroll]] for (uint32_t r = 0; r < BR; ++r) {
++            const float tm = tile_max[r];
++            float pv = 0.0;
++            if (tm > -1.0e30) {
++                const float new_m = max(m_reg[r], tm);
++                alpha[r] = (m_reg[r] > -1.0e30) ? exp(m_reg[r] - new_m) : 0.0;
++                if (sc[r] > -1.0e30) {
++                    pv = exp(sc[r] - new_m);
++                }
++                m_reg[r] = new_m;
++            } else {
++                alpha[r] = 1.0;
++            }
++            red_sh[r][tid] = pv;
++            if (tid < TILE_BC) {
++                p_sh[r][tid / 4][tid % 4] = pv;
++            }
++        }
++        barrier();
++
++        [[unroll]] for (uint32_t step = TEAM_SIZE / 2; step > 0; step >>= 1) {
++            if (tid < step) {
++                [[unroll]] for (uint32_t r = 0; r < BR; ++r) {
++                    red_sh[r][tid] += red_sh[r][tid + step];
++                }
++            }
++            barrier();
++        }
++
++        [[unroll]] for (uint32_t r = 0; r < BR; ++r) {
++            l_reg[r] = l_reg[r] * alpha[r] + red_sh[r][0];
++            [[unroll]] for (uint32_t dl = 0; dl < MAX_DL; ++dl) {
++                acc[r][dl] *= alpha[r];
++            }
++        }
++
++        // PV: each lane owns output dims d = tid + dl * TEAM_SIZE.
++        [[dont_unroll]] for (uint32_t j4 = 0; j4 < TILE_BC4; ++j4) {
++            vec4 vf[MAX_DL];
++            [[unroll]] for (uint32_t dl = 0; dl < MAX_DL; ++dl) {
++                const uint32_t d = tid + dl * TEAM_SIZE;
++                vf[dl] = (d < HEAD_DIM) ? vec4(vt_sh[d][j4]) : vec4(0.0);
++            }
++            [[unroll]] for (uint32_t r = 0; r < BR; ++r) {
++                const vec4 pp = p_sh[r][j4];
++                [[unroll]] for (uint32_t dl = 0; dl < MAX_DL; ++dl) {
++                    acc[r][dl] += dot(pp, vf[dl]);
++                }
++            }
++        }
++        barrier();
++    }
++
++    const uint32_t o_base = iq3 * p.ne2 * p.ne1 * HEAD_DIM;
++    [[unroll]] for (uint32_t dl = 0; dl < MAX_DL; ++dl) {
++        const uint32_t d = tid + dl * TEAM_SIZE;
++        if (d < HEAD_DIM) {
++            [[unroll]] for (uint32_t r = 0; r < BR; ++r) {
++                const uint32_t row = row_base + r;
++                if (row < p.N) {
++                    const float inv = (l_reg[r] > 0.0 && m_reg[r] > -1.0e30) ? (1.0 / l_reg[r]) : 0.0;
++                    data_o[o_base + iq2 * HEAD_DIM + row * (p.ne1 * HEAD_DIM) + d] = acc[r][dl] * inv;
++                }
++            }
++        }
++    }
++}
+diff -ruN a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_iq2_s.comp b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_iq2_s.comp
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_iq2_s.comp	2026-12-14 13:14:23.797057618 +0800
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_iq2_s.comp	2026-12-18 20:04:32.201240846 +0800
 @@ -19,14 +19,14 @@
          const float db = d * (0.5 + scale) * 0.25;
  
@@ -194,8 +483,9 @@
  
              [[unroll]] for (uint j = 0; j < NUM_COLS; ++j) {
                  vec4 b0 = vec4(data_b_v4[(j*p.batch_stride_b + b_offset + y_idx) / 4 + 2*l + 0]);
---- a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_iq2_xs.comp
-+++ b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_iq2_xs.comp
+diff -ruN a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_iq2_xs.comp b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_iq2_xs.comp
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_iq2_xs.comp	2026-12-14 13:14:23.797057618 +0800
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_iq2_xs.comp	2026-12-18 20:04:32.201258153 +0800
 @@ -22,8 +22,8 @@
              const uint qs = data_a[ibi].qs[2 * itid + l];
              const uint sign = qs >> 9;
@@ -207,8 +497,9 @@
  
              [[unroll]] for (uint j = 0; j < NUM_COLS; ++j) {
                  vec4 b0 = vec4(data_b_v4[(j*p.batch_stride_b + b_offset + y_idx) / 4 + 2*l + 0]);
---- a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_iq2_xxs.comp
-+++ b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_iq2_xxs.comp
+diff -ruN a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_iq2_xxs.comp b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_iq2_xxs.comp
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_iq2_xxs.comp	2026-12-14 13:14:23.797057618 +0800
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_iq2_xxs.comp	2026-12-18 20:04:32.201276402 +0800
 @@ -22,8 +22,8 @@
              const uint qs = data_a[ibi].qs[8 * ib32 + 2 * (itid & 1) + l];
              const uint sign = bitfieldExtract(signscale, 7 * int(2 * (itid & 1) + l), 7);
@@ -220,8 +511,9 @@
  
              [[unroll]] for (uint j = 0; j < NUM_COLS; ++j) {
                  const vec4 b0 = vec4(data_b_v4[(j*p.batch_stride_b + b_offset + y_idx) / 4 + 2*l + 0]);
---- a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_iq3_s.comp
-+++ b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_iq3_s.comp
+diff -ruN a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_iq3_s.comp b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_iq3_s.comp
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_iq3_s.comp	2026-12-14 13:14:23.797057618 +0800
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_iq3_s.comp	2026-12-18 20:04:32.201295296 +0800
 @@ -21,10 +21,10 @@
              sum[j] = 0.0;
          }
@@ -236,8 +528,9 @@
  
              [[unroll]] for (uint j = 0; j < NUM_COLS; ++j) {
                  const vec4 b0 = vec4(data_b_v4[(j*p.batch_stride_b + b_offset + y_idx) / 4 + 2*l + 0]);
---- a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_iq3_xxs.comp
-+++ b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_iq3_xxs.comp
+diff -ruN a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_iq3_xxs.comp b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_iq3_xxs.comp
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_iq3_xxs.comp	2026-12-14 13:14:23.797057618 +0800
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_iq3_xxs.comp	2026-12-18 20:04:32.201313895 +0800
 @@ -23,8 +23,8 @@
              const uint qs1 = data_a[ibi].qs[8 * ib32 + 4 * (itid & 1) + 2 * l + 1];
              const uint sign = bitfieldExtract(signscale, 7 * int(2 * (itid & 1) + l), 7);
@@ -249,8 +542,9 @@
  
              [[unroll]] for (uint j = 0; j < NUM_COLS; ++j) {
                  const vec4 b0 = vec4(data_b_v4[(j*p.batch_stride_b + b_offset + y_idx) / 4 + 2*l + 0]);
---- a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_q2_k.comp
-+++ b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_q2_k.comp
+diff -ruN a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_q2_k.comp b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_q2_k.comp
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_q2_k.comp	2026-12-14 13:14:23.797057618 +0800
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_q2_k.comp	2026-12-18 20:04:32.201339122 +0800
 @@ -36,10 +36,10 @@
          }
  
@@ -266,8 +560,9 @@
  
          const FLOAT_TYPE_VEC2 dm = vec2(data_a[ib0 + i].dm);
  
---- a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_q3_k.comp
-+++ b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_q3_k.comp
+diff -ruN a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_q3_k.comp b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_q3_k.comp
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_q3_k.comp	2026-12-14 13:14:23.797057618 +0800
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_q3_k.comp	2026-12-18 20:04:32.201377784 +0800
 @@ -27,18 +27,18 @@
          }
  
@@ -295,8 +590,9 @@
  
          if (all_threads) {
              sccache[csel][ix][v_im][itid8] = FLOAT_TYPE(int8_t(((data_a[ib0+i].scales[itid8] >> v_im4) & 0xF) | (((data_a[ib0+i].scales[itid8%4+8] >> s_shift) & 3) << 4)) - 32);
---- a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_q4_k.comp
-+++ b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_q4_k.comp
+diff -ruN a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_q4_k.comp b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_q4_k.comp
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_q4_k.comp	2026-12-14 13:14:23.797057618 +0800
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_q4_k.comp	2026-12-18 20:04:32.201402906 +0800
 @@ -22,8 +22,8 @@
  
          const uint32_t scale_0_4_l = (scale4_u32 << 16) | scale0_u32;
@@ -323,8 +619,9 @@
  
          const FLOAT_TYPE q4_0  = qs0_lo4.x;
          const FLOAT_TYPE q4_1  = qs0_lo4.y;
---- a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_q5_k.comp
-+++ b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_q5_k.comp
+diff -ruN a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_q5_k.comp b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_q5_k.comp
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_q5_k.comp	2026-12-14 13:14:23.797057618 +0800
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_q5_k.comp	2026-12-18 20:04:32.201429657 +0800
 @@ -22,8 +22,8 @@
  
          const uint32_t scale_0_4_l = (scale4_u32 << 16) | scale0_u32;
@@ -351,8 +648,9 @@
  
          const FLOAT_TYPE q4_0  = qs0_16_lo4.x;
          const FLOAT_TYPE q4_1  = qs0_16_lo4.y;
---- a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_q6_k.comp
-+++ b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_q6_k.comp
+diff -ruN a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_q6_k.comp b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_q6_k.comp
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_q6_k.comp	2026-12-14 13:14:23.797057618 +0800
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_q6_k.comp	2026-12-18 20:04:32.201452683 +0800
 @@ -46,10 +46,10 @@
          const uint32_t q2_u32 = ql0_u32_hi4  | qh4_u32;
          const uint32_t q3_u32 = ql32_u32_hi4 | qh6_u32;
@@ -368,8 +666,9 @@
  
          if (all_threads) {
              sccache[csel][ix][itid] = FLOAT_TYPE(data_a[ib0 + i].scales[itid]);
---- a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mm_funcs.glsl
-+++ b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mm_funcs.glsl
+diff -ruN a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mm_funcs.glsl b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mm_funcs.glsl
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mm_funcs.glsl	2026-12-14 13:14:23.798057629 +0800
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mm_funcs.glsl	2026-12-18 20:04:32.201499520 +0800
 @@ -54,8 +54,8 @@
  
              const float d = float(data_a_packed16[ib].d);
@@ -465,8 +764,9 @@
  
              buf_a[buf_idx    ] = FLOAT_TYPE_VEC2((sign &   1) != 0 ? -v.x : v.x,
                                                   (sign &   2) != 0 ? -v.y : v.y);
---- a/ggml/src/ggml-vulkan/vulkan-shaders/types.glsl
-+++ b/ggml/src/ggml-vulkan/vulkan-shaders/types.glsl
+diff -ruN a/ggml/src/ggml-vulkan/vulkan-shaders/types.glsl b/ggml/src/ggml-vulkan/vulkan-shaders/types.glsl
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/types.glsl	2026-12-14 13:14:23.799057639 +0800
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/types.glsl	2026-12-18 20:04:32.201612988 +0800
 @@ -7,6 +7,20 @@
  #extension GL_EXT_shader_explicit_arithmetic_types_int8 : require
  #extension GL_EXT_shader_16bit_storage : require
@@ -488,8 +788,9 @@
  #if defined(DATA_A_F32)
  #define QUANT_K 1
  #define QUANT_R 1
---- a/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
-+++ b/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
+diff -ruN a/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp b/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp	2026-12-14 13:14:23.800057649 +0800
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp	2026-12-18 20:04:32.261161052 +0800
 @@ -322,7 +322,12 @@
  }
  
@@ -519,3 +820,15 @@
          if (!stderr_str.empty()) {
              std::cerr << "cannot compile " << name << "\n\n";
              for (const auto& part : cmd) {
+@@ -665,6 +678,11 @@
+         }
+     }
+ 
++    // Hearth: Vulkan 1.1-safe tiled flash attention (D=64/80/128, f32 accumulation)
++    string_to_spv("flash_attn_tiled_d64", "flash_attn_tiled.comp", {{"HEAD_DIM", "64"}, {"TILE_BC", "64"}, {"BR", "8"}});
++    string_to_spv("flash_attn_tiled_d80", "flash_attn_tiled.comp", {{"HEAD_DIM", "80"}, {"TILE_BC", "32"}, {"BR", "8"}});
++    string_to_spv("flash_attn_tiled_d128", "flash_attn_tiled.comp", {{"HEAD_DIM", "128"}, {"TILE_BC", "32"}, {"BR", "8"}});
++
+     for (const auto& tname : type_names) {
+         // mul mat vec
+         std::string data_a_key = "DATA_A_" + to_uppercase(tname);

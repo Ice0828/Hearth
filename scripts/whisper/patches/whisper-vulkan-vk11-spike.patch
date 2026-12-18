@@ -1,6 +1,6 @@
 --- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
 +++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
-@@ -21,6 +21,19 @@
+@@ -21,7 +21,22 @@
  
  #include <vulkan/vulkan.hpp>
  
@@ -18,9 +18,23 @@
 +#endif
 +
  #include <algorithm>
++#include <cstdio>
++#include <cstdlib>
  #include <cmath>
  #include <iomanip>
-@@ -1844,6 +1857,70 @@
+ #include <iostream>
+@@ -709,6 +724,10 @@
+ 
+     vk_pipeline pipeline_flash_attn_split_k_reduce;
+ 
++    vk_pipeline pipeline_flash_attn_tiled_d64;
++    vk_pipeline pipeline_flash_attn_tiled_d80;
++    vk_pipeline pipeline_flash_attn_tiled_d128;
++
+     vk_pipeline pipeline_topk_moe[num_topk_moe_pipelines][TOPK_MOE_COUNT];
+ 
+     std::vector<vk_pipeline_ref> all_pipelines;
+@@ -1844,6 +1863,70 @@
  static std::mutex compile_count_mutex;
  static std::condition_variable compile_count_cond;
  
@@ -91,7 +105,7 @@
  static void ggml_vk_create_pipeline_func(vk_device& device, vk_pipeline& pipeline, size_t spv_size, const void* spv_data, const std::string entrypoint,
                                           uint32_t parameter_count, std::array<uint32_t, 3> wg_denoms, std::vector<uint32_t> specialization_constants,
                                           bool disable_robustness, bool require_full_subgroups, uint32_t required_subgroup_size) {
-@@ -1855,6 +1932,18 @@
+@@ -1855,6 +1938,18 @@
      GGML_ASSERT(wg_denoms[0] > 0 && wg_denoms[1] > 0 && wg_denoms[2] > 0); // NOLINT
  
      vk::ShaderModuleCreateInfo shader_module_create_info({}, spv_size, reinterpret_cast<const uint32_t *>(spv_data));
@@ -110,7 +124,17 @@
      pipeline->shader_module = device->device.createShaderModule(shader_module_create_info);
  
      vk::PushConstantRange pcr(
-@@ -4114,6 +4203,9 @@
+@@ -3648,6 +3743,9 @@
+ 
+     ggml_vk_create_pipeline(device, device->pipeline_matmul_split_k_reduce, "split_k_reduce", split_k_reduce_len, split_k_reduce_data, "main", 2, 2 * sizeof(uint32_t), {256 * 4, 1, 1}, {}, 1);
+     ggml_vk_create_pipeline(device, device->pipeline_flash_attn_split_k_reduce, "fa_split_k_reduce", fa_split_k_reduce_len, fa_split_k_reduce_data, "main", 3, 5 * sizeof(uint32_t), {1, device->subgroup_size, 1}, {device->subgroup_size}, 1, true);
++    ggml_vk_create_pipeline(device, device->pipeline_flash_attn_tiled_d64,  "flash_attn_tiled_d64",  flash_attn_tiled_d64_len,  flash_attn_tiled_d64_data,  "main", 6, sizeof(vk_flash_attn_push_constants), {8, 1, 1}, {}, 1, true);
++    ggml_vk_create_pipeline(device, device->pipeline_flash_attn_tiled_d80,  "flash_attn_tiled_d80",  flash_attn_tiled_d80_len,  flash_attn_tiled_d80_data,  "main", 6, sizeof(vk_flash_attn_push_constants), {8, 1, 1}, {}, 1, true);
++    ggml_vk_create_pipeline(device, device->pipeline_flash_attn_tiled_d128, "flash_attn_tiled_d128", flash_attn_tiled_d128_len, flash_attn_tiled_d128_data, "main", 6, sizeof(vk_flash_attn_push_constants), {8, 1, 1}, {}, 1, true);
+ 
+     if (device->subgroup_clustered && device->subgroup_require_full_support) {
+         ggml_vk_create_pipeline(device, device->pipeline_quantize_q8_1_x4, "quantize_q8_1_x4", quantize_q8_1_x4_subgroup_len, quantize_q8_1_x4_subgroup_data, "main", 2, 1 * sizeof(uint32_t), {32 * device->subgroup_size / 8, 1, 1}, { device->subgroup_size }, 1, true, true);
+@@ -4114,6 +4212,9 @@
          bool pipeline_robustness = false;
          bool coopmat2_support = false;
          bool pipeline_executable_properties_support = false;
@@ -120,7 +144,7 @@
          device->coopmat_support = false;
          device->integer_dot_product = false;
          bool bfloat16_support = false;
-@@ -4125,6 +4217,11 @@
+@@ -4125,6 +4226,11 @@
                  fp16_storage = true;
              } else if (strcmp("VK_KHR_shader_float16_int8", properties.extensionName) == 0) {
                  fp16_compute = true;
@@ -132,7 +156,7 @@
              } else if (strcmp("VK_NV_shader_sm_builtins", properties.extensionName) == 0) {
                  sm_builtins = true;
              } else if (strcmp("VK_AMD_shader_core_properties2", properties.extensionName) == 0) {
-@@ -4278,6 +4375,8 @@
+@@ -4278,6 +4384,8 @@
  
          const bool force_disable_f16 = getenv("GGML_VK_DISABLE_F16") != nullptr;
  
@@ -141,7 +165,7 @@
          device->fp16 = !force_disable_f16 && fp16_storage && fp16_compute;
  
          if (!ggml_vk_khr_cooperative_matrix_support(device->properties, driver_props, device->architecture)) {
-@@ -4285,6 +4384,12 @@
+@@ -4285,6 +4393,12 @@
          }
  
          device->integer_dot_product = device->integer_dot_product && shader_integer_dot_product_props.integerDotProduct4x8BitPackedSignedAccelerated;
@@ -154,7 +178,7 @@
  
          std::vector<vk::QueueFamilyProperties> queue_family_props = device->physical_device.getQueueFamilyProperties();
  
-@@ -4325,6 +4430,41 @@
+@@ -4325,6 +4439,41 @@
  
          last_struct = (VkBaseOutStructure *)&vk12_features;
  
@@ -196,7 +220,7 @@
          VkPhysicalDevicePipelineRobustnessFeaturesEXT pl_robustness_features;
          pl_robustness_features.pNext = nullptr;
          pl_robustness_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_ROBUSTNESS_FEATURES_EXT;
-@@ -4407,6 +4547,30 @@
+@@ -4407,6 +4556,30 @@
  
          vkGetPhysicalDeviceFeatures2(device->physical_device, &device_features2);
  
@@ -227,7 +251,7 @@
          device->pipeline_executable_properties_support = pipeline_executable_properties_support;
  
          device->fp16 = device->fp16 && vk12_features.shaderFloat16;
-@@ -4652,6 +4816,23 @@
+@@ -4652,6 +4825,23 @@
  #endif
          device->name = GGML_VK_NAME + std::to_string(idx);
  
@@ -251,7 +275,7 @@
          device_create_info = {
              vk::DeviceCreateFlags(),
              device_queue_create_infos,
-@@ -4661,6 +4842,17 @@
+@@ -4661,6 +4851,17 @@
          device_create_info.setPNext(&device_features2);
          device->device = device->physical_device.createDevice(device_create_info);
  
@@ -269,7 +293,7 @@
          // Queues
          ggml_vk_create_queue(device, device->compute_queue, compute_queue_family_index, 0, { vk::PipelineStageFlagBits::eComputeShader | vk::PipelineStageFlagBits::eTransfer }, false);
  
-@@ -6136,7 +6328,12 @@
+@@ -6136,7 +6337,12 @@
      if ((ctx->device->mul_mat_s[src0_type] && (m <= 32 || n <= 32)) || (!ctx->device->mul_mat_m[src0_type] && !ctx->device->mul_mat_l[src0_type])) {
          return aligned ? mmp->a_s : mmp->s;
      }
@@ -283,7 +307,7 @@
          return aligned ? mmp->a_m : mmp->m;
      }
      return aligned ? mmp->a_l : mmp->l;
-@@ -6202,7 +6399,9 @@
+@@ -6202,7 +6408,9 @@
      if ((ctx->device->mul_mat_id_s[src0_type] && (m <= 32 || n <= 32)) || (!ctx->device->mul_mat_id_m[src0_type] && !ctx->device->mul_mat_id_l[src0_type])) {
          return aligned ? mmp->a_s : mmp->s;
      }
@@ -294,7 +318,160 @@
          return aligned ? mmp->a_m : mmp->m;
      }
      return aligned ? mmp->a_l : mmp->l;
-@@ -12799,9 +12998,11 @@
+@@ -7694,7 +7902,133 @@
+     return supported;
+ }
+ 
++// Hearth: Vulkan 1.1-safe tiled flash attention (f16 K/V, f32 Q/accumulation).
++// Covers Whisper attention shapes (head_dim 64/80/128), optional f16 additive mask,
++// no ALiBi/sinks/logit_softcap/GQA (falls back to the generic path otherwise).
++static bool ggml_vk_flash_attn_tiled_supported(const ggml_tensor * q, const ggml_tensor * k, const ggml_tensor * v,
++        const ggml_tensor * mask, const ggml_tensor * sinks, const ggml_tensor * dst) {
++    if (q->type != GGML_TYPE_F32 || k->type != GGML_TYPE_F16 || v->type != GGML_TYPE_F16 || dst->type != GGML_TYPE_F32) {
++        return false;
++    }
++    if (sinks != nullptr) {
++        return false;
++    }
++    const uint32_t HSK = (uint32_t) q->ne[0];
++    const uint32_t HSV = (uint32_t) v->ne[0];
++    if (HSK != HSV || (HSK != 64 && HSK != 80 && HSK != 128)) {
++        return false;
++    }
++    const uint32_t N = (uint32_t) q->ne[1];
++    const uint32_t KV = (uint32_t) k->ne[1];
++    const uint32_t H = (uint32_t) q->ne[2];
++    if (k->ne[0] != HSK || v->ne[1] != KV || k->ne[2] != H || v->ne[2] != H ||
++        q->ne[3] != k->ne[3] || q->ne[3] != v->ne[3]) {
++        return false;
++    }
++    if (dst->ne[0] != HSV || dst->ne[1] != H || dst->ne[2] != N || dst->ne[3] != q->ne[3]) {
++        return false;
++    }
++    if (q->nb[0] != sizeof(float) || k->nb[0] != sizeof(uint16_t) || v->nb[0] != sizeof(uint16_t) || dst->nb[0] != sizeof(float)) {
++        return false;
++    }
++    // contiguous output [D, H, T, batch]
++    if (dst->nb[1] != (size_t) HSV * sizeof(float) ||
++        dst->nb[2] != (size_t) HSV * H * sizeof(float) ||
++        dst->nb[3] != (size_t) HSV * H * N * sizeof(float)) {
++        return false;
++    }
++    if (mask != nullptr) {
++        if (mask->type != GGML_TYPE_F16 || mask->ne[0] != KV || mask->ne[1] < (int64_t) N || mask->nb[0] != sizeof(uint16_t)) {
++            return false;
++        }
++    }
++    float scale = 1.0f, max_bias = 0.0f, logit_softcap = 0.0f;
++    memcpy(&scale,         (const float *) dst->op_params + 0, sizeof(float));
++    memcpy(&max_bias,      (const float *) dst->op_params + 1, sizeof(float));
++    memcpy(&logit_softcap, (const float *) dst->op_params + 2, sizeof(float));
++    if (max_bias != 0.0f || logit_softcap != 0.0f) {
++        return false;
++    }
++    return true;
++}
++
++static bool ggml_vk_flash_attn_tiled_try(ggml_backend_vk_context * ctx, vk_context& subctx,
++        const ggml_tensor * q, const ggml_tensor * k, const ggml_tensor * v,
++        const ggml_tensor * mask, const ggml_tensor * sinks, ggml_tensor * dst) {
++    const bool vk11 = ctx->device->properties.apiVersion < VK_API_VERSION_1_2;
++    const bool env_on = std::getenv("HEARTH_VK_FA_TILED") != nullptr;
++    if (!vk11 && !env_on) {
++        return false;
++    }
++    if (!ggml_vk_flash_attn_tiled_supported(q, k, v, mask, sinks, dst)) {
++        return false;
++    }
++
++    const uint32_t HSK = (uint32_t) q->ne[0];
++    const uint32_t N = (uint32_t) q->ne[1];
++    const uint32_t KV = (uint32_t) k->ne[1];
++    const uint32_t H = (uint32_t) q->ne[2];
++
++    float scale = 1.0f, max_bias = 0.0f, logit_softcap = 0.0f;
++    memcpy(&scale,         (const float *) dst->op_params + 0, sizeof(float));
++    memcpy(&max_bias,      (const float *) dst->op_params + 1, sizeof(float));
++    memcpy(&logit_softcap, (const float *) dst->op_params + 2, sizeof(float));
++
++    vk_pipeline pipeline = nullptr;
++    if (HSK == 64) {
++        pipeline = ctx->device->pipeline_flash_attn_tiled_d64;
++    } else if (HSK == 80) {
++        pipeline = ctx->device->pipeline_flash_attn_tiled_d80;
++    } else {
++        pipeline = ctx->device->pipeline_flash_attn_tiled_d128;
++    }
++    if (!pipeline) {
++        return false;
++    }
++    ggml_pipeline_request_descriptor_sets(ctx, pipeline, 1);
++
++    const uint32_t q_stride = (uint32_t)(q->nb[1] / sizeof(float));
++    const uint32_t k_stride = (uint32_t)(k->nb[1] / sizeof(uint16_t));
++    const uint32_t v_stride = (uint32_t)(v->nb[1] / sizeof(uint16_t));
++
++    const uint32_t n_head_log2 = 1u << (uint32_t) floorf(log2f((float) H));
++    const uint32_t nem1 = mask ? (uint32_t) mask->ne[1] : 0;
++    const uint32_t nem2 = mask ? (uint32_t) mask->ne[2] : 0;
++    const uint32_t nem3 = mask ? (uint32_t) mask->ne[3] : 0;
++    const uint32_t mask_n_head_log2 = ((uint32_t)(mask != nullptr) << 16) | n_head_log2;
++
++    const vk_flash_attn_push_constants pc = {
++        N, KV,
++        (uint32_t) dst->ne[1], (uint32_t) dst->ne[2], (uint32_t) dst->ne[3],
++        H, (uint32_t) q->ne[3],
++        (uint32_t) k->ne[2], (uint32_t) k->ne[3],
++        (uint32_t) v->ne[2], (uint32_t) v->ne[3],
++        nem1, nem2, nem3,
++        q_stride, (uint32_t) q->nb[2], (uint32_t) q->nb[3],
++        k_stride, (uint32_t) k->nb[2], (uint32_t) k->nb[3],
++        v_stride, (uint32_t) v->nb[2], (uint32_t) v->nb[3],
++        scale, max_bias, logit_softcap,
++        mask_n_head_log2, 1.0f, 1.0f,
++        1u, KV, 1u
++    };
++
++    vk_subbuffer q_buf = ggml_vk_tensor_subbuffer(ctx, q);
++    vk_subbuffer k_buf = ggml_vk_tensor_subbuffer(ctx, k);
++    vk_subbuffer v_buf = ggml_vk_tensor_subbuffer(ctx, v);
++    vk_subbuffer dst_buf = ggml_vk_tensor_subbuffer(ctx, dst);
++    vk_subbuffer mask_buf = mask ? ggml_vk_tensor_subbuffer(ctx, mask) : q_buf;
++    vk_subbuffer sinks_buf = q_buf;
++
++    ggml_vk_dispatch_pipeline(ctx, subctx, pipeline,
++                                {q_buf, k_buf, v_buf, mask_buf, sinks_buf, dst_buf},
++                                pc, { N, H, (uint32_t) q->ne[3] });
++    return true;
++}
++
+ static void ggml_vk_flash_attn(ggml_backend_vk_context * ctx, vk_context& subctx, const ggml_tensor * q, const ggml_tensor * k, const ggml_tensor * v, const ggml_tensor * mask, const ggml_tensor * sinks, ggml_tensor * dst) {
++    if (ggml_vk_flash_attn_tiled_try(ctx, subctx, q, k, v, mask, sinks, dst)) {
++        return;
++    }
+     VK_LOG_DEBUG("ggml_vk_flash_attn((" << q << ", name=" << q->name << ", type=" << q->type << ", ne0=" << q->ne[0] << ", ne1=" << q->ne[1] << ", ne2=" << q->ne[2] << ", ne3=" << q->ne[3] << ", nb0=" << q->nb[0] << ", nb1=" << q->nb[1] << ", nb2=" << q->nb[2] << ", nb3=" << q->nb[3];
+     std::cerr << "), (" << k << ", name=" << k->name << ", type=" << k->type << ", ne0=" << k->ne[0] << ", ne1=" << k->ne[1] << ", ne2=" << k->ne[2] << ", ne3=" << k->ne[3] << ", nb0=" << k->nb[0] << ", nb1=" << k->nb[1] << ", nb2=" << k->nb[2] << ", nb3=" << k->nb[3];
+     std::cerr << "), (" << v << ", name=" << v->name << ", type=" << v->type << ", ne0=" << v->ne[0] << ", ne1=" << v->ne[1] << ", ne2=" << v->ne[2] << ", ne3=" << v->ne[3] << ", nb0=" << v->nb[0] << ", nb1=" << v->nb[1] << ", nb2=" << v->nb[2] << ", nb3=" << v->nb[3];
+@@ -8281,9 +8615,18 @@
+         }
+ 
+         if (src0->type == GGML_TYPE_F32 && (src1 == nullptr || src1->type == GGML_TYPE_F32) && dst->type == GGML_TYPE_F32) {
++            // Hearth: the 512-invocation soft max variant takes ~2.3 s on a
++            // 1500x1500x16 encoder layer on Adreno 730 (Vulkan 1.1), tripping
++            // the KGSL watchdog; the subgroup-sized variant is ~120x faster.
++            if (ctx->device->properties.apiVersion < VK_API_VERSION_1_2) {
++                return ctx->device->pipeline_soft_max_f32;
++            }
+             return src0->ne[0] > 1024 ? ctx->device->pipeline_soft_max_f32_wg512 : ctx->device->pipeline_soft_max_f32;
+         }
+         if (src0->type == GGML_TYPE_F32 && src1->type == GGML_TYPE_F16 && dst->type == GGML_TYPE_F32) {
++            if (ctx->device->properties.apiVersion < VK_API_VERSION_1_2) {
++                return ctx->device->pipeline_soft_max_f32_f16;
++            }
+             return src0->ne[0] > 1024 ? ctx->device->pipeline_soft_max_f32_f16_wg512 : ctx->device->pipeline_soft_max_f32_f16;
+         }
+         return nullptr;
+@@ -12799,9 +13142,11 @@
              uint32_t num_adds = ggml_vk_fuse_multi_add(ctx, cgraph, i);
              if (num_adds) {
                  ctx->num_additional_fused_ops = num_adds - 1;
@@ -308,7 +485,7 @@
                  ctx->num_additional_fused_ops = 1;
              } else if (ggml_vk_can_fuse(ctx, cgraph, i, { GGML_OP_MUL_MAT_ID, GGML_OP_ADD_ID, GGML_OP_MUL })) {
                  ctx->num_additional_fused_ops = 2;
-@@ -12847,7 +13048,11 @@
+@@ -12847,7 +13192,11 @@
  
          // Signal the almost_ready fence when the graph is mostly complete (< 20% remaining)
          bool almost_ready = (cgraph->n_nodes - i) < cgraph->n_nodes / 5;
@@ -321,7 +498,7 @@
                        (mul_mat_bytes_per_submit != 0 && mul_mat_bytes >= mul_mat_bytes_per_submit) ||
                        (i + ctx->num_additional_fused_ops >= last_node) ||
                        (almost_ready && !ctx->almost_ready_fence_pending);
-@@ -13373,6 +13578,21 @@
+@@ -13373,6 +13722,24 @@
  }
  
  static bool ggml_backend_vk_device_supports_op(ggml_backend_dev_t dev, const ggml_tensor * op) {
@@ -334,10 +511,13 @@
 +        return false;
 +    }
 +
-+    // Hearth: flash attention on the Vulkan 1.1 path stalls the Adreno 730 GPU
-+    // and trips the KGSL watchdog; keep it on the CPU backend.
++    // Hearth: the generic flash attention on the Vulkan 1.1 path stalls the
++    // Adreno 730 GPU and trips the KGSL watchdog. The tiled kernel is the safe
++    // GPU path there, so allow the op only when it can take it.
 +    if (op->op == GGML_OP_FLASH_ATTN_EXT && device->properties.apiVersion < VK_API_VERSION_1_2) {
-+        return false;
++        if (!ggml_vk_flash_attn_tiled_supported(op->src[0], op->src[1], op->src[2], op->src[3], op->src[4], op)) {
++            return false;
++        }
 +    }
 +
      switch (op->op) {
