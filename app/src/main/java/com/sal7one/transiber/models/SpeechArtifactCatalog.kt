@@ -147,7 +147,7 @@ internal object SpeechArtifactCatalog {
             com.sal7one.common_jni.speech.SpeechProfile.NEMOTRON_3_5_ASR_0_6B -> ArtifactInfo("Q8_0", "1c8deaecc64b91f034d73e08dd8b64625eb3395d", "2026-06-04", "OpenMDW-1.1", "https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b", "Nemotron 3.5 ASR 0.6B · Q8_0")
             else -> error("No published artifact metadata for ${profile.id}")
         }
-        return SpeechArtifact(profile.id, family, profile.id, info.quantization, info.label, SpeechArtifactKind.PUBLISHER,
+        return SpeechArtifact(artifactId, family, profile.id, quant ?: info.quantization, label ?: info.label, SpeechArtifactKind.PUBLISHER,
             url, bytes, sha256, info.revision,
             when (profile) {
                 com.sal7one.common_jni.speech.SpeechProfile.TRANSCRIBEPSY_250M_EU_SUB -> "2026-10-14"

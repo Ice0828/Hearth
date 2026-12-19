@@ -12,6 +12,10 @@ internal data class SpeechDownload(
     val roles: Map<String, String>,
     /** Verified expanded tree size; the publisher TAR installer streams directly into that tree. */
     val expandedBytes: Long? = null,
+    /** Catalog identity for a precision variant; the original precision keeps the profile ID. */
+    val artifactId: String = profile.id,
+    val quant: String? = null,
+    val label: String? = null,
 ) {
     val fileName get() = url.substringAfterLast('/')
     val installationBytes: Long? get() = if (archiveRoot == null) bytes else expandedBytes
@@ -27,7 +31,13 @@ internal object SpeechDownloads {
         SpeechDownload(SpeechProfile.COHERE_TRANSCRIBE_2,
             "https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf/resolve/c5ee570b152bafdede71a08da15a10526d889209/cohere-transcribe-2.0-Q4_K_M.gguf", 1404711296L,
             "27ce7f9d9a69bf00353e8d69a17a4a79f070fad993a3e836ab76514589da8890", null,
-            mapOf("model" to "cohere-transcribe-2.0-Q4_K_M.gguf")),
+            mapOf("model" to "cohere-transcribe-2.0-Q4_K_M.gguf"),
+            label = "Cohere Transcribe 2 · 2B · Q4_K_M"),
+        SpeechDownload(SpeechProfile.COHERE_TRANSCRIBE_2,
+            "https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf/resolve/c5ee570b152bafdede71a08da15a10526d889209/cohere-transcribe-2.0-Q5_K_M.gguf", 1660023168L,
+            "dc4636fdfaee6f073eedc9f596277571b0d8ae978d5cb350aea1b68f9b1d6c72", null,
+            mapOf("model" to "cohere-transcribe-2.0-Q5_K_M.gguf"),
+            artifactId = "cohere-transcribe-2.0-q5_k_m", quant = "Q5_K_M", label = "Cohere Transcribe 2 · 2B · Q5_K_M"),
         SpeechDownload(SpeechProfile.COHERE_ARABIC_07_2026,
             "https://huggingface.co/handy-computer/cohere-transcribe-arabic-07-2026-gguf/resolve/11a54d6895f94cce78d0ece142b8e552e7822539/cohere-transcribe-arabic-07-2026-Q4_K_M.gguf", 1558162848L,
             "4671080cd10ffc6166e1e1b36216f9b51e1455f170d55c59cff7b81332ad4621", null,
@@ -122,5 +132,9 @@ internal object SpeechDownloads {
             "a5c435f294eea8f88ce68dd27b8c3bfea7f777cb2fbba04fcd30eaa555f429ae", null,
             mapOf("model" to "nemotron-3.5-asr-streaming-0.6b.q8_0.gguf")),
     )
-    fun find(id: String) = all.firstOrNull { it.profile.id == id }
+    fun find(id: String) = all.firstOrNull { it.artifactId == id } ?: all.firstOrNull { it.profile.id == id }
+
+    /** Installed packages carry only the profile, so distinguish precisions by the decoder actually on disk. */
+    fun installedLabel(profile: SpeechProfile, fileName: String, bytes: Long): String? =
+        all.firstOrNull { it.profile == profile && it.roles["model"] == fileName && it.bytes == bytes }?.label
 }

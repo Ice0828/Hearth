@@ -68,6 +68,13 @@ internal val SpeechProfile.label: String get() = when (this) {
 }
 internal data class LocalSpeechModel(val id: String, val profile: SpeechProfile, val root: File)
 internal data class LocalSpeechModelSnapshot(val models: List<LocalSpeechModel>, val issues: List<String>)
+/** A profile can have several precisions installed; label the decoder bytes actually present. */
+internal val LocalSpeechModel.installedLabel: String get() {
+    val roles = runCatching { JSONObject(File(root, SpeechModelPackage.MANIFEST).readText()).getJSONObject("roles") }.getOrNull()
+    val file = roles?.optString("model").orEmpty()
+    val bytes = if (file.isNotBlank()) File(root, file).length() else -1L
+    return com.sal7one.transiber.models.SpeechDownloads.installedLabel(profile, file, bytes) ?: profile.label
+}
 
 /** Owns immutable app-private installs; all filesystem work belongs on an IO dispatcher. */
 internal class LocalSpeechModels(private val root: File) {
