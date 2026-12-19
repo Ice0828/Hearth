@@ -1,0 +1,363 @@
+diff --git a/src/arch/cohere_v2/encoder.cpp b/src/arch/cohere_v2/encoder.cpp
+index d5db1f3..46cc018 100644
+--- a/src/arch/cohere_v2/encoder.cpp
++++ b/src/arch/cohere_v2/encoder.cpp
+@@ -430,7 +430,7 @@ EncoderGraph build_encoder_graph(ggml_context * ctx, const Weights & w, const HP
+     ggml_set_output(eg.enc_dec_out);
+     ggml_build_forward_expand(eg.graph, eg.enc_dec_out);
+ 
+-    if (cfg.heads) {
++    if (cfg.heads && (cfg.head_mode & 1) && ctc_src != nullptr) {
+         const bool lf_dump = cfg.long_form && cfg.dump_level != DumpLevel::None;
+         // CTC head (M _word_timestamp_logits, CohereAsrV2EncoderCTCHead: a
+         // kernel-1 Conv1d) on block ctc_layer's output, all T_full frames.
+@@ -440,7 +440,9 @@ EncoderGraph build_encoder_graph(ggml_context * ctx, const Weights & w, const HP
+         }
+         ggml_set_output(eg.ctc_logits);
+         ggml_build_forward_expand(eg.graph, eg.ctc_logits);
+-
++    }
++    if (cfg.heads && (cfg.head_mode & 2) && wbh_src != nullptr) {
++        const bool lf_dump = cfg.long_form && cfg.dump_level != DumpLevel::None;
+         // Word boundary head (M _word_boundary_logits + CohereAsrV2WordBoundaryHead):
+         // block wbh_layer's output on the T_valid frames, mel on the L valid
+         // frames. Layout [H, frames] (channel-fastest).
+diff --git a/src/arch/cohere_v2/encoder.h b/src/arch/cohere_v2/encoder.h
+index 5c62c9f..ed56193 100644
+--- a/src/arch/cohere_v2/encoder.h
++++ b/src/arch/cohere_v2/encoder.h
+@@ -37,6 +37,7 @@ struct EncoderConfig {
+     int       n_mel_frames = 0;      // T_mel
+     int       n_mel_valid  = 0;      // L
+     bool      heads        = false;  // CTC + boundary heads
++    int       head_mode    = 3;      // POC profiling: bit0 CTC, bit1 word-boundary
+     DumpLevel dump_level   = DumpLevel::None;
+     bool      long_form    = false;  // long-form dump set (enc.final, ctc.logits, wbh.logits)
+     // Primary backend kind, for the few ops whose fastest ggml form differs
+diff --git a/src/arch/cohere_v2/model.cpp b/src/arch/cohere_v2/model.cpp
+index c4386b3..03f5d58 100644
+--- a/src/arch/cohere_v2/model.cpp
++++ b/src/arch/cohere_v2/model.cpp
+@@ -36,6 +36,7 @@
+ #include <fstream>
+ #include <functional>
+ #include <initializer_list>
++#include <map>
+ #include <memory>
+ #include <string>
+ #include <type_traits>
+@@ -621,20 +622,74 @@ transcribe_status ensure_sched(CohereV2Session * s, CohereV2Model * m) {
+     return TRANSCRIBE_OK;
+ }
+ 
++static bool profile_enabled() {
++    static const bool on = transcribe::env::flag("TRANSCRIBE_COHERE_V2_PROFILE");
++    return on;
++}
++
++// POC profiling: summarize how the scheduler placed this graph's nodes
++// (primary accelerator vs CPU fallback) and which ops fell back.
++static void log_graph_backends(ggml_backend_sched_t sched, ggml_cgraph * g, const char * what) {
++    if (!profile_enabled()) {
++        return;
++    }
++    const int       n_nodes = ggml_graph_n_nodes(g);
++    ggml_backend_t  primary = ggml_backend_sched_get_backend(sched, 0);
++    const char *    pname   = primary != nullptr ? ggml_backend_name(primary) : "?";
++    std::map<std::string, int>                         be_counts;
++    std::map<std::string, std::map<std::string, int>>  fallback_ops;
++    for (int i = 0; i < n_nodes; ++i) {
++        ggml_tensor *   node = ggml_graph_node(g, i);
++        ggml_backend_t  be   = ggml_backend_sched_get_tensor_backend(sched, node);
++        const char *    name = be != nullptr ? ggml_backend_name(be) : "none";
++        be_counts[name]++;
++        if (be != primary && be != nullptr) {
++            fallback_ops[name][ggml_op_name(node->op)]++;
++        }
++    }
++    std::string bc;
++    for (const auto & kv : be_counts) {
++        char buf[128];
++        std::snprintf(buf, sizeof(buf), "%s%s=%d", bc.empty() ? "" : ",", kv.first.c_str(), kv.second);
++        bc += buf;
++    }
++    log_msg(TRANSCRIBE_LOG_LEVEL_INFO, "%s: profile graph %s nodes=%d primary=%s backends=[%s]", kTag, what, n_nodes,
++            pname, bc.c_str());
++    for (const auto & bev : fallback_ops) {
++        std::string ops;
++        for (const auto & kv : bev.second) {
++            char buf[128];
++            std::snprintf(buf, sizeof(buf), "%s%s=%d", ops.empty() ? "" : ",", kv.first.c_str(), kv.second);
++            ops += buf;
++        }
++        log_msg(TRANSCRIBE_LOG_LEVEL_INFO, "%s: profile graph %s fallback[%s] ops=[%s]", kTag, what, bev.first.c_str(),
++                ops.c_str());
++    }
++}
++
+ transcribe_status alloc_and_compute(CohereV2Session *             s,
+                                     ggml_cgraph *                 g,
+                                     const std::function<void()> & fill,
+                                     const char *                  what) {
++    const int64_t t0 = ggml_time_us();
+     ggml_backend_sched_reset(s->sched);
+     if (!TRANSCRIBE_ALLOC_SCHED_GRAPH(s->sched, g, kTag)) {
+         log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "%s: %s graph allocation failed (out of memory)", kTag, what);
+         return TRANSCRIBE_ERR_OOM;
+     }
++    const int64_t t1 = ggml_time_us();
+     fill();
++    const int64_t t2 = ggml_time_us();
+     if (const ggml_status gs = ggml_backend_sched_graph_compute(s->sched, g); gs != GGML_STATUS_SUCCESS) {
+         log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "%s: %s compute failed (%d)", kTag, what, static_cast<int>(gs));
+         return TRANSCRIBE_ERR_BACKEND;
+     }
++    const int64_t t3 = ggml_time_us();
++    if (profile_enabled()) {
++        log_msg(TRANSCRIBE_LOG_LEVEL_INFO, "%s: profile graph %s alloc=%.2fms fill=%.2fms compute=%.2fms total=%.2fms",
++                kTag, what, (t1 - t0) / 1000.0, (t2 - t1) / 1000.0, (t3 - t2) / 1000.0, (t3 - t0) / 1000.0);
++    }
++    log_graph_backends(s->sched, g, what);
+     return TRANSCRIBE_OK;
+ }
+ 
+@@ -661,6 +716,7 @@ struct Encoded {
+ 
+ struct EncodeOptions {
+     bool         heads         = false;
++    int          head_mode     = 3;  // POC profiling: bit0 CTC, bit1 word-boundary (3 = both)
+     DumpLevel    dump          = DumpLevel::None;
+     bool         long_form     = false;
+     // Batch parity dumps: "" = single path (dec.enc_out, wbh.logits),
+@@ -734,6 +790,7 @@ transcribe_status encode_piece(CohereV2Session *     s,
+     cfg.n_mel_frames = T_mel;
+     cfg.n_mel_valid  = out.n_mel_valid;
+     cfg.heads        = opt.heads;
++    cfg.head_mode    = opt.head_mode;
+     cfg.dump_level   = opt.dump;
+     cfg.long_form    = opt.long_form;
+     {
+@@ -776,17 +833,32 @@ transcribe_status encode_piece(CohereV2Session *     s,
+     out.enc_us = ggml_time_us() - t_enc0;
+ 
+     const int D = hp.dec_d_model;
++    const int64_t t_g0 = ggml_time_us();
+     out.enc_dec.resize(static_cast<size_t>(D) * out.T_valid);
+     ggml_backend_tensor_get(eg.enc_dec_out, out.enc_dec.data(), 0, out.enc_dec.size() * sizeof(float));
+     if (opt.heads) {
+-        out.ctc.resize(static_cast<size_t>(hp.ctc_n_classes) * out.T_full);
+-        ggml_backend_tensor_get(eg.ctc_logits, out.ctc.data(), 0, out.ctc.size() * sizeof(float));
+-        out.wbh.resize(static_cast<size_t>(2) * out.n_mel_valid);
+-        ggml_backend_tensor_get(eg.wbh_logits, out.wbh.data(), 0, out.wbh.size() * sizeof(float));
++        if (eg.ctc_logits != nullptr) {
++            out.ctc.resize(static_cast<size_t>(hp.ctc_n_classes) * out.T_full);
++            ggml_backend_tensor_get(eg.ctc_logits, out.ctc.data(), 0, out.ctc.size() * sizeof(float));
++        } else {
++            out.ctc.clear();
++        }
++        if (eg.wbh_logits != nullptr) {
++            out.wbh.resize(static_cast<size_t>(2) * out.n_mel_valid);
++            ggml_backend_tensor_get(eg.wbh_logits, out.wbh.data(), 0, out.wbh.size() * sizeof(float));
++        } else {
++            out.wbh.clear();
++        }
+     } else {
+         out.ctc.clear();
+         out.wbh.clear();
+     }
++    if (profile_enabled()) {
++        log_msg(TRANSCRIBE_LOG_LEVEL_INFO,
++                "%s: profile encoder T_full=%d T_valid=%d L=%d heads=%d head_mode=%d enc=%.2fms host_get=%.2fms",
++                kTag, out.T_full, out.T_valid, out.n_mel_valid, opt.heads ? 1 : 0, opt.head_mode,
++                out.enc_us / 1000.0, (ggml_time_us() - t_g0) / 1000.0);
++    }
+ 
+     if (dump_rope) {
+         const long long shape[2] = { out.T_full, hp.enc_head_dim };
+@@ -868,6 +940,7 @@ transcribe_status decode_streams(CohereV2Session *                    s,
+     if (const auto st = ensure_sched(s, m); st != TRANSCRIBE_OK) {
+         return st;
+     }
++    const int64_t t_cross0 = ggml_time_us();
+     std::vector<DecStream> streams(B);
+     for (int b = 0; b < B; ++b) {
+         KvCache * c = ensure_cache(s, m, static_cast<size_t>(b), req.cap, encs[b]->T_valid, req.kv_type);
+@@ -894,6 +967,8 @@ transcribe_status decode_streams(CohereV2Session *                    s,
+         }
+     }
+ 
++    const int64_t cross_us = ggml_time_us() - t_cross0;
++
+     // Batched rows must take the kernel a single stream's rows take (see
+     // DecodeOptions::force_vec_dot): only where llamafile would pick sgemm
+     // for the batch but not for one stream.
+@@ -903,6 +978,7 @@ transcribe_status decode_streams(CohereV2Session *                    s,
+     };
+ 
+     // ---- prefill (step 0) ----
++    const int64_t         t_pre0 = ggml_time_us();
+     std::vector<int32_t> next(B, 0);
+     {
+         DecodeOptions opt;
+@@ -935,6 +1011,7 @@ transcribe_status decode_streams(CohereV2Session *                    s,
+             streams[b].n_past = P;
+         }
+     }
++    const int64_t prefill_us = ggml_time_us() - t_pre0;
+ 
+     // ---- greedy steps ----
+     std::vector<int> active;
+@@ -952,6 +1029,8 @@ transcribe_status decode_streams(CohereV2Session *                    s,
+     }
+     bool             reserved     = false;
+     int              step         = 0;
++    int64_t          step_total_us = 0;
++    int64_t          step_build_us = 0;
+     // GPU: one position-independent step graph per set of active streams
+     // (DecodeOptions::static_kv), built and allocated once and refilled each
+     // step; rebuilt only when a stream finishes. CPU: the exact-length graph
+@@ -960,6 +1039,7 @@ transcribe_status decode_streams(CohereV2Session *                    s,
+     DecodeGraph      sg;
+     std::vector<int> sg_active;
+     int              sg_window = 0;
++    bool             sg_logged = false;
+     while (!active.empty()) {
+         ++step;
+         if (s->poll_abort()) {
+@@ -989,6 +1069,7 @@ transcribe_status decode_streams(CohereV2Session *                    s,
+                 win *= 2;
+             }
+             win = std::min(win, req.cap);
++            const int64_t t_st0 = ggml_time_us();
+             if (sg.graph == nullptr || sg_active != active || need > sg_window) {
+                 opt.static_kv     = req.cap;
+                 opt.static_window = win;
+@@ -1004,6 +1085,11 @@ transcribe_status decode_streams(CohereV2Session *                    s,
+                             kTag);
+                     return TRANSCRIBE_ERR_OOM;
+                 }
++                if (!sg_logged) {
++                    log_graph_backends(s->sched, sg.graph, "decode");
++                    sg_logged = true;
++                }
++                step_build_us += ggml_time_us() - t_st0;
+             }
+             dg = sg;
+             fill_static_step_inputs(dg, hp, act, toks);
+@@ -1012,7 +1098,9 @@ transcribe_status decode_streams(CohereV2Session *                    s,
+                 log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "%s: decode step compute failed (%d)", kTag, static_cast<int>(gs));
+                 return TRANSCRIBE_ERR_BACKEND;
+             }
++            step_total_us += ggml_time_us() - t_st0;
+         } else {
++            const int64_t t_st0 = ggml_time_us();
+             if (!reserved) {
+                 // Reserve the scheduler for the longest step of this decode so
+                 // the per-step allocations never regrow the compute buffer.
+@@ -1036,6 +1124,7 @@ transcribe_status decode_streams(CohereV2Session *                    s,
+                 st != TRANSCRIBE_OK) {
+                 return st;
+             }
++            step_total_us += ggml_time_us() - t_st0;
+         }
+         if (single && step == 8 && !req.long_form && req.dump >= DumpLevel::Full) {
+             // dec.logits_raw.gen8: decode step 8 (step 0 = prefill; step k
+@@ -1067,6 +1156,21 @@ transcribe_status decode_streams(CohereV2Session *                    s,
+         active.swap(still);
+     }
+ 
++    if (profile_enabled()) {
++        size_t total_generated = 0;
++        int    any_eos = 0;
++        for (const auto & o : outs) {
++            total_generated += o.generated.size();
++            any_eos |= o.eos ? 1 : 0;
++        }
++        const double per_token_ms = step > 0 ? (step_total_us / 1000.0) / step : 0.0;
++        log_msg(TRANSCRIBE_LOG_LEVEL_INFO,
++                "%s: profile decode prompt=%d generated=%zu eos=%d cross=%.2fms prefill=%.2fms steps=%d "
++                "step_total=%.2fms step_build=%.2fms per_token=%.3fms static=%d",
++                kTag, P, total_generated, any_eos, cross_us / 1000.0, prefill_us / 1000.0, step,
++                step_total_us / 1000.0, step_build_us / 1000.0, per_token_ms, static_steps ? 1 : 0);
++    }
++
+     // ---- teacher-forced logits (debug, full level, single stream) ----
+     if (single && !req.long_form && req.dump >= DumpLevel::Full) {
+         // One prefill pass over sequence[:-1], sequence = prompt + generated
+@@ -1247,10 +1351,21 @@ transcribe_status transcribe_one(CohereV2Session * s,
+     }
+     const DumpLevel dump = allow_dumps ? rc.dump : DumpLevel::None;
+ 
++    int head_mode = 3;
++    if (const char * hm = transcribe::env::str("TRANSCRIBE_COHERE_V2_HEAD_MODE"); hm != nullptr) {
++        if (std::strcmp(hm, "none") == 0) {
++            head_mode = 0;
++        } else if (std::strcmp(hm, "ctc") == 0) {
++            head_mode = 1;
++        } else if (std::strcmp(hm, "wbh") == 0) {
++            head_mode = 2;
++        }
++    }
+     std::vector<PieceResult> pieces;
+     bool                     aborted = false;
+     transcribe_status        err     = TRANSCRIBE_OK;
+     int64_t                  mel_us = 0, enc_us = 0, dec_us = 0;
++    int64_t                  dec_graph_us = 0, align_us_total = 0, text_us = 0;
+     for (size_t ci = 0; ci < spans.size(); ++ci) {
+         if (s->poll_abort()) {
+             aborted = true;
+@@ -1266,6 +1381,7 @@ transcribe_status transcribe_one(CohereV2Session * s,
+         Encoded       enc;
+         EncodeOptions eo;
+         eo.heads             = rc.want_words() || (dump >= (long_form ? DumpLevel::Decoder : DumpLevel::Light));
++        eo.head_mode         = head_mode;
+         eo.dump              = dump;
+         eo.long_form         = long_form;
+         eo.parity_suffix     = (!long_form && dump != DumpLevel::None) ? "" : nullptr;
+@@ -1299,14 +1415,29 @@ transcribe_status transcribe_one(CohereV2Session * s,
+         dr.kv_type   = rc.kv_type;
+         dr.dump      = dump;
+         dr.long_form = long_form;
+-        st           = decode_streams(s, m, { &enc }, dr, outs);
++        st                  = decode_streams(s, m, { &enc }, dr, outs);
++        const int64_t t_dec1 = ggml_time_us();
+         if (!outs.empty()) {
+             pr.text      = m->text.decode(outs[0].generated.data(), outs[0].generated.size());
+             pr.truncated = outs[0].truncated;
+         }
+-        if (st == TRANSCRIBE_OK && rc.want_words()) {
++        const int64_t t_txt1 = ggml_time_us();
++        int64_t       align_us = 0;
++        if (st == TRANSCRIBE_OK && rc.want_words() && head_mode == 3) {
++            const int64_t t_a0 = ggml_time_us();
+             align_piece(m, rc, enc, !long_form && dump >= DumpLevel::Light, pr);
+-        }
++            align_us = ggml_time_us() - t_a0;
++        }
++        if (profile_enabled()) {
++            log_msg(TRANSCRIBE_LOG_LEVEL_INFO,
++                    "%s: profile piece %zu prompt=%zu generated=%zu decode_streams=%.2fms text_decode=%.2fms "
++                    "align=%.2fms",
++                    kTag, ci, rc.prompt.size(), outs.empty() ? 0 : outs[0].generated.size(),
++                    (t_dec1 - t_dec0) / 1000.0, (t_txt1 - t_dec1) / 1000.0, align_us / 1000.0);
++        }
++        dec_graph_us += t_dec1 - t_dec0;
++        text_us += t_txt1 - t_dec1;
++        align_us_total += align_us;
+         dec_us += ggml_time_us() - t_dec0;
+         if (long_form && dump != DumpLevel::None) {
+             transcribe::debug::pop_name_prefix();
+@@ -1324,6 +1455,13 @@ transcribe_status transcribe_one(CohereV2Session * s,
+     s->t_mel_us    = mel_us;
+     s->t_encode_us = enc_us;
+     s->t_decode_us = dec_us;
++    if (profile_enabled()) {
++        log_msg(TRANSCRIBE_LOG_LEVEL_INFO,
++                "%s: profile run pieces=%zu mel=%.2fms encode=%.2fms decode_streams=%.2fms text=%.2fms align=%.2fms "
++                "decode_total=%.2fms",
++                kTag, spans.size(), mel_us / 1000.0, enc_us / 1000.0, dec_graph_us / 1000.0, text_us / 1000.0,
++                align_us_total / 1000.0, dec_us / 1000.0);
++    }
+     if (err != TRANSCRIBE_OK && pieces.empty()) {
+         return err;
+     }

@@ -154,6 +154,7 @@ class SpeechFoundationTest {
             val language = if (profile == SpeechProfile.VOXTRAL_MINI_REALTIME_2602) "auto" else "ar"
             SpeechOptions(sourceLanguage = language, acceleration = SpeechAcceleration.VULKAN).validate(profile)
             rejects("acceleration") { SpeechOptions(sourceLanguage = language, acceleration = SpeechAcceleration.OPENCL).validate(profile) }
+            rejects("acceleration") { SpeechOptions(sourceLanguage = language, acceleration = SpeechAcceleration.NPU).validate(profile) }
         }
         assertFalse(SpeechProfile.COHERE_ARABIC_07_2026.acceptsSource("auto"))
         assertTrue(SpeechProfile.VOXTRAL_MINI_REALTIME_2602.acceptsSource("ar"))

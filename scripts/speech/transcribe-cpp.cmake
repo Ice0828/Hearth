@@ -15,8 +15,19 @@ set(HEARTH_TARGET hearth_transcribe_cpp)
 if(HEARTH_SPEECH_ACCELERATION STREQUAL "vulkan")
   set(TRANSCRIBE_VULKAN ON CACHE BOOL "" FORCE)
   set(HEARTH_TARGET hearth_transcribe_cpp_vulkan)
+elseif(HEARTH_SPEECH_ACCELERATION STREQUAL "npu")
+  # Generic GGML Hexagon/HTP host backend; capability detection happens in
+  # libggml-hexagon (CDSP arch query for libggml-htp-v<arch>.so) at runtime.
+  set(GGML_HEXAGON ON CACHE BOOL "" FORCE)
+  set(GGML_HEXAGON_STUB OFF CACHE BOOL "" FORCE)
+  # SDK fastrpc/worker_pool headers are selected by prebuilt lib dir; the
+  # product NPU runtime is ARM64 Android only (matching the shipped ABI).
+  if(NOT PREBUILT_LIB_DIR)
+    set(PREBUILT_LIB_DIR "android_aarch64" CACHE STRING "" FORCE)
+  endif()
+  set(HEARTH_TARGET hearth_transcribe_cpp_npu)
 elseif(NOT HEARTH_SPEECH_ACCELERATION STREQUAL "cpu")
-  message(FATAL_ERROR "Only CPU and explicit Vulkan are supported")
+  message(FATAL_ERROR "Only CPU, explicit Vulkan and explicit NPU are supported")
 endif()
 add_subdirectory("${TRANSCRIBE_SOURCE}" transcribe)
 # Upstream uses CMAKE_SOURCE_DIR for this public include when nested.
@@ -63,7 +74,31 @@ if(HEARTH_SPEECH_ACCELERATION STREQUAL "vulkan")
     target_compile_options(ggml-vulkan PRIVATE "-ffile-prefix-map=${HEARTH_VENDOR_DIR}=ggml/src/ggml-vulkan")
   endif()
 endif()
+if(HEARTH_SPEECH_ACCELERATION STREQUAL "npu")
+  if(NOT DEFINED HEXAGON_SDK_ROOT OR NOT IS_DIRECTORY "${HEXAGON_SDK_ROOT}")
+    message(FATAL_ERROR "HEXAGON_SDK_ROOT must point to the Hexagon SDK installation for NPU builds")
+  endif()
+  if(NOT DEFINED HEXAGON_TOOLS_ROOT OR NOT IS_DIRECTORY "${HEXAGON_TOOLS_ROOT}")
+    message(FATAL_ERROR "HEXAGON_TOOLS_ROOT must point to the Hexagon Tools installation for NPU builds")
+  endif()
+  # The generated HTP stub records __FILE__ in diagnostics; map build/source
+  # roots so the packaged plugin never embeds an absolute build path.
+  if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    foreach(HEARTH_HEX_TARGET ggml-hexagon htp_iface)
+      if(TARGET ${HEARTH_HEX_TARGET})
+        target_compile_options(${HEARTH_HEX_TARGET} PRIVATE
+          "-ffile-prefix-map=${CMAKE_BINARY_DIR}=build"
+          "-ffile-prefix-map=${TRANSCRIBE_SOURCE}=transcribe.cpp")
+      endif()
+    endforeach()
+  endif()
+endif()
 add_library(${HEARTH_TARGET} SHARED "${HEARTH_CPP}/speech/expansion/transcribe_cpp_backend.cpp")
+if(HEARTH_SPEECH_ACCELERATION STREQUAL "npu" AND TARGET htp-v69)
+  # libggml-htp-v69.so is a DSP ELF built by an ExternalProject; build it with
+  # the host plugin so the skel exists next to it for staging.
+  add_dependencies(${HEARTH_TARGET} htp-v69)
+endif()
 target_compile_definitions(${HEARTH_TARGET} PRIVATE HEARTH_TRANSCRIBE_ACCELERATION="${HEARTH_SPEECH_ACCELERATION}")
 target_link_libraries(${HEARTH_TARGET} PRIVATE transcribe)
 if(ANDROID)

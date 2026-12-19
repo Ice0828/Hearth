@@ -12,8 +12,9 @@ internal object SpeechAccelerationStore {
     private val Context.accelerationDataStore by preferencesDataStore(name = "speech_acceleration")
 
     fun choices(engine: CaptionEngineChoice): List<String> = when (engine) {
-        CaptionEngineChoice.WHISPER, CaptionEngineChoice.COHERE, CaptionEngineChoice.COHERE_V2,
+        CaptionEngineChoice.WHISPER, CaptionEngineChoice.COHERE,
         CaptionEngineChoice.FUNASR_MLT, CaptionEngineChoice.VOXTRAL -> listOf("cpu", "vulkan")
+        CaptionEngineChoice.COHERE_V2 -> listOf("cpu", "vulkan", "npu")
         CaptionEngineChoice.TRANSCRIBEPSY -> listOf("cpu", "vulkan", "opencl")
         else -> listOf("cpu")
     }

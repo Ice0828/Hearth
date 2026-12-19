@@ -48,6 +48,7 @@ internal fun SpeechAccelerationSetup(engine: CaptionEngineChoice, onApplied: () 
                         Text(ui(when (id) {
                             "vulkan" -> R.string.translation_acceleration_vulkan
                             "opencl" -> R.string.translation_acceleration_opencl
+                            "npu" -> R.string.translation_acceleration_npu
                             else -> R.string.translation_acceleration_cpu
                         }))
                     })

@@ -7,6 +7,7 @@ import os
 import platform
 import re
 import shutil
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -23,14 +24,20 @@ assert subprocess.check_output(['git', '-C', str(source), 'rev-parse', 'HEAD'], 
 assert not subprocess.check_output(['git', '-C', str(source), 'status', '--porcelain', '--untracked-files=no'], text=True).strip()
 expected_exports = {'hearth_cohere_backend_v1', 'hearth_cohere_v2_backend_v1', 'hearth_funasr_backend_v1', 'hearth_voxtral_backend_v1', 'hearth_speech_backlog_stats_v1'}
 allowed = {'libc++_shared.so','libc.so','libm.so','libdl.so','liblog.so','libandroid.so'}
-artifacts, snapshots = [], []
-for compute in ('cpu', 'vulkan'):
+artifacts, snapshots, ggml_revisions = [], [], {}
+DSP_MACHINE = 164  # EM_QDSP6
+
+def verify_dsp_elf(data):
+    assert len(data) >= 52 and data[:4] == b'\x7fELF' and data[4] == 1 and data[5] == 1, 'HTP skeleton must be ELF32 LE'
+    kind, machine = struct.unpack_from('<HH', data, 16)
+    assert kind == 3 and machine == DSP_MACHINE, ('HTP skeleton must be EM_QDSP6 shared object', kind, machine)
+for compute in ('cpu', 'vulkan', 'npu'):
     output = work / ('android-' + compute)
     snapshot = json.loads((output / 'build-sources.json').read_text())
     for path, digest in snapshot.items():
         assert hashlib.sha256((repo / path).read_bytes()).hexdigest() == digest, f'Source changed since compilation: {path}'
     snapshots.append(snapshot)
-    name = 'libhearth_transcribe_cpp' + ('_vulkan' if compute == 'vulkan' else '') + '.so'
+    name = 'libhearth_transcribe_cpp' + ('' if compute == 'cpu' else '_' + compute) + '.so'
     binary = output / 'lib' / name
     data = binary.read_bytes()
     verify_elf('arm64-v8a', data)
@@ -45,9 +52,19 @@ for compute in ('cpu', 'vulkan'):
     assert {line.split()[-1] for line in symbols.splitlines() if line.split()} == expected_exports
     pages = [int(line.split()[-1],16) for line in read('-lW').splitlines() if line.strip().startswith('LOAD ')]
     assert pages and min(pages) >= 16384
+    revision = (output / 'ggml-revision.txt').read_text().strip()
+    assert re.fullmatch(r'[0-9a-f]{40}', revision), revision
+    ggml_revisions[compute] = revision
     artifacts.append({'abi':'arm64-v8a','file':name,'bytes':len(data),'sha256':hashlib.sha256(data).hexdigest(),
-        'acceleration':compute,'dependencies':dependencies,'minPageAlignment':min(pages),'sourceSetSha256':source_set_digest(snapshot)})
-assert snapshots[0] == snapshots[1], 'CPU/GPU were not compiled from identical current inputs'
+        'acceleration':compute,'dependencies':dependencies,'minPageAlignment':min(pages),'sourceSetSha256':source_set_digest(snapshot),
+        'ggmlRevision':revision})
+assert snapshots[0] == snapshots[1] == snapshots[2], 'CPU/GPU/NPU were not compiled from identical current inputs'
+assert ggml_revisions['cpu'] == ggml_revisions['vulkan'], 'CPU and Vulkan must share the pinned transcribe.cpp ggml tree'
+skeleton = work / 'android-npu/lib/libggml-htp-v69.so'
+skeleton_data = skeleton.read_bytes()
+verify_dsp_elf(skeleton_data)
+dsp_skeleton = {'abi':'arm64-v8a','file':skeleton.name,'machine':DSP_MACHINE,
+    'bytes':len(skeleton_data),'sha256':hashlib.sha256(skeleton_data).hexdigest()}
 assets = repo / 'common-jni/src/main/assets/licenses/speech-expansion'
 assets.mkdir(parents=True,exist_ok=True)
 for relative in ('LICENSE','ggml/LICENSE','ggml/UPSTREAM','src/third_party/miniz/LICENSE','src/third_party/miniz/UPSTREAM'):
@@ -64,11 +81,13 @@ glslc = Path(next(line.split('=',1)[1] for line in cache if line.startswith('Vul
 # restating it here; a hardcoded copy silently goes stale when the pin moves.
 ggml_upstream = (source / 'ggml/UPSTREAM').read_text()
 ggml_revision = re.search(r'^sha:\s+([0-9a-f]{40})\s*$', ggml_upstream, re.MULTILINE).group(1)
+assert ggml_revision == ggml_revisions['cpu']
+assert ggml_revisions['npu'] == 'fe27d4cb406fb5a92b4cb9b243fdc4f4d09816ee'
 metadata = {'abi':2,'architectures':['arm64-v8a'],'sourceRepo':'https://github.com/handy-computer/transcribe.cpp',
-    'sourceRevision':pin,'vendoredGgmlUpstreamRevision':ggml_revision,
-    'adapterSources':snapshots[0],'artifacts':artifacts,'publicExports':sorted(expected_exports),
+    'sourceRevision':pin,'vendoredGgmlUpstreamRevision':ggml_revision,'ggmlRevisions':ggml_revisions,
+    'adapterSources':snapshots[0],'artifacts':artifacts,'dspSkeleton':dsp_skeleton,'publicExports':sorted(expected_exports),
     'backends':['cohere_asr','cohere_v2','funasr_mlt_nano','voxtral_realtime'],
-    'selection':'CPU default never loads GPU plugin; explicit Vulkan verifies primary backend, frontend remains CPU; Voxtral bounded windowed partials',
+    'selection':'CPU default never loads GPU plugin; explicit Vulkan verifies primary backend, frontend remains CPU; explicit Cohere Transcribe 2 NPU uses ggml 1.2.0 Hexagon HTP (CPU fallback named in execution info); Voxtral bounded windowed partials',
     'shaderCompiler':{'sha256':hashlib.sha256(glslc.read_bytes()).hexdigest(),'version':subprocess.check_output([str(glslc),'--version'],text=True).strip()},
     'dependencies':{'Vulkan-Headers':'19725e4d48082fe78e26622b15d3080ccd54112b','SPIRV-Headers':'01e0577914a75a2569c846778c2f93aa8e6feddd'},
     'ndk':(ndk / 'source.properties').read_text(),'deviceMeasured':False}
@@ -76,8 +95,9 @@ metadata = {'abi':2,'architectures':['arm64-v8a'],'sourceRepo':'https://github.c
 libroot = repo / 'common-jni/src/main/jniLibs'
 for artifact in artifacts:
     shutil.copy2(work / ('android-' + artifact['acceleration']) / 'lib' / artifact['file'],libroot / artifact['abi'] / artifact['file'])
+shutil.copy2(skeleton, libroot / dsp_skeleton['abi'] / dsp_skeleton['file'])
 (assets / 'runtime-build.json').write_text(json.dumps(metadata,indent=2)+'\n')
-(assets / 'README.txt').write_text('Hearth multilingual native speech. No model weights or network clients. ARM64 CPU and optional explicit Vulkan.\n'
+(assets / 'README.txt').write_text('Hearth multilingual native speech. No model weights or network clients. ARM64 CPU, optional explicit Vulkan and Cohere Transcribe 2 NPU.\n'
     'Cohere Arabic, Transcribe 2 (Nano or full), and Fun-ASR: bounded finals. Optional NVIDIA Nemotron 3 speaker labels with Nano. Voxtral: bounded windowed partials.\n'
     'Primary runtime backend is checked; this does not claim every graph operation executes on GPU. Frontends remain CPU.\n'
     'Not measured on the owner phone. Exact source, recipe, compiler, ABI and artifact hashes: runtime-build.json.\n')

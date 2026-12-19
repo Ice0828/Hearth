@@ -34,8 +34,8 @@ class ModelHardwareFilterTest {
             assertEquals("cpu", paths.first())
         }
         val cohereV2 = catalog.first { it.family == "cohere-v2" }
-        assertEquals(listOf("cpu", "vulkan"), speechInferencePaths(cohereV2))
-        assertEquals(setOf("vulkan"), speechGpuPaths(cohereV2))
+        assertEquals(listOf("cpu", "vulkan", "npu"), speechInferencePaths(cohereV2))
+        assertEquals(setOf("vulkan", "npu"), speechGpuPaths(cohereV2))
         val qwen = catalog.first { it.engine == CaptionEngineChoice.QWEN }
         assertEquals(listOf("cpu"), speechInferencePaths(qwen))
         assertTrue(speechGpuPaths(qwen).isEmpty())
