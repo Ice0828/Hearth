@@ -195,8 +195,9 @@ bool parseConfig(const std::string& json, EngineConfig& config, std::string* err
         return false;
     }
 
-    if (candidate.whisperAcceleration != "cpu" && candidate.whisperAcceleration != "vulkan")
-        return fieldError("whisperAcceleration", "cpu or vulkan", error);
+    if (candidate.whisperAcceleration != "cpu" && candidate.whisperAcceleration != "vulkan" &&
+        candidate.whisperAcceleration != "auto" && candidate.whisperAcceleration != "npu")
+        return fieldError("whisperAcceleration", "cpu, vulkan, auto or npu", error);
     config = std::move(candidate);
     if (error) error->clear();
     return true;

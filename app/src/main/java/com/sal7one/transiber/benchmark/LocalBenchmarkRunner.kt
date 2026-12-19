@@ -397,9 +397,14 @@ internal class LocalBenchmarkRunner(private val context: Context) {
                                     numThreads = if (engine is WhisperEngine) 8 else 2,
                                     language = if (recognitionLanguage in setOf("auto", "model")) LanguageConfig.Auto else LanguageConfig.Specific(recognitionLanguage),
                                     modelSha256 = modelPin,
-                                    whisperAcceleration = if (engine is WhisperEngine &&
-                                        acceleration == "vulkan")
-                                        WhisperAcceleration.VULKAN else WhisperAcceleration.CPU,
+                                    whisperAcceleration = if (engine is WhisperEngine) when (acceleration) {
+                                        "vulkan" -> WhisperAcceleration.VULKAN
+                                        "npu" -> WhisperAcceleration.NPU
+                                        "auto" -> WhisperAcceleration.AUTO
+                                        // Existing CPU-mode benchmarks now exercise the
+                                        // product automatic NPU -> Vulkan -> CPU path.
+                                        else -> WhisperAcceleration.AUTO
+                                    } else WhisperAcceleration.AUTO,
                                 )).getOrThrow()
                             }
                             val executionInfo = (engine as? WhisperEngine)?.runtimeDescription ?: "CPU · Vosk"

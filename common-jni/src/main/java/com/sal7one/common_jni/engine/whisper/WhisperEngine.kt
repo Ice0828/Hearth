@@ -8,8 +8,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 
-/** Optional runtime choice. CPU supports every shipped ABI; Vulkan is opt-in ARM64. */
-enum class WhisperAcceleration(val id: String) { CPU("cpu"), VULKAN("vulkan") }
+/**
+ * Optional runtime choice. CPU supports every shipped ABI; Vulkan is opt-in ARM64.
+ * AUTO tries the optional ARM64 Hexagon NPU runtime, falls back to Vulkan, then CPU.
+ * NPU / VULKAN force a single backend (test / diagnostic switch).
+ */
+enum class WhisperAcceleration(val id: String) { CPU("cpu"), VULKAN("vulkan"), AUTO("auto"), NPU("npu") }
 
 /**
  * Whisper.cpp STT engine implementation.

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check installable APK signatures/identity, contents and native runtime integrity."""
 from pathlib import Path
-import argparse, hashlib, json, os, re, subprocess, tempfile, zipfile
+import argparse, hashlib, json, os, re, struct, subprocess, tempfile, zipfile
 from native_abis import ABIS, source_set_digest, verify_elf
 from apk_delivery import configured_identity, verify_delivery
 if not __debug__:
@@ -113,7 +113,7 @@ gpu_artifacts[opencl_binary['name']] = ('arm64-v8a', False)
 def verify_optional_snapshot(metadata, source_key, expected):
     for name, digest in metadata[source_key].items():
         assert hashlib.sha256((root/name).read_bytes()).hexdigest() == digest, f'GPU source snapshot is stale: {name}'
-    artifacts = metadata.get('artifacts') or [dict(metadata['binary'], abi=metadata['abi'])]
+    artifacts = metadata.get('artifacts') or metadata.get('binaries') or [dict(metadata['binary'], abi=metadata['abi'])]
     assert {item.get('file', item.get('name')) for item in artifacts} == set(expected)
     for item in artifacts:
         name = item.get('file', item.get('name'))
@@ -252,6 +252,19 @@ assert whisper_gpu['apiVersion'] == 1
 assert whisper_gpu['vendorTreeSha256'] == '5f3464bc06c04426d66eae69e5e510d32fb76621b524c42ab25b4294f035a920'
 verify_optional_snapshot(whisper_gpu, 'sources', {'libhearth_whisper_vulkan.so': True})
 
+whisper_hexagon = json.loads((root/'common-jni/src/main/assets/licenses/whisper-hexagon/runtime-build.json').read_text())
+assert whisper_hexagon['abi'] == 'arm64-v8a' and whisper_hexagon['apiVersion'] == 1
+assert whisper_hexagon['ndk'] == '27.0.12077973' and whisper_hexagon['androidPlatform'] == 'android-28'
+assert whisper_hexagon['llamaRevision'] == 'fe27d4cb406fb5a92b4cb9b243fdc4f4d09816ee'
+assert whisper_hexagon['sourceSetSha256'] == source_set_digest(whisper_hexagon['sources'])
+hexagon_expected = {
+    'libhearth_whisper_hexagon.so': False, 'libggml.so': False, 'libggml-base.so': False,
+    'libggml-cpu.so': False, 'libggml-hexagon.so': False, 'libggml-htp-v69.so': False,
+}
+verify_optional_snapshot(whisper_hexagon, 'sources', hexagon_expected)
+assert whisper_hexagon['dspSkeleton']['sha256'] == hashlib.sha256(
+    (libroot/'arm64-v8a/libggml-htp-v69.so').read_bytes()).hexdigest()
+
 speech = json.loads((root/'common-jni/src/main/assets/licenses/speech/runtime-build.json').read_text())
 for name, digest in speech['adapterSources'].items():
     assert hashlib.sha256((root/name).read_bytes()).hexdigest() == digest, f'Speech runtime must be rebuilt: {name}'
@@ -293,6 +306,11 @@ arm64_only_libs = {
 platform = {'liblog.so','libandroid.so','libjnigraphics.so','libm.so','libdl.so','libc.so','libz.so'}
 delivery_signers = None
 unsigned_inputs = 0
+def verify_dsp_skeleton(data):
+    assert len(data) >= 52 and data[:4] == b'\x7fELF' and data[4] == 1 and data[5] == 1, 'HTP skeleton must be ELF32 LE'
+    kind, machine = struct.unpack_from('<HH', data, 16)
+    assert kind == 3 and machine == 164, ('HTP skeleton must be EM_QDSP6 shared object', kind, machine)
+
 # Gradle emits a universal APK even when a single ABI is selected, but with one
 # ABI there is nothing to split, so it duplicates the filtered APK instead of
 # being a second artifact. With several ABIs the universal build carries every
@@ -355,18 +373,28 @@ for flavor, architecture in [(f, a) for f in flavors for a in architectures]:
             file = Path(tmp)/abi/Path(name).name
             file.parent.mkdir(exist_ok=True)
             data = archive.read(name)
-            verify_elf(abi, data)
+            dsp_skeleton = Path(name).name == 'libggml-htp-v69.so'
+            if dsp_skeleton:
+                assert abi == 'arm64-v8a'
+                verify_dsp_skeleton(data)
+            else:
+                verify_elf(abi, data)
             if name in vendor_hashes:
                 assert hashlib.sha256(data).hexdigest() == vendor_hashes[name], f'Packaged vendor runtime changed: {name}'
             file.write_bytes(data)
             info = subprocess.check_output([readelf, '-lW', file], text=True)
             aligns = [int(line.split()[-1],16) for line in info.splitlines() if line.strip().startswith('LOAD ')]
             required_alignment = 16384 if abi in ('arm64-v8a', 'x86_64') else 4096
+            if dsp_skeleton:
+                assert aligns and min(aligns) >= 4096, f'{name}: page alignment {aligns}'
+                continue
             assert aligns and min(aligns) >= required_alignment, f'{name}: page alignment {aligns}'
             dynamic = subprocess.check_output([readelf, '-d', file], text=True)
             needed = set(re.findall(r'\(NEEDED\).*?\[(.*?)\]', dynamic))
             allowed_platform = platform | ({'libvulkan.so'} if gpu_artifacts.get(file.name, (None, False))[1] else set())
-            assert not needed - flavor_libs - allowed_platform, (name, needed)
+            arm64_optional = {dep for dep, (dep_abi, _) in gpu_artifacts.items()
+                              if dep_abi == abi and abi == 'arm64-v8a'}
+            assert not needed - flavor_libs - allowed_platform - arm64_optional, (name, needed)
             if file.name in ('libtransiber_translation.so', gpu_binary['name'], opencl_binary['name']):
                 prefix = 'Java_com_sal7one_common_1jni_translation_' + ({'libtransiber_translation_vulkan.so': 'LocalTranslationVulkanNative_', 'libtransiber_translation_opencl.so': 'LocalTranslationOpenClNative_'}.get(file.name, 'LocalTranslationNative_'))
                 symbols = subprocess.check_output([readelf, '--dyn-syms', '-W', file], text=True)
@@ -450,12 +478,19 @@ for flavor, architecture in [(f, a) for f in flavors for a in architectures]:
             if file.name in gpu_artifacts:
                 assert ('libvulkan.so' in needed) == gpu_artifacts[file.name][1], f'{name}: unexpected Vulkan linkage'
                 assert 'libOpenCL.so' not in needed, f'{name}: OpenCL must use the optional namespace-safe loader'
-                if file.name.startswith('libhearth_transcribepsy_') or file.name == 'libhearth_whisper_vulkan.so':
+                if file.name.startswith('libhearth_transcribepsy_') or file.name in ('libhearth_whisper_vulkan.so', 'libhearth_whisper_hexagon.so'):
                     symbols = subprocess.check_output([readelf, '--dyn-syms', '-W', file], text=True)
                     exports = [line.split()[-1] for line in symbols.splitlines() if re.search(r'\b(?:GLOBAL|WEAK)\s+DEFAULT\s+\d+\s+', line)]
                     expected_exports = (['hearth_speech_backend_v1', 'hearth_speech_backlog_stats_v1']
-                                        if file.name.startswith('libhearth_transcribepsy_') else ['hearth_whisper_vulkan_api_v1'])
+                                        if file.name.startswith('libhearth_transcribepsy_') else
+                                        ['hearth_whisper_hexagon_api_v1'] if file.name == 'libhearth_whisper_hexagon.so' else
+                                        ['hearth_whisper_vulkan_api_v1'])
                     assert sorted(exports) == sorted(expected_exports), (file.name, exports)
+                if file.name == 'libhearth_whisper_hexagon.so':
+                    assert {'libggml.so', 'libggml-cpu.so', 'libggml-hexagon.so', 'libggml-base.so'} <= needed, needed
+                    assert not needed & {'libvulkan.so', 'libOpenCL.so', 'libcommon_jni.so'}, needed
+                if file.name.startswith('libggml'):
+                    assert not needed & {'libvulkan.so', 'libOpenCL.so', 'libcommon_jni.so'}, needed
             else:
                 assert not needed & {'libvulkan.so', 'libOpenCL.so'}, f'{name}: CPU load must not probe GPU drivers'
             if file.name == 'libcommon_jni.so':
@@ -465,7 +500,7 @@ for flavor, architecture in [(f, a) for f in flavors for a in architectures]:
         for item in phone_assets.iterdir():
             if item.is_file():
                 assert archive.read('assets/phone-setup/' + item.name) == item.read_bytes(), item.name
-        for family in ['speech', 'translation', 'whisper-vulkan', 'speech-expansion', 'speech-modern-cpu', 'ct2']:
+        for family in ['speech', 'translation', 'whisper-vulkan', 'whisper-hexagon', 'speech-expansion', 'speech-modern-cpu', 'ct2']:
             name = f'assets/licenses/{family}/runtime-build.json'
             assert archive.read(name) == (root/'common-jni/src/main'/name).read_bytes(), name
             for notice in (root/'common-jni/src/main/assets/licenses'/family).rglob('*'):

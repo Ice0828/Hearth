@@ -26,7 +26,7 @@ trap 'rm -rf "$BUILD"' EXIT
 # The legacy Whisper adapter also serves live captions. Stub only its pinned C
 # API so decoder failures exercise production worker/finalize/batch behavior.
 CPP="$(dirname "$SPEECH")"
-"${CXX:-c++}" -std=c++17 -O1 -g -Wall -Wextra -fsanitize=address,undefined \
+"${CXX:-c++}" -std=c++17 -O1 -g -Wall -Wextra -Wno-changes-meaning -fsanitize=address,undefined \
   -DWHISPER_AVAILABLE=1 -I"$CPP/common" -I"$CPP/whisper/upstream/include" -I"$CPP/whisper/upstream/ggml/include" \
   "$CPP/whisper/tests/whisper_failure_test.cpp" "$CPP/whisper/whisper_engine.cpp" \
   "$CPP/common/json_utils.cpp" "$CPP/common/engine_interface.cpp" "$CPP/common/logging.cpp" \

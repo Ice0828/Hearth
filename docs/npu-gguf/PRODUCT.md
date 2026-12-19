@@ -1,0 +1,351 @@
+# Hearth × Hexagon NPU Whisper 产品化（item 97）
+
+日期：2026-12-19。上游：llama.cpp PR #34082（`hexagon-v69-support`，提交
+`fe27d4cb406fb5a92b4cb9b243fdc4f4d09816ee`）；POC 记录见
+`docs/npu-gguf/poc/REPORT.md`。目标设备：Redmi K60（`b01b1c26`，SM8475/Hexagon v69，
+Android 15；HTP0，hvx 4 / hmx 1 / vtcm 8 MB）。
+
+## 1. 结论
+
+- 产品 Whisper 后端新增可选 ARM64 Hexagon NPU 运行时：`libhearth_whisper_hexagon.so`
+  + `libggml*.so`（`libggml.so`、`libggml-base.so`、`libggml-cpu.so`、
+  `libggml-hexagon.so`）+ DSP skeleton `libggml-htp-v69.so`，全部作为真实文件随 APK
+  的 ARM64 `jniLibs` 交付（`useLegacyPackaging = true`）。
+- 默认 `AUTO`：**NPU → Vulkan → CPU** 自动回退；显式 `npu` / `vulkan` / `cpu`
+  保留强制语义（失败时显式报错，不静默换后端）。测试/诊断强制开关：
+  `HEARTH_WHISPER_ACCELERATION` 环境变量或
+  `debug.hearth.whisper_acceleration` 系统属性（`auto` / `force-npu` /
+  `force-vulkan` / `force-cpu`），优先级高于配置，测试结束必须清空。
+- 模型格式不变：运行时直接读取 whisper.cpp legacy ggml `.bin`（不转 GGUF、无缓存、
+  无预处理）；已验证 `ggml-medium-q5_0.bin`、`ggml-large-v3-turbo-q5_0.bin`。
+- 设备端产品引擎（`whisper_engine.cpp` + 真实 JNI 引擎路径）batch 验证：
+  - medium 四 fixture：文本与黄金一致（`sample_16k` 为允许的逗号/句号标点变体），
+    NPU 1.91–2.14 s vs Vulkan 16.51–17.12 s（**约 8.0×**）；
+  - large-v3-turbo 四 fixture：NPU 1.54–1.57 s vs Vulkan 27.56–27.77 s（**约 17.8×**）；
+  - >60 s 多窗（64.77 s）：NPU 9.81 s 正确输出 18 段（30 s 窗口逻辑）；
+  - 模型加载：NPU 4.55–5.20 s，Vulkan 4.27–4.83 s；
+  - 回退：缺 Hexagon 插件 → Vulkan；缺 `libggml-htp-v69.so` → NPU 初始化报错后
+    Vulkan；显式 `npu` 缺 HTP → `INIT=failed` + 明确错误（不静默成功）。
+- 4 s 短窗（`audio_ctx≈224`）的流式质量现象**不是 NPU 数值退化**：同窗同参数下
+  NPU/CPU/Vulkan 文本一致（详见第 6 节）；短窗截断本身会让三个后端产生相同的截断/
+   hallucination，且 Hearth 现有流式引擎存在 finalize 时间戳未偏移、promote/finalize
+   dedup 不一致等问题。流式窗口升到 8 s 后 NPU/Vulkan 均恢复黄金文本。
+- 产品策略建议：**batch / 离线转写默认用 NPU**；实时字幕若继续当前 4 s 引擎几何，
+  应先用 8 s promote（`chunkDurationMs >= 8000`）或修复引擎 finalize offset/dedup 后
+  再默认 NPU；在引擎修复前保留强制 Vulkan / AUTO 回退能力。详见 §6.4。
+
+## 2. 架构与数据流
+
+```
+Kotlin WhisperEngine (common-jni)
+  └─ nativeCreate/Init/Push/Finalize/TranscribeBatch...
+       └─ engine_interface.cpp (JSON config; acceleration 校验 cpu|vulkan|auto|npu)
+            └─ whisper_engine.cpp  (WhisperEngine::Impl)
+                 ├─ WhisperRuntime::hexagon()
+                 │    dlopen("libhearth_whisper_hexagon.so", RTLD_NOW|RTLD_LOCAL)
+                 │    dlsym("hearth_whisper_hexagon_api_v1")
+                 │    校验 HearthWhisperApi version/bytes/revision/所有函数指针
+                 ├─ WhisperRuntime::vulkan()  (现有 r5 DSO，静态链接 ggml 0.9.2)
+                 └─ WhisperRuntime::cpu()     (现有 CPU 实现)
+                      └─ whisper_hexagon_plugin.cpp
+                           ├─ 直接读 legacy .bin（verified loader callback）
+                           ├─ mel (F32) → conv graph → encoder graph → cross KV graph
+                           ├─ decoder step graph（prompt/prompt_past1，greedy）
+                           ├─ HTP scheduler（ggml-backend）+ CPU 辅助算子
+                           └─ 导出仅 hearth_whisper_hexagon_api_v1（version script）
+```
+
+- ABI：`common-jni/src/main/cpp/whisper/whisper_runtime_api.h` 的版本化 C 表
+  `HearthWhisperApi`（`version=1`，20 个 whisper C API 函数 + `deviceDescription`）。
+  插件不可见 GGML/JNI 符号；Vulkan DSO 独立静态链接 GGML，两者通过 `dlopen RTLD_LOCAL`
+  与进程级保活共存，不互相链接、不 `dlclose`。
+- HTP 图：`mel` 为图输入（按调用动态传 `audio_ctx`）；conv/encoder/cross/decoder
+  图使用稳定张量形状（max 1500 encoder ctx、512 self KV、448 text ctx），避免每个
+  streaming 窗口重新编译图。权重一次性放入 HTP/设备内存；`d_te`（Q5_0）保留 CPU
+  GET_ROWS（HTP 不支持 Q5_0 GET_ROWS）。
+- 数值：`-DANDROID_STL=c++_shared`（避免静态 libc++ typeinfo 跨 DSO 不匹配）；
+  `-march=armv8.7a+fp16+dotprod+i8mm`、LTO；FA M=1 走 HVX 的补丁
+  `patches/0001-hexagon-fa-m1-hvx.patch`（`opt_fa_m1_hvx`）在构建时从 pinned 源应用。
+- 延迟初始化：模型加载（`whisper_init_with_params` 走 `ModelLoader` 回调）在
+  `initialize()`；HTP 打开失败返回明确错误；推理失败（`whisper_full` < 0）在
+  `AUTO` 下销毁当前上下文、换下一个候选后对**同一个音频窗口**重试，不丢音频。
+
+## 3. 后端选择、回退与 UI/诊断
+
+- `SttConfig.whisperAcceleration`：`CPU` / `VULKAN` / `AUTO` / `NPU`；默认 `AUTO`。
+- `whisper_engine.cpp`：
+  - `AUTO` 候选链 `{"npu","vulkan","cpu"}`；`npu` / `vulkan` / `cpu` 单候选；
+  - `openBackend()` dlopen + API 校验；`activateCandidate()` 初始化；失败向上回退；
+  - 推理阶段失败：`runInference()` 捕获 `whisper_full` 失败，`fallbackToNextBackend()`
+    后重试同一窗口；`initialize()` 失败同理由 init 链回退；
+  - 错误文本保留最近核心错误（截断 512 B），最终失败通过 `getLastError()` 暴露，
+    不静默转空成功；
+  - 运行描述来自 `deviceDescription()`：`Hexagon NPU: HTP0 (Hexagon) + CPU` /
+    `Vulkan GPU: Adreno (TM) 730 + CPU`；日志 `Whisper acceleration requested=... resolved=...`。
+- 测试开关：`HEARTH_WHISPER_ACCELERATION`（进程环境）或
+  `debug.hearth.whisper_acceleration` 属性，值 `auto` / `force-npu` / `force-vulkan` /
+  `force-cpu`（`npu|hexagon|force-npu|force-hexagon` 等价）。已验证 `force-vulkan`
+  覆盖 `auto`、`force-npu` 覆盖显式 `vulkan` 配置；用完将属性置空。
+- Kotlin/UI：
+  - `WhisperAcceleration` 增加 `AUTO`、`NPU`；`SttTypes` 默认 `AUTO`；
+  - `CaptionEngineController`：`cpu`（默认设置项）映射到 `AUTO`，`vulkan` 映射
+    `VULKAN`；`engineLabel` 运行含 `Hexagon NPU` → `· NPU`，Vulkan → `· Vulkan`；
+  - `SpeechAccelerationStore.choices(WHISPER)` 保持 `cpu/vulkan`（不改设置页选项）；
+    NPU 通过 AUTO 自动启用；
+  - Benchmark：`LocalBenchmarkRunner` 支持 `vulkan` / `npu` / `auto`；
+    `BenchmarkExecutionMetadata` 识别 `hexagon npu: htp` 前缀 → `"npu"`；
+    `BenchmarkResultsTable` GPU 过滤包含 `"npu"`；测试
+    `BenchmarkExecutionMetadataTest`、`WhisperAccelerationTest` 覆盖。
+
+## 4. 构建、打包与复现
+
+脚本：`scripts/whisper/hexagon/{build-runtime.sh,stage-runtime.py,README.md,patches/}`。
+
+- 固定工具链：NDK `27.0.12077973`（`ANDROID_PLATFORM=android-28`、
+  `ANDROID_STL=c++_shared`、`ANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON`）、Hexagon SDK
+  `6.7.0.0` / Tools `21.0.04`（rootfs 来自
+  `ghcr.io/snapdragon-toolchain/arm64-android:v0.8`，amd64 manifest pin 在
+  `stage-runtime.py` / README）。
+- 构建（rootfs 用 bwrap 绑定，无需 Docker/root）：
+
+```bash
+HEARTH_HEXAGON_ROOT=/home/cww/Downloads/npu-gguf \
+LLAMA_SRC=/home/cww/Downloads/npu-gguf/src/llama.cpp \
+HEXAGON_ROOTFS=/home/cww/Downloads/npu-gguf/rootfs \
+ANDROID_NDK_HOME=/home/cww/Android/Sdk/ndk/27.0.12077973 \
+HEARTH_HEXAGON_BUILD=.../build-hearth-hexagon-product \
+HEARTH_HEXAGON_OUT=.../out-hearth-hexagon-product \
+  bash scripts/whisper/hexagon/build-runtime.sh
+python3 scripts/whisper/hexagon/stage-runtime.py
+```
+
+- 构建目标：`htp-v69 ggml-hexagon hearth_whisper_hexagon`；CMAKE 参数包含
+  `GGML_HEXAGON=ON`、`-DPREBUILT_LIB_DIR=android_aarch64`、关闭 OpenMP/OpenCL/
+  LLAMAFILE/CURL；主工程与 DSP 子工程分离 CFLAGS（DSP 不能继承 armv8.7a+fp16 主机
+  选项）。
+- `stage-runtime.py` 校验：pinned llama.cpp revision、NDK revision、arm64 ELF / DSP
+  ELF32 `EM_QDSP6`（machine 164）、16 KiB 页对齐、`libhearth_whisper_hexagon.so` 仅导出
+  `hearth_whisper_hexagon_api_v1`、禁止 NEEDED `libvulkan.so`/`libOpenCL.so`/
+  `libcommon_jni.so`；输出 `common-jni/src/main/jniLibs/arm64-v8a/` 与
+  `common-jni/src/main/assets/licenses/whisper-hexagon/runtime-build.json`（含源文件
+  SHA-256 快照、`sourceSetSha256`、所有二进制哈希、DSP skeleton、选择/共存说明），
+  并更新 `common-jni/src/main/jniLibs/SHA256SUMS` 与许可文件（whisper.cpp LICENSE、
+  llama.cpp LICENSE、FA M1 补丁副本）。
+- **部署约束**：DSP skeleton 必须与 `libggml-hexagon.so` 同目录（`htp_lib_dir()` 先看
+  `GGML_HEXAGON_LIBHTP_DIR`，再发现模块同目录/`lib`/`../lib` 下是否存在
+  `libggml-htp-*`）；APK 以真实文件打包，不能用 `extractNativeLibs=false` 的压缩加载。
+  已验证不设环境变量时设备端自动发现同目录 skeleton。
+- `scripts/verify-release.py`：ARM64-only 与全量（4 ABI × play/foss）均通过；校验
+  APK 签名/版本/ABI/ELF/页对齐/权限、runtime-build.json 源快照与哈希、DSP ELF、
+  禁止 Vulkan/OpenCL/JNI 依赖。
+
+## 5. 模型兼容性
+
+- 直接读取 legacy whisper.cpp ggml `.bin`（与用户现有文件一致），通过 `ModelLoader`
+  / SHA-256 校验；不生成 GGUF、不写缓存。
+- 已验证：
+  - `ggml-medium-q5_0.bin`（539,212,467 B，SHA-256 `19fea4b3…3b34220f`）：
+    n_vocab 51865、audio 24L/16H/1024、text 24L/16H/1024、n_audio_ctx 1500、
+    n_text_ctx 448、np_mels 80；947 tensors；
+  - `ggml-large-v3-turbo-q5_0.bin`（574,041,195 B，SHA-256 `39422170…55ffa7e2`）：
+    n_vocab 51866、audio 32L/20H/1280、text 4L/20H/1280、n_audio_ctx 1500、n_text_ctx 448、n_mels 128（587 tensors，实测可运行）。
+- 支持 F32/F16/Q4_0/Q4_1/Q5_0/Q5_1/Q8_0 权重量化与通用 Whisper 层数
+  （tensor 数公式 `11 + 15*n_audio_layer + 24*n_text_layer`，medium=947）；
+  不支持的量化类型/形状在加载时明确报错，不静默退化。
+- 文本一致性：四 fixture 中 `jfk_trim`、`negation`、`negation_trim` 逐字一致；
+  `sample_16k` NPU 为 `years, 22,500`（CPU/POC 同为逗号），Vulkan 为
+  `years. 22,500`，均被 `device_report.py` 的允许标点变体接受；turbo 在 `jfk_trim`
+  两个后端都额外输出模型自带的 `Thank you.`（非 NPU 差异）。
+- 插件限制（与 whisper.cpp C API 的明确差距，均返回错误而非静默）：不支持 VAD、
+  `initial_prompt`/`prompt_tokens`、非 greedy 策略、grammar；`audio_ctx > n_audio_ctx`
+  拒绝；`suppress_regex` 支持为 regex 匹配（插件实现）。
+
+## 6. 流式短窗质量调查（重要）
+
+### 6.1 现象
+
+生产引擎在 streaming 下用 `chunkDurationMs=200` 会被引擎 clamp 到 4 s
+（`promote=4000 ms`、`overlap=1000 ms`、`partialMax=6000 ms`）；4 s 窗对应
+`audio_ctx = clamp(windowFrames+16, 224, 1500) = 224`（覆盖 4.48 s 音频）。
+设备日志曾观察到 NPU 流式结果出现 `some`（首段 confidence≈0.35）、
+`Others call me...`、`I've been here for over a year.`、重复段与时间戳重叠；
+Vulkan 在同一次探针中输出更干净。
+
+### 6.2 受控实验（设备 `b01b1c26` + host CPU whisper.cpp 参考）
+
+1. **同一 4 s 窗口（`head4s.wav`）扫描 `audio_ctx`**（`hexbench` 直连同一插件/DSO，
+   同 greedy / 同参数）：
+
+| audio_ctx | NPU（ms） | NPU 文本/分段 | Vulkan（ms） | Vulkan 文本/分段 | CPU 参考 |
+|---|---|---|---|---|---|
+| 224 | 451.6 | `Some call me nature.` / `Others call me...`（2 段 0-256,256-456） | 4090.1 | `Some call me nature. Others call me...`（1 段 0-700） | 同 Vulkan 文本，1 段 0-400 |
+| 512 | 634.7 | 2 段 `Some call me nature.` / `Others call me nature.` | 6243.5 | 同 NPU 文本/分段 | 同 NPU 文本/分段 |
+| 768 | 826.3 | 同 512 | 8370.7 | 同 | 同 |
+| 1500 | 1369.4 | 同 512 | 15659.5 | 同 | 同 |
+
+结论：短窗本身在三个后端都会截断（4 s 内 `Others call me...` 被截），NPU 在 224
+只是时间戳/分段更碎；`>=512` 后 NPU/Vulkan/CPU 文本和分段完全一致。
+
+2. **中段 4 s 窗口（从 `sample_16k` 切出 3–7 s、5–9 s、6–10 s，ctx224）**：
+   - `mid_3_7`：NPU、Vulkan、CPU **全部**输出
+     `Others call me Mother Nature.` / `I've been here for over a year.`
+     （同一幻觉！）；`mid_5_9`、`mid_6_10` 三者均输出
+     `I've been here for over 4.5 billion years.`。
+   - 即 `over a year` 是 Whisper 在 4 s 截断窗口下的模型行为，不是 NPU 或 FP16 引入。
+3. **短窗数值**（`HEARTH_WHISPER_HEXAGON_DUMP_LOGITS` 抓首步 logits0，与
+   CPU whisper.cpp 参考比对；排除 `-inf` 过滤 token）：
+   - ctx224：NPU vs CPU `cos=0.999974`、`relL2=0.0090`、`maxAbs=0.246`，top-1 一致
+     （`50364`），top-5 集合 5/5 一致；
+   - ctx1500：`cos=0.999986`、`relL2=0.0093`、`maxAbs=0.141`，top-1/5 一致。
+   - 结论：**FP16 数值偏差在短窗没有变大**（相对 L2 均约 0.9%），短窗行为由输入截断/
+     解码时间戳主导。POC 的 ctx1500 参考（`cos=0.999499` logits、31 token 序列一致）
+     继续有效。
+4. **whisper.cpp FA padding 假设核对**：CPU 主机 whisper.cpp 在 `flash_attn=false`
+   走精确 n_ctx 分支，`flash_attn=true` 走 `GGML_PAD(n_ctx,256)`（224→256）分支；同
+   4 s 窗口两边文本/分段相同（ctx224 均 `Some call me nature. Others call me...`），
+   logits `cos=0.999681`/`relL2=0.0456`（ctx224）与 `0.999559`/`0.1027`（ctx1500）；
+   NPU 与两者均在 0.9995+。因此 padding 不是主因；插件按精确 n_ctx 实现，数值与
+   whisper.cpp CPU 参考一致。
+5. **引擎流式几何问题**：更新 engine probe 后，在 4 s promote 下 Vulkan 结果同样出现
+   重复（`Some call me nature. Others call me... Others call me Mother Nature. ...`）
+   且 finalize 段从 `0` 重新计时（未加 `streamedBaseSamples` 偏移）；NPU 因为快
+   （10.7 s vs Vulkan 27 s）执行了更多 promote，额外暴露了中段窗口截断段
+   `I've been here for over a year.`。这属于 Hearth 既有 streaming worker 的
+   promote/finalize 时间轴与去重问题，不是 NPU 插件缺陷。
+
+### 6.3 重测：把 promote 窗口调到 8 s
+
+`engine_probe ... npu|vulkan en 8000`（chunk=8000 ms，audio_ctx≈416）：
+
+- NPU：`RESULT` 为黄金文本（4 段 0-2500 / 2500-5500 / 5500-10000 / 10000-14000，
+  标点 `years,` 变体），总 11.13 s；
+- Vulkan：`RESULT` 为黄金文本（同 4 段，标点 `years.`），总 24.97 s。
+
+### 6.4 产品策略建议
+
+- **batch/离线/文件转写**：默认 NPU（`AUTO` 首选项），质量与 CPU/Vulkan 一致、速度
+  约 8×（medium）/18×（turbo），推荐直接启用。
+- **实时字幕（streaming）**：
+  1. 推荐把 streaming promote 最小窗口从 4 s 提到 **>=8 s**（`applyStreamingGeometry`
+     或在 controller 传 `chunkDurationMs=8000`）；8 s 重测 NPU/Vulkan 均恢复黄金文本。
+     NPU 单次 4 s/8 s 推理仍 <0.6 s，延迟主要来自窗口本身而非 NPU；
+  2. 在引擎侧修复两个既有流式问题前，若产品不接受窗口调整，可将 streaming 默认
+     固定 Vulkan（保留 NPU 用于 batch），或在 UI 中以“实时字幕（稳定性）”提示；
+  3. 进一步修复点：`finalize()` 段偏移 `streamedBaseSamples`、finalize 与
+     streamedSegments 的统一去重、短窗时间戳截断到窗口；这些修复完成后 4 s 窗口也
+     可在 NPU 上使用，但质量仍受 Whisper 4 s 截断本身限制（所有后端一致）。
+
+## 7. 验证记录（本机/设备）
+
+设备：`b01b1c26`（`23013RK75C`，Android 15，arm64-v8a），截至于 2026-12-19。
+每次设备运行均通过 `timeout` + `flock /tmp/hearth-phone.lock`（锁内仅执行 adb
+客户端，避免 adb server 继承锁 fd）。
+
+### 7.1 产品引擎 batch 矩阵（`engine_probe`，NPU/Vulkan 同模型同 fixture）
+
+duration：sample_16k 14.072 s，jfk_trim 10.956 s，negation 7.371 s，negation_trim 7.358 s。
+
+| 模型 | fixture | NPU elapsed (ms) | NPU 文本 | Vulkan elapsed (ms) | Vulkan 文本 | 速度比 |
+|---|---|---:|---|---:|---|---:|
+| medium | sample_16k | 2141.3 | `Some... years, 22,500...`（标点变体） | 17123.8 | `Some... years. 22,500...`（黄金） | 8.00× |
+| medium | jfk_trim | 1912.4 | 黄金（2 段） | 16676.0 | 黄金（2 段） | 8.72× |
+| medium | negation | 1940.6 | 黄金 | 16510.3 | 黄金 | 8.51× |
+| medium | negation_trim | 1910.5 | 黄金 | 16643.0 | 黄金 | 8.71× |
+| large-v3-turbo | sample_16k | 1570.6 | 黄金标点变体（单段） | 27603.6 | 黄金（单段） | 17.58× |
+| large-v3-turbo | jfk_trim | 1554.4 | 黄金 + `Thank you.`（2 段） | 27765.5 | 黄金 + `Thank you.`（2 段） | 17.86× |
+| large-v3-turbo | negation | 1540.1 | 黄金 | 27557.1 | 黄金 | 17.89× |
+| large-v3-turbo | negation_trim | 1545.7 | 黄金 | 27614.6 | 黄金 | 17.86× |
+
+对应 RTF（elapsed/audio）：medium NPU 0.152–0.263；medium Vulkan 1.22–2.26；
+turbo NPU 0.112–0.210；turbo Vulkan 1.96–3.75。加载时间：medium NPU 4.55–4.89 s /
+Vulkan 4.68–4.83 s；turbo NPU 4.78–5.20 s / Vulkan 4.27–4.57 s。
+
+### 7.2 多窗、语言与回退
+
+- `long_64s.wav`（64.772 s = 2×(sample_16k+jfk_trim+negation_trim)）：NPU
+  `ELAPSED_MS=9812.6`，18 段，时间戳 0..65000 ms，文本完整正确（30 s 窗口 + 跨窗
+  无丢段）；`processingTimeMs=9810`。
+- `language=auto`（NPU medium sample）：`language=en`，`ELAPSED_MS=3015.4`
+  （检测额外 0.87 s），文本/分段与固定 en 一致。
+- 自动回退（当前 staged 库、当前引擎）：
+  - 工作目录仅含 `libhearth_whisper_vulkan.so`（无 hexagon 插件），`auto` →
+    `INIT_MS=4848.3`、`RUNTIME=Vulkan GPU: Adreno (TM) 730 + CPU`、
+    `ELAPSED_MS=17135.2`，黄金文本；
+  - 目录含插件和依赖但缺 `libggml-htp-v69.so`，`auto` → 日志
+    `HTP0 failed to open session ... error 0x80000406`，随后
+    `RUNTIME=Vulkan ...`、`ELAPSED_MS=17220.8`，黄金文本；
+  - 同一目录强制 `npu` → `INIT=failed INIT_MS=62.2 RUNTIME=`，
+    `ERR=ggml-hex: failed to open session (see log for details)`（显式失败，不静默）。
+- 强制开关：`setprop debug.hearth.whisper_acceleration force-vulkan` + `auto` →
+  Vulkan（17345.2 ms）；`force-npu` + 配置 `vulkan` → NPU（2158.5 ms）；随后属性
+  已清空（`getprop` 为空）。
+- 无环境变量时 HTP skeleton 自动发现：`cd D && LD_LIBRARY_PATH=.`（不设
+  `GGML_HEXAGON_LIBHTP_DIR`）→ `INIT=ok`、session URI
+  `file:////data/local/tmp/hearth-r6-npu-whisper/libggml-htp-v69.so`、NPU 2155.4 ms。
+- host 侧伪插件验证推理期回退（`/tmp/fake-whisper-plugins`，真实
+  `whisper_engine.cpp`）：NPU 插件 `whisper_full` 返回 -77 → 日志
+  `Whisper Hexagon NPU unavailable or failed (whisper_full (pass#1) failed: -77); falling back`
+  → 加载 Fake Vulkan → `RESULT` 为 Vulkan 文本；证明推理失败回退路径。
+
+### 7.3 主机测试与构建产物
+
+- `bash common-jni/src/main/cpp/speech/tests/run_speech_tests.sh`：
+  `whisper_failure_test: 183 checks PASS`、`transcribepsy_backend_test: 43 checks PASS`、
+  `transcribepsy_gpu_test: 13 checks PASS`（包含 AUTO 回退、force-Vulkan/force-NPU/
+  force-CPU、parse `auto/npu/bogus`、audio_ctx 传递、streaming reset 等）。
+- Gradle：`./gradlew test` 最终复跑 **BUILD SUCCESSFUL in 7m 30s**（此前一次
+  遇到的 `TranslatorChooserRefreshTest` Robolectric 时序 flake 单类重跑通过；
+  `WhisperAccelerationTest`、`BenchmarkExecutionMetadataTest` 通过）。
+- QA APK（arm64，`-PhearthAbis=arm64-v8a`）：
+  - play QA：128,494,347 bytes，SHA-256 `afa7d905…e3a5a6b21`；
+  - foss QA：117,725,545 bytes，SHA-256 `7c632d47…9f353bda`；
+  - `python3 scripts/verify-release.py --arm64-only` PASS；最终源码集全量
+    `verify-release.py`（4 ABI × play/foss、universal，共 10 个 QA APK）PASS。
+  - 设备安装：`adb install -r app-play-arm64-v8a-qa.apk` → `Success`；
+    `pm list packages` 显示 `com.sal7one.transiber.qa`，`versionName=0.30.5`、
+    `versionCode=123`；`am start` MainActivity 冷启 358 ms、topResumedActivity
+    正常。APK 内包含 6 个 Hexagon/GGML 库与 licenses/runtime-build.json（由
+    verify-release 校验）。
+- 说明：QA APK 的完整 UI E2E（应用内导入 539 MB 本地模型并通过界面触发转写）未由
+  adb 脚本驱动（QA 构建非 debuggable，`filesDir` 不可写；设备无网络且 app 首次启动
+  无模型）；所有引擎/NPU/回退路径已用与 APK 同一编译产物的 `engine_probe` 及
+  真实 staged 库在设备上验证。若需 UI 冒烟，需要 owner 在设备上手动导入模型或
+  在可调试构建上跑。
+
+## 8. 已知限制与风险
+
+1. **流式 4 s 窗口质量**：如 §6，NPU 在 4 s promote 下与 CPU/Vulkan 有相同的模型
+   截断/幻觉；Hearth 现有 streaming engine 的 finalize 段偏移/去重问题会让三后端在
+   4 s 模式下出现重复与错位时间戳。建议 8 s promote 或先修引擎；不要把 4 s 结果
+   当作 NPU 数值缺陷。
+2. **原生库体积**：NPU 运行时共约 3.3 MB（6 个 SO），其中 DSP skeleton 1.75 MB；
+   `libggml-htp-v69.so` 是 ELF32 DSP 文件，绝不能交给 Android linker 链接。
+3. **共存**：Vulkan DSO 静态链接 ggml 0.9.2，Hexagon 使用 ggml 1.2；二者只靠
+   `RTLD_LOCAL` + 隐藏符号 + 不同 SONAME（`libggml.so` 等仅属于 Hexagon 侧）共存；
+   不可把 Hexagon 的 `libggml*.so` 作为 Vulkan DSO 的 NEEDED，也不要 `dlclose`。
+4. **模型覆盖**：设备实测仅 medium-q5_0、large-v3-turbo-q5_0；其他量化/架构
+   （如 small/base/tiny、q5_1/q8_0）走同一通用加载/图构建逻辑，但未逐一上机。
+5. **插件 API 限制**：无 VAD/prompt/beam/grammar 支持；`initial_prompt` 会明确失败；
+   非 greedy 策略不支持；语言自动检测可用（独立首步）。
+6. **UI 默认语义**：`SpeechAccelerationStore` 仍显示 cpu/vulkan；默认 `cpu` 现在
+   映射到 `AUTO`，因此默认自动启用 NPU/Vulkan 回退；强制 CPU 只能通过测试开关或
+   配置层，若产品要求 UI 显式“CPU 强制”需后续在设置页增加 `auto/npu` 选项。
+   `engineLabel` 在运行时从 NPU 回退到 Vulkan 后仍按加载时文本显示（下一次加载
+   刷新）。
+7. **性能数据口径**：设备 elapsed 为单次 `transcribeBatch`（含 mel/图执行/CPU
+   投影，不含模型加载）；不同日/温度/后台会有波动；host CPU whisper.cpp 仅作
+   数值参考，不作为性能基线。
+
+## 9. 相关文件
+
+- 运行时：`common-jni/src/main/cpp/whisper/hexagon/{whisper_hexagon_plugin.cpp,
+  CMakeLists.txt,exports.map}`；staged libs：`common-jni/src/main/jniLibs/arm64-v8a/`。
+- 产品集成：`common-jni/src/main/cpp/whisper/{whisper_runtime.h,whisper_engine.cpp}`、
+  `common-jni/src/main/cpp/common/engine_interface.cpp`、
+  `common-jni/src/main/cpp/whisper/tests/whisper_failure_test.cpp`、
+  `scripts/whisper/hexagon/*`、`scripts/verify-release.py`。
+- Kotlin：`common-jni/.../engine/whisper/WhisperEngine.kt`、`model/SttTypes.kt`、
+  `app/.../caption/{CaptionEngineController.kt,...}`、
+  `app/.../benchmark/{LocalBenchmarkRunner.kt,BenchmarkExecutionMetadata.kt,BenchmarkResultsTable.kt}`。
+- 记录：`docs/npu-gguf/poc/REPORT.md`（POC 基准/数值/31-token 一致性）、
+  `docs/npu-gguf/REPORT.md`（工具链/设备探索记录）。

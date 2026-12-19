@@ -750,7 +750,7 @@ class CaptionEngineController(
             translateToEnglish = activeRoute.sttToEnglish,
             whisperAcceleration = if (isWhisper && SpeechAccelerationStore.current(context, CaptionEngineChoice.WHISPER) == "vulkan")
                 com.sal7one.common_jni.engine.whisper.WhisperAcceleration.VULKAN
-            else com.sal7one.common_jni.engine.whisper.WhisperAcceleration.CPU,
+            else com.sal7one.common_jni.engine.whisper.WhisperAcceleration.AUTO,
         )
 
         val created: SttEngine = if (isWhisper) WhisperEngine() else VoskEngine()
@@ -763,7 +763,13 @@ class CaptionEngineController(
         CaptionDiagnostics.record(context, "${model.name}: $executionInfo")
         _state.value = _state.value.copy(
             modelName = model.name,
-            engineLabel = created.engineType.displayName + if (isWhisper && sttConfig.whisperAcceleration.id == "vulkan") " · Vulkan" else "",
+            engineLabel = created.engineType.displayName + when {
+                !isWhisper -> ""
+                executionInfo.contains("Hexagon NPU", ignoreCase = true) -> " · NPU"
+                executionInfo.startsWith("Vulkan", ignoreCase = true) ||
+                    sttConfig.whisperAcceleration == com.sal7one.common_jni.engine.whisper.WhisperAcceleration.VULKAN -> " · Vulkan"
+                else -> ""
+            },
             availableModels = candidates.map { ModelOption(it.id, it.name) },
         )
         LoadedCaptionEngine(legacy = created)

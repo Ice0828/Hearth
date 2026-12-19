@@ -33,6 +33,8 @@ internal object BenchmarkExecutionMetadata {
             ?.let { return it.groupValues[1] }
         if (info.startsWith("audar flash · bf16 encoder: cpu · qwen3-asr decoder: cpu ·") ||
             info.startsWith("owsm v4 base · frontend: cpu · encoder: cpu · decoder: cpu ·")) return "cpu"
+        // The Hexagon runtime only publishes this after the NPU model graph loaded.
+        if (info.startsWith("hexagon npu: htp")) return "npu"
         // Whisper's current `Vulkan GPU: … + CPU` describes a probe before model load.
         // Keep its actual placement unknown until native model/compute evidence is exposed.
         return null
