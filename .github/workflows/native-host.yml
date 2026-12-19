@@ -2,7 +2,8 @@ name: Native host checks
 on:
   workflow_dispatch:
   push:
-    branches: [main, 'codex/**']
+    # Personal fork: `personal` is the working branch, `main` is the fork default.
+    branches: [main, personal]
     paths:
       - '.github/workflows/native-host.yml'
       - 'common-jni/src/main/cpp/**'

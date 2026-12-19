@@ -49,6 +49,31 @@ internal data class SpeechTuning(val maxUtteranceMs: Int, val silenceMs: Int) {
     }
 }
 
+/**
+ * Pending-audio backlog for one local speech session: 16 s at 16 kHz capture rate.
+ *
+ * Both ends of the pipeline use this figure. The capture queue in
+ * LiveSpeechProcessor drops its oldest frames when an offline decode falls
+ * behind; the packaged TranscribePsy / transcribe.cpp utterance runtimes use
+ * the same bound for their own completed-utterance decode queue
+ * (`kUtteranceBacklogSamples` in async_decode_queue.h — the config ABI has no
+ * field to carry it, so change both together). The previous fixed 48000-sample
+ * (3 s) ceiling sat below one default 4 s window and made "cannot keep up" fire
+ * on a default install. 16 s always holds one maximum 15 s utterance plus a
+ * default window of headroom, and bounds lag at roughly 16 s of audio plus the
+ * in-flight decode instead of failing the session.
+ */
+internal const val SPEECH_BACKLOG_MS = 16_000
+
+/**
+ * Capture-queue budget for one local speech session, derived from the utterance
+ * window. 16 samples per millisecond is the 16 kHz capture rate. A shorter
+ * window does not shrink the queue below the backlog; a longer one must still
+ * fit a whole utterance.
+ */
+internal fun speechQueueBudgetSamples(maxUtteranceMs: Int): Int =
+    maxOf(SPEECH_BACKLOG_MS, maxUtteranceMs) * 16
+
 /** Stored per model profile; absent means the engine defaults (STANDARD). */
 internal object SpeechTuningStore {
     private val Context.dataStore by preferencesDataStore(name = "speech_window_tuning")

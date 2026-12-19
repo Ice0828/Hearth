@@ -11,7 +11,10 @@ data class TranslationTiming(val preparationMs: Long, val queueMs: Long, val inf
     val totalMs: Long get() = preparationMs + queueMs + inferenceMs
 }
 
-/** Bounded, final-only second stage. It never blocks ASR, guesses a missing language, or publishes stale work. */
+/**
+ * Bounded, final-only second stage. It never blocks ASR, guesses a missing language, or publishes stale work.
+ * An auto-source provider may detect the missing language itself; local routes still require an explicit source.
+ */
 class CaptionTranslationBridge(
     scope: CoroutineScope,
     private val target: String,
@@ -59,13 +62,16 @@ class CaptionTranslationBridge(
                 try {
                     check(clock() - maxOf(request.at, preparedAt) < maxAgeMs) { "Translation queue is behind; this line stays CC only" }
                     val source = TranslationSourceEvidence.resolve(request.source, request.text, to, directions)
-                    check(source != null) {
+                    check(source != null || active.supportsAutoSource) {
                         "Source language is unknown or mixed. Choose the spoken language to enable local translation; CC continues"
                     }
                     if (source == to) { publish(request) { notice(null) }; continue }
                     if (closed.get() || !isActive) break
-                    val direction = TranslationDirection(source, to)
-                    check(direction in directions) { "${active.id} does not support $source → $to; CC continues" }
+                    val direction = source?.let {
+                        TranslationDirection(it, to).also { direction ->
+                            check(direction in directions) { "${active.id} does not support $it → $to; CC continues" }
+                        }
+                    }
                     if (!isCurrent(request)) continue
                     if (active.id.startsWith("ct2-jisr-")) {
                         check(!TranslationSourceEvidence.outsideJisrScripts(request.text)) {
@@ -73,12 +79,13 @@ class CaptionTranslationBridge(
                         }
                     }
                     val startedAt = clock()
-                    val cached = synchronized(lock) {
+                    val cached = if (source != null) synchronized(lock) {
                         if (closed.get() || request.generation != generation) null else recent?.lookup(request.text, source)
-                    }
+                    } else null
                     if (!isCurrent(request)) continue
-                    if (cached == null) publish(request) { progress("Translating ${source} → $to · CC continues") }
-                    val text = cached ?: active.translate(request.text, direction)
+                    if (cached == null) publish(request) { progress("Translating ${source ?: "auto"} → $to · CC continues") }
+                    val text = cached ?: if (direction == null) active.translateAuto(request.text, to)
+                        else active.translate(request.text, direction)
                     check(text.isNotBlank()) { "${active.id} returned empty translation" }
                     check(clock() - maxOf(request.at, preparedAt) < maxAgeMs) { "Translation arrived too late; this line stays CC only" }
                     if (isActive) publish(request) {
@@ -87,7 +94,7 @@ class CaptionTranslationBridge(
                             queueMs = (startedAt - maxOf(request.at, preparedAt)).coerceAtLeast(0),
                             inferenceMs = (clock() - startedAt).coerceAtLeast(0),
                         )
-                        if (cached == null) recent?.remember(request.text, source, text)
+                        if (cached == null && source != null) recent?.remember(request.text, source, text)
                         result(request.id, text, stages)
                         notice(null)
                         completed = true

@@ -10,6 +10,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 import java.util.concurrent.Executors
@@ -84,11 +85,14 @@ class ArticleReader(private val engine: SpeechEngine) : AutoCloseable {
                 }
                 for (event in events) emit(event)
             } finally {
+                val collectorCancelled = !currentCoroutineContext().isActive
                 cancellation.cancel()
                 // close() leaves pending senders suspended; cancel() discards buffered events and wakes them.
                 events.cancel(CancellationException("Article collection finished"))
                 if (reserved) {
-                    if (!taskDone.isCompleted) engine.cancel()
+                    // A worker that observes the token may finish before this finally block runs.
+                    // Cancellation still has to reach the engine so native inference is stopped.
+                    if (collectorCancelled || !taskDone.isCompleted) engine.cancel()
                     // A replacement cannot reset the session while its predecessor still owns native inference.
                     withContext(NonCancellable) { taskDone.await() }
                     synchronized(lock) {

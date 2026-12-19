@@ -47,6 +47,25 @@ class SpeechTuningTest {
         assertNull(SpeechTuning.fromPreferences(written, "phonon-2"))
     }
 
+    /**
+     * The capture queue is sized from the 16 s backlog and never below one utterance
+     * window. The old fixed 3 s ceiling was the broken case: it sat below the default
+     * 4 s window, so the queue overflowed even when the backend kept up.
+     */
+    @Test fun queueBudgetCoversTheBacklogAndTheUtteranceWindow() {
+        // The backlog floor applies to every preset, including the eager 1200 ms one.
+        assertEquals(256_000, speechQueueBudgetSamples(4000))
+        assertEquals(256_000, speechQueueBudgetSamples(1200))
+        assertEquals(256_000, speechQueueBudgetSamples(3000))
+        // A window larger than the backlog still fits in the capture queue.
+        assertEquals(256_000, speechQueueBudgetSamples(15000))
+        assertEquals(SPEECH_BACKLOG_MS * 16, 256_000)
+        SpeechTuning.PRESETS.forEach { preset ->
+            assertTrue("${preset.maxUtteranceMs} ms window needs more than the backlog",
+                speechQueueBudgetSamples(preset.maxUtteranceMs) >= preset.maxUtteranceMs * 16)
+        }
+    }
+
     @Test fun corruptOrOutOfRangeStoredValuesFallBackToDefault() {
         val corrupt = prefs("phonon-2.window" to 4005, "phonon-2.silence" to 600)
         assertNull(SpeechTuning.fromPreferences(corrupt, "phonon-2"))

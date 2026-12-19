@@ -1,0 +1,61 @@
+name: Publish existing APK
+
+# Re-publish an already verified build without rebuilding. This is the recovery
+# path when the build job succeeded but the release step failed.
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'Actions run ID that owns the hearth-play-arm64-qa artifact'
+        required: true
+        type: string
+      release_tag:
+        description: 'Release tag to create or update'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: hearth-play-arm64-qa
+          path: apk
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          set -euo pipefail
+          apk=apk/app-play-arm64-v8a-qa.apk
+          test -f "$apk"
+          target=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" --jq .head_sha)
+          sha=$(sha256sum "$apk" | cut -d' ' -f1)
+          asset="Hearth-${TAG}-arm64-qa.apk"
+          cp "$apk" "$asset"
+          notes="Personal fork build of ${target}.
+
+          Debug-signed QA artifact for the owner's own device. Not a signed release.
+          arm64-v8a, play flavor only.
+
+          APK SHA-256: ${sha}"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$asset" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" "$asset" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "Hearth $TAG (fork, arm64)" \
+              --notes "$notes" \
+              --target "$target"
+          fi

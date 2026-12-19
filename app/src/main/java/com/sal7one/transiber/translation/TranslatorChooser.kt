@@ -210,7 +210,7 @@ internal fun TranslatorChooser(
                 Column(Modifier.selectableGroup()) {
                     TextTranslationProvider.entries.forEach { provider ->
                         val capabilities = remember(revision, provider) { ConversationTranslationSettings.capabilities(context, provider) }
-                        val ready = capabilities != null && (provider == TextTranslationProvider.LIBRETRANSLATE || ConversationTranslationSettings.hasKey(context, provider))
+                        val ready = capabilities != null && (provider.keyless || provider == TextTranslationProvider.LIBRETRANSLATE || ConversationTranslationSettings.hasKey(context, provider))
                         if (ready && !pairVisible(providerId == provider.id, checkNotNull(capabilities)::supports)) return@forEach
                         TranslatorRow(provider.label,
                             if (ready) uiText(UiR.string.ui_connection_saved_1_s_source_2_s_target_languages_f7ddd, capabilities!!.sourceLanguages.size, capabilities.targetLanguages.size) + pair(capabilities::supports)

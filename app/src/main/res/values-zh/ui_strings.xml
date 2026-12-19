@@ -412,6 +412,8 @@
     <string name="ui_microsoft_azure_translator_the_official_microsoft_translation_api_b8ead" formatted="false">"Microsoft Azure Translator（微软官方翻译 API）。填写资源密钥，必要时填写区域。"</string>
     <string name="ui_deepl_api_free_or_pro_key_use_api_free_deepl_com_v2_for_free_or_a_62829" formatted="false">"使用 DeepL API Free 或 Pro 密钥。Free 地址为 api-free.deepl.com/v2，Pro 为 api.deepl.com/v2。"</string>
     <string name="ui_open_source_libretranslate_choose_your_own_https_server_a_key_is_1b625" formatted="false">"开源 LibreTranslate。选择自己的 HTTPS 服务器；仅当服务器允许时可省略密钥。libretranslate.com 要求密钥。"</string>
+    <string name="ui_free_google_translate_needs_no_api_key_and_uses_an_undocumented_public_endpoint_3c1a7" formatted="false">"免费 Google 翻译。无需 API 密钥，无需设置；使用未公开的公共接口，Google 可能随时更改或停用。"</string>
+    <string name="ui_free_microsoft_translator_needs_no_api_key_and_uses_an_undocumented_public_endpoint_8d4f2" formatted="false">"免费 Microsoft 翻译。无需 API 密钥，无需设置；使用未公开的公共接口，Microsoft 可能随时更改或停用。"</string>
     <string name="ui_finalized_text_is_sent_to_this_provider_audio_is_handled_separate_d490d" formatted="false">"最终文本发送给此服务商。音频由所选语音模型单独处理。可能产生费用或受额度限制。"</string>
     <string name="ui_api_base_url_https_43d49" formatted="false">"API 根地址 · HTTPS"</string>
     <string name="ui_resource_region_blank_for_global_64f7b" formatted="false">"资源区域 · 全球资源留空"</string>

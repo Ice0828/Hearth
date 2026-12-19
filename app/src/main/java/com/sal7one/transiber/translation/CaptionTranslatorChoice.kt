@@ -31,7 +31,7 @@ internal fun captionCloudTranslatorReady(config: CaptionOverlayConfig): Boolean 
         val provider = ConversationTranslationSettings.provider(config.textTranslationProviderId)
         ByokPolicy.FEATURE_BYOK && provider != null &&
             ConversationTranslationSettings.capabilities(context, provider) != null &&
-            (provider == TextTranslationProvider.LIBRETRANSLATE || ConversationTranslationSettings.hasKey(context, provider))
+            (provider.keyless || provider == TextTranslationProvider.LIBRETRANSLATE || ConversationTranslationSettings.hasKey(context, provider))
     }
 }
 

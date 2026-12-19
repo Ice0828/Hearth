@@ -1,0 +1,97 @@
+name: Upstream release watch
+
+# Personal fork maintenance. Sal7one/Hearth is the upstream; this fork carries the
+# owner's own changes (Cohere Transcribe 2 nano, keyless translation providers).
+#
+# This workflow only *reports*. Merging upstream stays a manual decision by choice:
+# it never merges, never rebases and never builds. When it sees a release the fork
+# has not reported yet, it opens one issue and records the tag so the next run is
+# quiet until something newer appears.
+on:
+  schedule:
+    # Daily at 04:23 UTC. Upstream ships a few times a month; this is a reminder,
+    # not a build trigger.
+    - cron: '23 4 * * *'
+  workflow_dispatch:
+    inputs:
+      include_prereleases:
+        description: 'Also consider upstream pre-releases (rc tags)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  issues: write
+
+# Two runs must not race to open the same issue or push the same marker commit.
+concurrency:
+  group: upstream-release-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # The marker commit is pushed from this job, so it needs the token.
+          persist-credentials: true
+
+      - name: Compare upstream against the last release reported
+        id: compare
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          marker=.github/upstream-release.txt
+          seen=$(cat "$marker" 2>/dev/null || true)
+          if [ "${{ inputs.include_prereleases }}" = "true" ]; then
+            latest=$(gh api repos/Sal7one/Hearth/releases --jq '.[0].tag_name' 2>/dev/null || true)
+          else
+            latest=$(gh api repos/Sal7one/Hearth/releases/latest --jq '.tag_name' 2>/dev/null || true)
+          fi
+          echo "seen=${seen:-none}" >> "$GITHUB_OUTPUT"
+          echo "latest=${latest:-none}" >> "$GITHUB_OUTPUT"
+          # An empty `latest` means the API call failed or upstream has no release;
+          # never treat that as "newer than what we recorded".
+          if [ -n "$latest" ] && [ "$latest" != "$seen" ]; then
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'changed=false' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Report the new release
+        if: steps.compare.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.compare.outputs.latest }}
+          SEEN: ${{ steps.compare.outputs.seen }}
+        run: |
+          set -euo pipefail
+          url="https://github.com/Sal7one/Hearth/releases/tag/$TAG"
+          title="Upstream $TAG is available"
+          existing=$(gh issue list --state open --search "in:title \"$title\"" --json number --jq 'length')
+          if [ "$existing" = "0" ]; then
+            gh issue create \
+              --title "$title" \
+              --body-file - <<EOF
+          Upstream Sal7one/Hearth published [$TAG]($url).
+
+          This fork has not reported that release yet (last reported: \`$SEEN\`).
+
+          Merging is manual by design — this workflow does not merge or build.
+          To take it: fetch upstream, merge into your working branch, resolve
+          conflicts, then run the Android arm64 build workflow.
+
+          Before shipping an APK, rebuild the native speech runtime if the merge
+          touched \`common-jni/src/main/cpp\` or the transcribe.cpp pin, and run
+          \`python3 scripts/verify-release.py --abis arm64-v8a --flavors play\`.
+          EOF
+          fi
+          echo "$TAG" > .github/upstream-release.txt
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add .github/upstream-release.txt
+          git commit -m "Record upstream release $TAG"
+          git push

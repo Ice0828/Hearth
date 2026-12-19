@@ -27,7 +27,10 @@ class ExpansionFixtureTest(unittest.TestCase):
                      'common-jni/src/main/cpp/speech/backend_abi.h',
                      'common-jni/src/main/cpp/common/audio_gate.h',
                      'scripts/speech/build-expansion-runtimes.sh', 'scripts/speech/expansion/adapter.cmake',
-                     'scripts/speech/transcribe-cpp.cmake'):
+                     'scripts/speech/transcribe-cpp.cmake',
+                     'scripts/speech/patches/ggml-vulkan-bda-guard.patch',
+                     'scripts/speech/patches/ggml-vulkan-vk11-spike.patch',
+                     'scripts/speech/patches/ggml-vulkan-vk11-spike-shaders.patch'):
             self.assertIn(path, snapshot)
         self.assertFalse(any('tests/fixtures/' in path for path in snapshot))
 

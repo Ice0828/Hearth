@@ -124,7 +124,7 @@ internal object ConversationTranslationSettings {
                 val values = pairs.getJSONArray(code); (0 until values.length()).map { values.getString(it) }.toSet()
             })
         } catch (_: Exception) { null } // Corrupt cache requires explicit refresh; never invent capabilities.
-    }
+    } ?: if (provider.keyless) CloudTranslationProtocol.builtInLanguages(provider) else null
     private fun serialize(languages: CloudTranslationLanguages): String {
         val pairs = JSONObject(); languages.targetsBySource.forEach { (from, to) -> pairs.put(from, JSONArray(to.toList())) }
         val json = JSONObject().put("sources", JSONObject(languages.sourceCodes)).put("targets", JSONObject(languages.targetCodes)).put("pairs", pairs)

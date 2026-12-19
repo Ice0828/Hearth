@@ -8,6 +8,22 @@
 - Fix shared C++ audio buffers, job cleanup on exceptions and JNI array handling. Include eight importable model presets and individual Play and FOSS QA APKs for all supported architectures.
 - [Release and downloads](https://github.com/Sal7one/Hearth/releases/tag/v0.30.5-rc.4) · [Setup and known limitations](docs/releases/0.30.5-rc.4.md)
 
+## Unreleased — personal fork
+
+- Keep live captions alive when offline speech decode lags: TranscribePsy and the
+  transcribe.cpp utterance families decode on a bounded 16 s worker queue, report
+  backlog/drops/errors through `hearth_speech_backlog_stats_v1`, and the capture queue
+  drops oldest frames instead of failing the session. Voxtral, Whisper and synchronous
+  lanes are unchanged.
+- Add free Google Translate and Microsoft Translator connections that need no API key
+  and no setup. Both use undocumented public endpoints, so they carry no stability
+  guarantee and may change or be blocked without notice. See
+  [the connection table](docs/conversation-cloud-translation.md).
+- Narrow this fork to Android arm64 in the `play` flavor. Replace upstream's full-matrix
+  Android, desktop and ABI-smoke workflows with an arm64 build workflow, a daily upstream
+  release watcher that reports but never merges, and the native host checks. See
+  [fork maintenance](docs/fork-maintenance.md).
+
 ## Desktop 1.0.8 — 2026-11-16 · First Windows build
 
 - Publish the first Windows x64 installer. It captions what the PC plays through WASAPI process loopback, leaving Hearth's own voice out, or a microphone, and offers 76 of the 77 catalogue models: every local engine except Chatterbox, whose English output is wrong on Windows. [Release](https://github.com/Sal7one/Hearth/releases/tag/desktop-v1.0.8).

@@ -16,6 +16,17 @@ if ! git -C "$SOURCE" cat-file -e "$PIN^{commit}"; then git -C "$SOURCE" fetch -
 git -C "$SOURCE" checkout --detach "$PIN"
 test "$(git -C "$SOURCE" rev-parse HEAD)" = "$PIN"
 test -z "$(git -C "$SOURCE" status --porcelain --untracked-files=no)"
+# The Vulkan shader patch applies to files compiled directly from the pinned
+# checkout. Keep that checkout clean at rest for staging/verification checks by
+# restoring it after the build (including on failure).
+SHADERS_PATCHED=0
+restore_shaders() {
+  if [ "$SHADERS_PATCHED" = 1 ]; then
+    git -C "$SOURCE" checkout -- ggml/src/ggml-vulkan/vulkan-shaders
+    SHADERS_PATCHED=0
+  fi
+}
+trap restore_shaders EXIT
 OUTPUT="$WORK/$PLATFORM-$COMPUTE"
 mkdir -p "$WORK/project" "$OUTPUT/lib"
 cp "$REPO/scripts/speech/transcribe-cpp.cmake" "$WORK/project/CMakeLists.txt"
@@ -37,11 +48,14 @@ if [ "$COMPUTE" = vulkan ]; then
   FLAGS+=(-DVulkan_INCLUDE_DIR="$DEPS/Vulkan-Headers/include" -DVulkan_GLSLC_EXECUTABLE="$GLSLC"
     -DHEARTH_SPIRV_HEADERS="$DEPS/SPIRV-Headers/include"
     -DSPIRV-Headers_DIR="$DEPS/vulkan-deps/share/cmake/SPIRV-Headers")
+  git -C "$SOURCE" apply "$REPO/scripts/speech/patches/ggml-vulkan-vk11-spike-shaders.patch"
+  SHADERS_PATCHED=1
 fi
 cmake -S "$WORK/project" -B "$OUTPUT/cmake" "${FLAGS[@]}"
 TARGET=hearth_transcribe_cpp
 if [ "$COMPUTE" != cpu ]; then TARGET="${TARGET}_$COMPUTE"; fi
 cmake --build "$OUTPUT/cmake" --target "$TARGET" -j "${HEARTH_BUILD_JOBS:-4}"
+restore_shaders
 if [ "$PLATFORM" = android ]; then
   case "$(uname -s)" in Darwin) HOST=darwin-x86_64;; Linux) HOST=linux-x86_64;; *) exit 2;; esac
   LIB="$(find "$OUTPUT/cmake" -name "lib$TARGET.so" -type f | head -1)"
