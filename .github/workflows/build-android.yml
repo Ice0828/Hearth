@@ -6,9 +6,16 @@ name: Android arm64 build
 # Scope is deliberately narrow: `play` flavor only (it is the one with network
 # permissions, which the keyless translation providers need) and arm64-v8a only.
 # Upstream's full-matrix Android workflow was removed for this reason.
+#
+# Releases are cut from CI. The reliable trigger is a `v*` tag push: it builds
+# the tagged commit and attaches the APK to a GitHub Release for that tag.
+# `workflow_dispatch` is kept for the day Actions can dispatch on this fork
+# again (it currently answers 422, "Actions has been disabled for this
+# repository"); it only publishes when `release_tag` is given.
 on:
   push:
     branches: [personal]
+    tags: ['v*']
   workflow_dispatch:
     inputs:
       release_tag:
@@ -19,9 +26,14 @@ on:
 permissions:
   contents: read
 
-# A push while a dispatch build is running would produce two APKs from two trees.
+# Repeated builds of the same ref cancel each other, so a push while a dispatch
+# (or an older push of the same ref) is running still produces one APK from one
+# tree. The group includes the ref, so a tag build is isolated: a later push to
+# `personal` cancels only branch builds and never a release build that is
+# publishing. On a tag push `github.ref` is `refs/tags/v...`; on a branch push it
+# is `refs/heads/personal`.
 concurrency:
-  group: android-arm64-build
+  group: android-arm64-build-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -89,7 +101,8 @@ jobs:
       - name: Upload the QA APK
         # Always uploaded, even when verification below fails, so a broken tree
         # still leaves the owner something to inspect. It is an artifact, not a
-        # published release; only the tagged dispatch below publishes.
+        # published release; only a `v*` tag push (or a dispatch naming a tag)
+        # publishes.
         #
         # Named explicitly rather than globbed: with one ABI selected Gradle
         # still writes a universal APK that is a byte-identical duplicate, and
@@ -107,7 +120,11 @@ jobs:
 
   publish:
     needs: build
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag != '' }}
+    # Two publish paths: the `v*` tag push (the reliable one) and a dispatch that
+    # named a release_tag. A plain push to `personal` builds an artifact only.
+    if: >-
+      ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
+      || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # The only job that writes. The build job runs a full Gradle build and stays
@@ -127,13 +144,28 @@ jobs:
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.release_tag }}
+          EVENT_NAME: ${{ github.event_name }}
+          PUSH_TAG: ${{ github.ref_name }}
+          DISPATCH_TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
+          if [ "${EVENT_NAME}" = "push" ]; then
+            TAG="${PUSH_TAG}"
+          else
+            TAG="${DISPATCH_TAG}"
+          fi
+          test -n "${TAG}"
           apk=apk/app-play-arm64-v8a-qa.apk
           test -f "$apk"
-          gh release create "$TAG" "$apk" \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "Hearth $TAG (fork, arm64)" \
-            --notes-file RELEASE_NOTES.md \
-            --target "${{ github.sha }}"
+          # Idempotent: re-running the tag's workflow must replace the asset, not
+          # fail on the release that the first run created. On a tag push the tag
+          # already exists, so `gh release create` must not pass `--target`.
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$apk" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" "$apk" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "Hearth $TAG (fork, arm64)" \
+              --notes-file RELEASE_NOTES.md
+          fi
+          echo "Release URL: $(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url --jq .url)"
