@@ -21,9 +21,10 @@
     "common-jni/src/main/cpp/speech/expansion/transcribe_cpp_backend.cpp": "3fe922beeef88a99b1b79d397f337e0b085ee79ef5b87831604f8a2c317664a1",
     "common-jni/src/main/cpp/speech/expansion/versions.h": "5fec057047969cd2073583abb576510fc17119f0d4f657a0cb289a702933506a",
     "common-jni/src/main/cpp/speech/utterance_segmenter.h": "c7f9985392fc7a1ad7d59925ac69aa0b5832d3d2e65ec4cff87d47620b7bbdd3",
-    "scripts/speech/build-expansion-runtimes.sh": "0d6cad2cbb320aa8dbf773fdbd0223e5a39b10e16e53e18d69e3e33c29e488d2",
+    "scripts/speech/build-expansion-runtimes.sh": "a1f6ba0f0df60bee8a15b6bdedbc8d2fe46234b5fe6de7bdaad161e7565ebb32",
     "scripts/speech/expansion/adapter.cmake": "72fb164b4b9bcf877373df7616fb6626d81b31ed89f79c286f600c7711424f67",
-    "scripts/speech/expansion-runtime-sources.py": "4cc7b4db10efa43f98fae586fd62761ab9c831e8732f59eff2450affeae9a945",
+    "scripts/speech/expansion/npu-project.cmake": "a6a6ae457cfd65ab50806cc1a3562b7e916ae0fbbb397f26051631950792a8bf",
+    "scripts/speech/expansion-runtime-sources.py": "f9d2bf59db91efd163d4cf9a4b90df626bb1a833a36d461dd9be17b5a6b3bdcc",
     "scripts/speech/patches/ggml-1.2.0-transcribe-compat.patch": "fec8ed38d5f573f87e761331dcea361e02782f8d79bce7cfc9c039277b07f066",
     "scripts/speech/patches/ggml-vulkan-bda-guard.patch": "27453e06ee243e7c603a916b9cad1d4580935eca3b43da60b9e33fadc1f139b4",
     "scripts/speech/patches/ggml-vulkan-vk11-spike-shaders.patch": "cb41f1341b6c01416e09075c11fe5510ca4e1dfcb51a61afc75664f2a849dce8",
@@ -31,7 +32,7 @@
     "scripts/speech/patches/transcribe-cohere-v2-profile.patch": "3e458d7b8859b860cca812a360efab2be1569fc6cdba9b67b5c1b1a9bd9a8f11",
     "scripts/speech/prepare-ggml-1.2.0.py": "7e7159d935f4da25d792530e427f0f7ebb111e57e4266aa6b447339614107012",
     "scripts/speech/stage-expansion-runtimes.py": "2dc3ee55b1a69e5de696d52ed219db297c0a4078247a00d1a1397f9248963694",
-    "scripts/speech/transcribe-cpp.cmake": "cf26098e49efb2e1751e75f6775dcb0a075e18a4a32e6b7aa94e52a6a2111f36"
+    "scripts/speech/transcribe-cpp.cmake": "0e7f9185a3296203e640d3005d87c065288c7e22f3829f44381e443d54c7d825"
   },
   "artifacts": [
     {
@@ -49,7 +50,7 @@
         "libc.so"
       ],
       "minPageAlignment": 16384,
-      "sourceSetSha256": "1f1a5aa721b222dbd80c110d8e61c3b1933f1eaa65a512a58b3ed23e8632a7aa",
+      "sourceSetSha256": "4129183e85fa2302e3d8df825218512fb6cd74d5cdf24b872f22f92f41fe8b52",
       "ggmlRevision": "2ca32666e16586ff4e8008b8c92f2e534b8e4f51"
     },
     {
@@ -68,7 +69,7 @@
         "libc.so"
       ],
       "minPageAlignment": 16384,
-      "sourceSetSha256": "1f1a5aa721b222dbd80c110d8e61c3b1933f1eaa65a512a58b3ed23e8632a7aa",
+      "sourceSetSha256": "4129183e85fa2302e3d8df825218512fb6cd74d5cdf24b872f22f92f41fe8b52",
       "ggmlRevision": "2ca32666e16586ff4e8008b8c92f2e534b8e4f51"
     },
     {
@@ -86,7 +87,7 @@
         "libc.so"
       ],
       "minPageAlignment": 16384,
-      "sourceSetSha256": "1f1a5aa721b222dbd80c110d8e61c3b1933f1eaa65a512a58b3ed23e8632a7aa",
+      "sourceSetSha256": "4129183e85fa2302e3d8df825218512fb6cd74d5cdf24b872f22f92f41fe8b52",
       "ggmlRevision": "fe27d4cb406fb5a92b4cb9b243fdc4f4d09816ee"
     }
   ],

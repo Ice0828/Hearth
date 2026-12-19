@@ -29,7 +29,13 @@ restore_shaders() {
 trap restore_shaders EXIT
 OUTPUT="$WORK/$PLATFORM-$COMPUTE"
 mkdir -p "$WORK/project" "$OUTPUT/lib"
-cp "$REPO/scripts/speech/transcribe-cpp.cmake" "$WORK/project/CMakeLists.txt"
+if [ "$COMPUTE" = npu ]; then
+  # Expansion-only project recipe: legacy speech and GPU runtimes pin the
+  # shared top-level transcribe-cpp.cmake, so NPU settings stay here.
+  cp "$REPO/scripts/speech/expansion/npu-project.cmake" "$WORK/project/CMakeLists.txt"
+else
+  cp "$REPO/scripts/speech/transcribe-cpp.cmake" "$WORK/project/CMakeLists.txt"
+fi
 python3 "$REPO/scripts/speech/expansion-runtime-sources.py" > "$OUTPUT/build-sources.pending.json"
 USED_SOURCE="$SOURCE"
 if [ "$COMPUTE" = npu ]; then
