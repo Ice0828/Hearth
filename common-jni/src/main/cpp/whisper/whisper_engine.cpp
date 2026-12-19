@@ -14,8 +14,10 @@
 #include "utf8_utils.h"
 #include "inference_stop_signal.h"
 
+#include <array>
 #include <chrono>
 #include <condition_variable>
+#include <deque>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -187,6 +189,40 @@ namespace stt {
         int64_t voicedSamples = 0;
         int64_t promotedThroughSamples = 0;
 
+        // ---------------------------------------------------------------------
+        // VAD pause-commit streaming (enableVad + STREAMING).
+        //
+        // Instead of promoting fixed hard-cut windows, 20 ms energy frames
+        // segment speech into utterances. A natural pause (>= 400 ms below
+        // silenceThresholdDb) closes the current utterance with a 200 ms
+        // pre-roll and 200 ms trailing context; the worker decodes the complete
+        // utterance once and appends its clamped, offset segments to the
+        // session timeline. Continuous speech without a pause is kept as one
+        // conservative longer window (full-context decode past 30 s) up to the
+        // bounded pending queue, which fails visibly instead of truncating.
+        // ---------------------------------------------------------------------
+        static constexpr int kVadFrameSamples = 320; // 20 ms at 16 kHz
+        static constexpr int kVadPauseMs = 400;
+        static constexpr int kVadPreRollMs = 200;
+        static constexpr int kVadPostContextMs = 200;
+        static constexpr size_t kMaxFinalNotices = 64;
+        int vadPauseSamples = WHISPER_RATE * kVadPauseMs / 1000;
+        int vadPreRollSamples = WHISPER_RATE * kVadPreRollMs / 1000;
+        int vadPostContextSamples = WHISPER_RATE * kVadPostContextMs / 1000;
+        bool pauseCommitMode = false;
+        struct UtteranceWindow {
+            int64_t startSamples = 0;
+            int64_t endSamples = 0;
+            std::chrono::steady_clock::time_point readyAt{};
+        };
+        std::deque<UtteranceWindow> readyUtterances;
+        bool utteranceOpen = false;
+        int64_t openStartSamples = 0;
+        std::array<float, kVadFrameSamples> vadFrame{};
+        size_t vadFrameFill = 0;
+        int64_t vadProcessedSamples = 0;
+        int64_t silenceRunSamples = 0;
+
         // Chunk parameters (configurable, clamped to whisper-sane minimums)
         int chunkSamples = WHISPER_RATE * 30;  // 30 seconds default
         int overlapSamples = WHISPER_RATE;     // 1 second overlap
@@ -238,9 +274,10 @@ namespace stt {
         std::condition_variable streamCv;
         uint64_t streamRevision = 0; // streamMutex; accepted input wakes the worker
 
-        std::mutex partialMutex;             // publishedPartial + language cache
+        std::mutex partialMutex;             // publishedPartial + language cache + final notices
         std::string publishedPartial;
         std::string languageCache;
+        std::deque<std::string> finalNotices;
 
         std::chrono::steady_clock::time_point lastVoiceAt{};
         std::chrono::steady_clock::time_point lastPartialAt{};
@@ -399,6 +436,14 @@ namespace stt {
             streamedBaseSamples = 0;
             voicedSamples = 0;
             promotedThroughSamples = 0;
+            readyUtterances.clear();
+            utteranceOpen = false;
+            openStartSamples = 0;
+            vadFrame.fill(0.0f);
+            vadFrameFill = 0;
+            vadProcessedSamples = 0;
+            silenceRunSamples = 0;
+            pauseCommitMode = false;
             inferenceBuffer.clear();
             detectedLang.clear();
             initialized = false;
@@ -413,6 +458,7 @@ namespace stt {
             {
                 std::lock_guard<std::mutex> plock(partialMutex);
                 publishedPartial.clear();
+                finalNotices.clear();
                 languageCache.clear();
             }
         }
@@ -453,6 +499,13 @@ namespace stt {
                 streamedBaseSamples = 0;
                 voicedSamples = 0;
                 promotedThroughSamples = 0;
+                readyUtterances.clear();
+                utteranceOpen = false;
+                openStartSamples = 0;
+                vadFrame.fill(0.0f);
+                vadFrameFill = 0;
+                vadProcessedSamples = 0;
+                silenceRunSamples = 0;
                 totalSamples = 0;
                 silentFramesSkipped = 0;
                 lastVoiceAt = {};
@@ -470,6 +523,7 @@ namespace stt {
             {
                 std::lock_guard<std::mutex> plock(partialMutex);
                 publishedPartial.clear();
+                finalNotices.clear();
                 languageCache.clear();
             }
         }
@@ -519,10 +573,30 @@ namespace stt {
             promoteSamples = chunkSamples;
             partialMaxSamples = std::min(chunkSamples + 2 * WHISPER_RATE, WHISPER_RATE * 12);
             partialMinSamples = WHISPER_RATE;
+            if (pauseCommitMode) {
+                AudioGateConfig gate;
+                gate.rmsThresholdDb = config.silenceThresholdDb;
+                gate.zeroCrossingMax = 1.0f;
+                gate.minActiveSamples = kVadFrameSamples;
+                gate.minSilenceSamples = kVadFrameSamples;
+                gate.smoothingAlpha = 1.0f;
+                gate.attackAlpha = 1.0f;
+                gate.sampleRate = WHISPER_RATE;
+                audioGate.setConfig(gate);
+            }
             LOG_I(TAG_WHISPER,
-                  "Streaming geometry: promote=%dms overlap=%dms partialMax=%dms",
+                  "Streaming geometry: promote=%dms overlap=%dms partialMax=%dms mode=%s",
                   effectiveChunkMs, effectiveOverlapMs,
-                  (partialMaxSamples * 1000) / WHISPER_RATE);
+                  (partialMaxSamples * 1000) / WHISPER_RATE,
+                  pauseCommitMode ? "pause-commit" : "fixed-window");
+            if (pauseCommitMode) {
+                LOG_I(TAG_WHISPER,
+                      "Streaming VAD: threshold=%.1fdB pauseMs=%d preRollMs=%d postContextMs=%d maxPendingMs=%lld",
+                      config.silenceThresholdDb, kVadPauseMs, kVadPreRollMs,
+                      kVadPostContextMs,
+                      static_cast<long long>(
+                          kMaxPendingSamples * 1000 / WHISPER_RATE));
+            }
         }
 
         // ---------------------------------------------------------------------
@@ -568,6 +642,176 @@ namespace stt {
             return committed.size() - before;
         }
 
+        // 20 ms frame VAD producer. Called with streamMutex held, before
+        // totalSamples is advanced for this push. The invariant
+        // vadProcessedSamples + vadFrameFill == totalSamples holds on entry.
+        void feedPauseVadLocked(const float* data, int count,
+                                std::chrono::steady_clock::time_point now) {
+            size_t offset = 0;
+            while (offset < static_cast<size_t>(count)) {
+                const size_t need = static_cast<size_t>(kVadFrameSamples) - vadFrameFill;
+                const size_t take = std::min(need, static_cast<size_t>(count) - offset);
+                std::memcpy(vadFrame.data() + vadFrameFill, data + offset,
+                            take * sizeof(float));
+                vadFrameFill += take;
+                offset += take;
+                if (vadFrameFill < static_cast<size_t>(kVadFrameSamples)) break;
+                const int64_t frameStart = vadProcessedSamples;
+                const int64_t frameEnd = frameStart + kVadFrameSamples;
+                vadProcessedSamples = frameEnd;
+                vadFrameFill = 0;
+                const bool speech = audioGate.analyzeFloat(
+                    vadFrame.data(), static_cast<size_t>(kVadFrameSamples)).isActive;
+                if (speech) {
+                    silenceRunSamples = 0;
+                    if (!utteranceOpen) {
+                        utteranceOpen = true;
+                        int64_t desired = frameStart - vadPreRollSamples;
+                        if (desired < 0) desired = 0;
+                        if (desired < streamedBaseSamples) desired = streamedBaseSamples;
+                        openStartSamples = desired;
+                    }
+                    voicedSamples = frameEnd;
+                    lastVoiceAt = now;
+                } else {
+                    silenceRunSamples += kVadFrameSamples;
+                    if (utteranceOpen && silenceRunSamples >= vadPauseSamples) {
+                        // Keep only 200 ms after the last voiced frame, not the
+                        // whole detection silence; the next utterance's pre-roll
+                        // starts at the end of this post-context (naturally
+                        // non-overlapping for pause >= pre-roll + post-context).
+                        int64_t end = std::min<int64_t>(
+                            frameEnd, voicedSamples + vadPostContextSamples);
+                        if (end > openStartSamples) {
+                            readyUtterances.push_back({openStartSamples, end, now});
+                            const int64_t startMs =
+                                openStartSamples * 1000 / WHISPER_RATE;
+                            const int64_t endMs = end * 1000 / WHISPER_RATE;
+                            const int64_t silenceMs =
+                                silenceRunSamples * 1000 / WHISPER_RATE;
+                            LOG_I(TAG_WHISPER,
+                                  "Streaming pause detected: start=%lldms end=%lldms silence=%lldms queued=%zu",
+                                  static_cast<long long>(startMs),
+                                  static_cast<long long>(endMs),
+                                  static_cast<long long>(silenceMs),
+                                  readyUtterances.size());
+                        }
+                        utteranceOpen = false;
+                    }
+                }
+            }
+        }
+
+        // Decode one completed VAD utterance and append its clamped/offset
+        // segments to the session timeline. Caller holds ProcessingGuard and
+        // does not hold streamMutex. Both live pause commits and finalize()
+        // tail flushes enqueue their committed text for pollers.
+        bool decodeAndCommitUtterance(const UtteranceWindow& window, bool enqueueFinal) {
+            if (window.endSamples <= window.startSamples) return true;
+            const int64_t count64 = window.endSamples - window.startSamples;
+            if (count64 > std::numeric_limits<int>::max()) {
+                failInference("Streaming utterance is too long to decode");
+                return false;
+            }
+            chunkScratch.resize(static_cast<size_t>(count64));
+            {
+                std::lock_guard<std::mutex> lock(streamMutex);
+                const int64_t bufferedEnd =
+                    streamedBaseSamples + static_cast<int64_t>(buffer.size());
+                if (window.startSamples < streamedBaseSamples ||
+                    window.endSamples > bufferedEnd) {
+                    failInference("Streaming utterance window is no longer buffered");
+                    return false;
+                }
+                const size_t offset =
+                    static_cast<size_t>(window.startSamples - streamedBaseSamples);
+                for (size_t i = 0; i < static_cast<size_t>(count64); ++i) {
+                    chunkScratch[i] = buffer[offset + i];
+                }
+            }
+
+            std::vector<TranscriptSegment> captured;
+            (void)runInference(
+                chunkScratch.data(), static_cast<int>(count64),
+                /*partial=*/true, &captured,
+                /*streamingParams=*/false,
+                /*resetStreamingContext=*/true,
+                /*utteranceCommit=*/true);
+            if (!getInferenceFailure().empty()) return false;
+            if (checkCancelled()) return false;
+
+            const int64_t baseMs = window.startSamples * 1000 / WHISPER_RATE;
+            const int64_t windowMs = count64 * 1000 / WHISPER_RATE;
+            const size_t capturedCount = captured.size();
+            const size_t acceptedBefore = streamedSegments.size();
+            const size_t accepted = commitSegments(
+                streamedSegments, std::move(captured), baseMs, windowMs);
+            std::string committedText;
+            for (size_t i = acceptedBefore; i < streamedSegments.size(); ++i) {
+                if (!committedText.empty()) committedText += " ";
+                committedText += streamedSegments[i].text;
+            }
+
+            int64_t retainedTailMs = 0;
+            {
+                std::lock_guard<std::mutex> lock(streamMutex);
+                if (!getInferenceFailure().empty()) return false;
+                // Retain any audio a queued/open later window still needs.
+                int64_t keepFrom = window.endSamples;
+                if (!readyUtterances.empty()) {
+                    keepFrom = std::min(keepFrom, readyUtterances.front().startSamples);
+                }
+                if (utteranceOpen) {
+                    keepFrom = std::min(keepFrom, openStartSamples);
+                }
+                const int64_t discardTo = std::max<int64_t>(
+                    streamedBaseSamples, std::min(window.endSamples, keepFrom));
+                if (discardTo > streamedBaseSamples) {
+                    const size_t discard = static_cast<size_t>(
+                        discardTo - streamedBaseSamples);
+                    buffer.discard_front(discard);
+                    streamedBaseSamples += static_cast<int64_t>(discard);
+                }
+                if (window.endSamples > discardTo) {
+                    retainedTailMs = (window.endSamples - discardTo) * 1000 /
+                                     WHISPER_RATE;
+                }
+                promotedThroughSamples = std::max(
+                    promotedThroughSamples, window.endSamples);
+                samplesAtLastPartial = totalSamples;
+                lastPartialAt = std::chrono::steady_clock::now();
+            }
+
+            {
+                std::lock_guard<std::mutex> plock(partialMutex);
+                if (!committedText.empty() && enqueueFinal) {
+                    if (finalNotices.size() >= kMaxFinalNotices) {
+                        LOG_W(TAG_WHISPER,
+                              "Committed final queue full (%zu); dropping oldest unconsumed utterance",
+                              finalNotices.size());
+                        finalNotices.pop_front();
+                    }
+                    finalNotices.push_back(committedText);
+                }
+                publishedPartial.clear();
+            }
+
+            const auto now = std::chrono::steady_clock::now();
+            int64_t queueMs = 0;
+            if (window.readyAt.time_since_epoch().count() > 0) {
+                queueMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    now - window.readyAt).count();
+            }
+            LOG_I(TAG_WHISPER,
+                  "Streaming utterance committed: base=%lldms window=%lldms accepted=%zu/%zu queue_ms=%lldms tail=%lldms final=%d",
+                  static_cast<long long>(baseMs),
+                  static_cast<long long>(windowMs), accepted, capturedCount,
+                  static_cast<long long>(queueMs),
+                  static_cast<long long>(retainedTailMs),
+                  enqueueFinal ? 1 : 0);
+            return true;
+        }
+
         // =========================================================================
         // Background worker
         // =========================================================================
@@ -587,6 +831,122 @@ namespace stt {
                 if (workerStop.load() || lifecycle.isClosing()) break;
                 if (!initialized.load()) continue;
                 if (!getInferenceFailure().empty()) break;
+
+                if (pauseCommitMode) {
+                    UtteranceWindow readyWindow;
+                    bool hasReady = false;
+                    bool doPartial = false;
+                    bool doDrain = false;
+                    size_t partialCount = 0;
+                    {
+                        std::lock_guard<std::mutex> lock(streamMutex);
+                        if (!readyUtterances.empty()) {
+                            readyWindow = readyUtterances.front();
+                            readyUtterances.pop_front();
+                            hasReady = true;
+                        } else if (!utteranceOpen) {
+                            const size_t keep = static_cast<size_t>(
+                                vadPreRollSamples + kVadFrameSamples);
+                            if (buffer.size() > keep) {
+                                doDrain = true;
+                            }
+                        } else {
+                            const auto now = std::chrono::steady_clock::now();
+                            const size_t pending = buffer.size();
+                            const bool cadenceOk =
+                                now - lastPartialAt >=
+                                std::chrono::milliseconds(partialIntervalMs);
+                            const bool newAudio =
+                                totalSamples - samplesAtLastPartial >=
+                                static_cast<int64_t>(partialMinSamples);
+                            const int64_t openLen = std::max<int64_t>(
+                                0, vadProcessedSamples - openStartSamples);
+                            if (pending >= static_cast<size_t>(partialMinSamples) &&
+                                openLen >= static_cast<int64_t>(partialMinSamples) &&
+                                cadenceOk && newAudio) {
+                                doPartial = true;
+                                partialCount = std::min(
+                                    pending, static_cast<size_t>(partialMaxSamples));
+                            }
+                        }
+                    }
+                    if (doDrain) {
+                        std::lock_guard<std::mutex> lock(streamMutex);
+                        if (!utteranceOpen && readyUtterances.empty()) {
+                            const size_t keep = static_cast<size_t>(
+                                vadPreRollSamples + kVadFrameSamples);
+                            if (buffer.size() > keep) {
+                                const size_t drop = buffer.size() - keep;
+                                buffer.discard_front(drop);
+                                streamedBaseSamples += static_cast<int64_t>(drop);
+                                LOG_I(TAG_WHISPER,
+                                      "Streaming silence drain: %zu samples (pause VAD keep %zu samples)",
+                                      drop, keep);
+                            }
+                        }
+                        continue;
+                    }
+                    if (hasReady) {
+                        ProcessingGuard guard(this);
+                        if (!guard.acquired()) break;
+                        if (checkCancelled()) break;
+                        const bool ok = decodeAndCommitUtterance(readyWindow, true);
+                        if (!getInferenceFailure().empty()) break;
+                        if (!ok && checkCancelled()) break;
+                        continue;
+                    }
+                    if (doPartial) {
+                        size_t count = 0;
+                        size_t pendingNow = 0;
+                        int64_t tailBaseSamples = 0;
+                        {
+                            std::lock_guard<std::mutex> lock(streamMutex);
+                            if (!utteranceOpen || !readyUtterances.empty()) continue;
+                            const size_t pending = buffer.size();
+                            count = std::min(partialCount, pending);
+                            if (count == 0) continue;
+                            const size_t start = pending - count;
+                            partialScratch.resize(count);
+                            for (size_t i = 0; i < count; ++i) {
+                                partialScratch[i] = buffer[start + i];
+                            }
+                            pendingNow = pending;
+                            tailBaseSamples =
+                                streamedBaseSamples + static_cast<int64_t>(start);
+                            samplesAtLastPartial = totalSamples;
+                        }
+                        const int windowMs = static_cast<int>(
+                            static_cast<int64_t>(count) * 1000 / WHISPER_RATE);
+                        const int64_t baseMs =
+                            tailBaseSamples * 1000 / WHISPER_RATE;
+                        LOG_I(TAG_WHISPER,
+                              "Streaming partial: window=%dms base=%lldms pending=%zu samples",
+                              windowMs, static_cast<long long>(baseMs), pendingNow);
+                        ProcessingGuard guard(this);
+                        if (!guard.acquired()) break;
+                        if (checkCancelled()) break;
+                        std::vector<TranscriptSegment> captured;
+                        const std::string text = runInference(
+                            partialScratch.data(), static_cast<int>(count),
+                            /*partial=*/true, &captured,
+                            /*streamingParams=*/true,
+                            /*resetStreamingContext=*/true);
+                        if (!getInferenceFailure().empty()) break;
+                        if (checkCancelled()) break;
+                        {
+                            std::lock_guard<std::mutex> lock(streamMutex);
+                            lastPartialAt = std::chrono::steady_clock::now();
+                        }
+                        {
+                            std::lock_guard<std::mutex> plock(partialMutex);
+                            // Noise/quiet tails return no text; keep the last
+                            // meaningful preview instead of flickering empty.
+                            if (!text.empty()) publishedPartial = text;
+                        }
+                        continue;
+                    }
+                    continue;
+                }
 
                 bool doPromote = false;
                 bool doPartial = false;
@@ -762,7 +1122,8 @@ namespace stt {
             LOG_I(TAG_WHISPER, "Streaming worker stopped");
         }
 
-        whisper_full_params makeParams(bool isStreaming, bool resetStreamingContext = false) {
+        whisper_full_params makeParams(bool isStreaming, bool resetStreamingContext = false,
+                                       bool utteranceCommit = false) {
             // Use GREEDY for speed on Android
             whisper_full_params p = api->whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
             p.print_realtime = false;
@@ -810,7 +1171,18 @@ namespace stt {
             // --- STREAMING vs BATCH OPTIMIZATION ---
             p.suppress_blank = config.suppressBlank;
 
-            if (isStreaming) {
+            if (utteranceCommit) {
+                // Completed utterance decode: independent context, full
+                // output (no streaming token cap), batch-like speech threshold
+                // and temperature fallback so an utterance is never truncated
+                // into a hallucination by the live-preview budget.
+                p.no_speech_thold = config.noSpeechThreshold;
+                p.entropy_thold = 2.8f;
+                p.temperature_inc = 0.2f;
+                p.no_context = true;
+                p.token_timestamps = false;
+                p.max_tokens = 0;
+            } else if (isStreaming) {
                 // 🟢 STREAMING MODE: More permissive thresholds for smaller chunks
                 p.no_speech_thold = 0.3f;  // More permissive for streaming chunks
                 p.entropy_thold = 2.8f;
@@ -835,7 +1207,7 @@ namespace stt {
 
             p.translate = config.translateToEnglish;
             p.single_segment = false;
-            p.abort_callback = isStreaming
+            p.abort_callback = (isStreaming || utteranceCommit)
                 ? static_cast<ggml_abort_callback>([](void* userData) -> bool {
                     return static_cast<Impl*>(userData)->checkCancelled(true);
                 })
@@ -1049,11 +1421,13 @@ namespace stt {
             const float* samples, int count, bool partial,
             std::vector<TranscriptSegment>* streamedCapture = nullptr,
             bool streamingParams = false,
-            bool resetStreamingContext = false
+            bool resetStreamingContext = false,
+            bool utteranceCommit = false
         ) {
             if (!ctx || count == 0) return "";
+            const bool streamingInference = streamingParams || utteranceCommit;
 
-            if (checkCancelled(streamingParams)) {
+            if (checkCancelled(streamingInference)) {
                 LOG_I(TAG_WHISPER, "Cancelled/released before inference started");
                 progress.reportCancelled();
                 return "";
@@ -1083,7 +1457,7 @@ namespace stt {
                 }
             }
 
-            if (checkCancelled(streamingParams)) {
+            if (checkCancelled(streamingInference)) {
                 LOG_I(TAG_WHISPER, "Cancelled before whisper_full");
                 progress.reportCancelled();
                 return R"({"cancelled": true, "text": ""})";
@@ -1093,9 +1467,17 @@ namespace stt {
             // re-opens the verified model on the next backend and retries the
             // same window, so callers keep a working transcription path.
             int res = 0;
+            bool retriedUtteranceFullContext = false;
             for (;;) {
-                whisper_full_params p = makeParams(streamingParams, resetStreamingContext);
-                if (streamingParams) {
+                whisper_full_params p = makeParams(
+                    streamingParams, resetStreamingContext, utteranceCommit);
+                if (utteranceCommit &&
+                    (retriedUtteranceFullContext || count > WHISPER_RATE * 30)) {
+                    // A long no-pause utterance (or a failed shortened-context
+                    // utterance retry) uses the conservative full 30 s context
+                    // instead of truncating at 30 s / repeating on NPU.
+                    p.audio_ctx = 0;
+                } else if (streamingParams || utteranceCommit) {
                     // whisper.cpp pads every mel to 30 s, but the encoder only
                     // processes audio_ctx frames of it. Sizing audio_ctx to the
                     // window being transcribed skips the zero-padding frames and
@@ -1106,15 +1488,34 @@ namespace stt {
                     // encoder step covers 320 samples (20ms), not one 160-sample
                     // mel frame. The old count/160 encoded twice the needed span.
                     const int windowFrames = (count + 320 - 1) / 320;
-                    p.audio_ctx = std::min(1500, std::max(224, windowFrames + 16));
+                    // Pause-commit utterance decodes use a larger floor than
+                    // live partials: a 3 s utterance at 224 frames (~4.5 s)
+                    // was observed to push the NPU greedy decoder into a
+                    // repetition failure, while >= 320 frames decoded it and
+                    // 512 frames (~10.2 s) matched batch output. Partials stay
+                    // on the cheaper 224 floor for UI responsiveness.
+                    const int minCtx = utteranceCommit ? 512 : 224;
+                    p.audio_ctx = std::min(1500, std::max(minCtx, windowFrames + 16));
                 }
                 clearCoreError();
                 res = api->whisper_full(ctx, p, audioData, count);
                 if (res == 0) break;
-                if (checkCancelled(streamingParams)) {
+                if (checkCancelled(streamingInference)) {
                     LOG_I(TAG_WHISPER, "whisper_full aborted by cancellation");
                     progress.reportCancelled();
                     return "";
+                }
+                // NPU's greedy-only runtime cannot retry temperatures. If a
+                // shortened encoder context triggered a seek_delta/repetition
+                // failure, retry THIS utterance once with the full 30 s context
+                // before surfacing the error or switching backends.
+                if (utteranceCommit && !retriedUtteranceFullContext &&
+                    p.audio_ctx != 0) {
+                    retriedUtteranceFullContext = true;
+                    LOG_W(TAG_WHISPER,
+                          "Utterance commit failed with audio_ctx=%d (res=%d); retrying with full 30s context",
+                          p.audio_ctx, res);
+                    continue;
                 }
                 std::string failure = "whisper_full (pass#1) failed: " + std::to_string(res);
                 const std::string coreError = coreErrorText();
@@ -1166,7 +1567,7 @@ namespace stt {
             }
 
             for (int i = 0; i < n; ++i) {
-                if (checkCancelled(streamingParams)) {
+                if (checkCancelled(streamingInference)) {
                     LOG_I(TAG_WHISPER, "Cancelled at segment %d/%d", i, n);
                     break;
                 }
@@ -1223,6 +1624,9 @@ namespace stt {
         };
 
         impl_->config = config;
+        impl_->pauseCommitMode =
+            config.enableVad &&
+            config.audioProcessingMode == AudioProcessingMode::STREAMING;
         impl_->runtimeDescription.clear();
         const std::string overrideValue = accelerationOverride();
         const std::string requested = overrideValue.empty() ? config.whisperAcceleration : overrideValue;
@@ -1386,14 +1790,21 @@ namespace stt {
             // cheap; silently removing accepted speech would hide that failure.
             const auto pending = static_cast<int64_t>(impl_->buffer.size());
             if (dataCount > Impl::kMaxPendingSamples - pending) {
-                impl_->failInference("Whisper streaming cannot keep up: " +
-                    std::to_string(pending) + " samples pending; queue limit " +
-                    std::to_string(Impl::kMaxPendingSamples));
+                if (impl_->pauseCommitMode) {
+                    impl_->failInference(
+                        "Whisper streaming cannot keep up or speech exceeded " +
+                        std::to_string(Impl::kMaxPendingSamples * 1000 / WHISPER_RATE) +
+                        " ms without a VAD pause; refusing to truncate audio");
+                } else {
+                    impl_->failInference("Whisper streaming cannot keep up: " +
+                        std::to_string(pending) + " samples pending; queue limit " +
+                        std::to_string(Impl::kMaxPendingSamples));
+                }
                 return -1;
             }
 
             bool active = true;
-            if (impl_->vadEnabled && impl_->config.enableVad) {
+            if (!impl_->pauseCommitMode && impl_->vadEnabled && impl_->config.enableVad) {
                 auto vadResult = impl_->audioGate.analyzeFloat(data, static_cast<size_t>(dataCount));
                 if (!vadResult.isActive) {
                     active = false;
@@ -1406,7 +1817,9 @@ namespace stt {
             }
 
             impl_->buffer.push_back(data, static_cast<size_t>(dataCount));
-            if (active) {
+            if (impl_->pauseCommitMode) {
+                impl_->feedPauseVadLocked(data, dataCount, std::chrono::steady_clock::now());
+            } else if (active) {
                 impl_->lastVoiceAt = std::chrono::steady_clock::now();
                 impl_->voicedSamples = impl_->totalSamples + dataCount;
             }
@@ -1432,6 +1845,16 @@ namespace stt {
         return impl_->publishedPartial;
     }
 
+    std::string WhisperEngine::takeCommittedFinal() {
+        if (!impl_->getInferenceFailure().empty()) return "";
+        if (impl_->lifecycle.isClosing()) return "";
+        std::lock_guard<std::mutex> lock(impl_->partialMutex);
+        if (impl_->finalNotices.empty()) return "";
+        std::string result = std::move(impl_->finalNotices.front());
+        impl_->finalNotices.pop_front();
+        return result;
+    }
+
     std::string WhisperEngine::finalize() {
         std::lock_guard<std::mutex> transition(impl_->transitionMutex);
         impl_->stopWorker(/*abortInFlight=*/false);
@@ -1451,59 +1874,140 @@ namespace stt {
         // serialize stale text.
         impl_->segments.clear();
 
-        // Process remaining buffer (single inference over the tail).
-        int64_t finalizeBaseSamples = 0;
-        size_t finalizeTailSamples = 0;
-        {
-            std::lock_guard<std::mutex> lock(impl_->streamMutex);
-            finalizeBaseSamples = impl_->streamedBaseSamples;
-            impl_->finalizeScratch.clear();
-            if (impl_->buffer.size() > 0) {
-                finalizeTailSamples = impl_->buffer.size();
-                impl_->finalizeScratch.resize(impl_->buffer.size());
-                impl_->buffer.peek_front(impl_->finalizeScratch.data(), impl_->buffer.size());
-                impl_->buffer.clear();
+        if (impl_->pauseCommitMode) {
+            // Flush queued utterance windows and the currently open utterance
+            // through the same utterance decoder/committer. Silence-only tails
+            // perform no inference.
+            size_t finalizedWindows = 0;
+            for (;;) {
+                Impl::UtteranceWindow window;
+                bool hasWindow = false;
+                {
+                    std::lock_guard<std::mutex> lock(impl_->streamMutex);
+                    if (!impl_->readyUtterances.empty()) {
+                        window = impl_->readyUtterances.front();
+                        impl_->readyUtterances.pop_front();
+                        hasWindow = true;
+                    } else if (impl_->utteranceOpen) {
+                        const int64_t end = std::min<int64_t>(
+                            impl_->totalSamples,
+                            impl_->voicedSamples + impl_->vadPostContextSamples);
+                        if (end > impl_->openStartSamples) {
+                            window.startSamples = impl_->openStartSamples;
+                            window.endSamples = end;
+                            window.readyAt = std::chrono::steady_clock::now();
+                            hasWindow = true;
+                        }
+                        impl_->utteranceOpen = false;
+                    } else {
+                        break;
+                    }
+                }
+                if (!hasWindow) continue;
+                // Deliver the flushed tail through the same committed-final
+                // queue as live pauses so pollers never miss the last utterance.
+                const bool ok = impl_->decodeAndCommitUtterance(window, true);
+                if (!ok) {
+                    if (!impl_->getInferenceFailure().empty()) return "";
+                    if (impl_->checkCancelled()) {
+                        return R"({"cancelled": true, "text": ""})";
+                    }
+                    continue;
+                }
+                ++finalizedWindows;
             }
-        }
-        if (!impl_->finalizeScratch.empty()) {
-            // Pad if too short for Whisper
-            size_t minSize = WHISPER_RATE / 2;  // 0.5 seconds minimum
-            if (impl_->finalizeScratch.size() < minSize) {
-                impl_->finalizeScratch.resize(minSize, 0.0f);
-            }
-
-            impl_->runInference(
-                impl_->finalizeScratch.data(),
-                static_cast<int>(impl_->finalizeScratch.size()), false,
-                nullptr, /*streamingParams=*/false);
             if (!impl_->getInferenceFailure().empty()) return "";
             if (impl_->checkCancelled()) {
                 return R"({"cancelled": true, "text": ""})";
             }
-
-            // The finalize tail is a new window starting at the ring buffer's
-            // session offset. Shift, clamp and deduplicate it exactly like a
-            // promoted window so the result is one ordered session timeline.
-            const int64_t baseMs =
-                finalizeBaseSamples * 1000 / WHISPER_RATE;
-            const int64_t windowMs =
-                static_cast<int64_t>(impl_->finalizeScratch.size()) * 1000 / WHISPER_RATE;
-            const size_t capturedCount = impl_->segments.size();
-            const size_t accepted = Impl::commitSegments(
-                impl_->streamedSegments, std::move(impl_->segments),
-                baseMs, windowMs);
-            impl_->segments.clear();
+            {
+                std::lock_guard<std::mutex> lock(impl_->streamMutex);
+                const size_t left = impl_->buffer.size();
+                if (left > 0) {
+                    impl_->buffer.clear();
+                    impl_->streamedBaseSamples += static_cast<int64_t>(left);
+                }
+                impl_->readyUtterances.clear();
+                impl_->utteranceOpen = false;
+                impl_->openStartSamples = 0;
+                impl_->vadFrame.fill(0.0f);
+                impl_->vadFrameFill = 0;
+                impl_->vadProcessedSamples = impl_->totalSamples;
+                impl_->silenceRunSamples = 0;
+                impl_->voicedSamples = impl_->streamedBaseSamples;
+                impl_->promotedThroughSamples = std::max(
+                    impl_->promotedThroughSamples, impl_->streamedBaseSamples);
+                impl_->samplesAtLastPartial = impl_->totalSamples;
+                impl_->audioGate.reset();
+                impl_->lastVoiceAt = {};
+                impl_->lastPartialAt = {};
+                impl_->lastPromoteAt = {};
+            }
+            {
+                // Keep finalNotices: any committed utterance the poller has
+                // not drained yet (including the tail just enqueued) must
+                // still be delivered exactly once.
+                std::lock_guard<std::mutex> plock(impl_->partialMutex);
+                impl_->publishedPartial.clear();
+            }
             LOG_I(TAG_WHISPER,
-                  "Streaming finalize committed: base=%lldms window=%lldms accepted=%zu/%zu",
-                  static_cast<long long>(baseMs),
-                  static_cast<long long>(windowMs), accepted, capturedCount);
-        }
-        if (finalizeTailSamples > 0) {
-            std::lock_guard<std::mutex> lock(impl_->streamMutex);
-            impl_->promotedThroughSamples = std::max<int64_t>(
-                impl_->promotedThroughSamples,
-                finalizeBaseSamples + static_cast<int64_t>(finalizeTailSamples));
-            impl_->streamedBaseSamples += static_cast<int64_t>(finalizeTailSamples);
+                  "Streaming finalize committed: windows=%zu segments=%zu",
+                  finalizedWindows, impl_->streamedSegments.size());
+        } else {
+            // Process remaining buffer (single inference over the tail).
+            int64_t finalizeBaseSamples = 0;
+            size_t finalizeTailSamples = 0;
+            {
+                std::lock_guard<std::mutex> lock(impl_->streamMutex);
+                finalizeBaseSamples = impl_->streamedBaseSamples;
+                impl_->finalizeScratch.clear();
+                if (impl_->buffer.size() > 0) {
+                    finalizeTailSamples = impl_->buffer.size();
+                    impl_->finalizeScratch.resize(impl_->buffer.size());
+                    impl_->buffer.peek_front(impl_->finalizeScratch.data(), impl_->buffer.size());
+                    impl_->buffer.clear();
+                }
+            }
+            if (!impl_->finalizeScratch.empty()) {
+                // Pad if too short for Whisper
+                size_t minSize = WHISPER_RATE / 2;  // 0.5 seconds minimum
+                if (impl_->finalizeScratch.size() < minSize) {
+                    impl_->finalizeScratch.resize(minSize, 0.0f);
+                }
+
+                impl_->runInference(
+                    impl_->finalizeScratch.data(),
+                    static_cast<int>(impl_->finalizeScratch.size()), false,
+                    nullptr, /*streamingParams=*/false);
+                if (!impl_->getInferenceFailure().empty()) return "";
+                if (impl_->checkCancelled()) {
+                    return R"({"cancelled": true, "text": ""})";
+                }
+
+                // The finalize tail is a new window starting at the ring buffer's
+                // session offset. Shift, clamp and deduplicate it exactly like a
+                // promoted window so the result is one ordered session timeline.
+                const int64_t baseMs =
+                    finalizeBaseSamples * 1000 / WHISPER_RATE;
+                const int64_t windowMs =
+                    static_cast<int64_t>(impl_->finalizeScratch.size()) * 1000 / WHISPER_RATE;
+                const size_t capturedCount = impl_->segments.size();
+                const size_t accepted = Impl::commitSegments(
+                    impl_->streamedSegments, std::move(impl_->segments),
+                    baseMs, windowMs);
+                impl_->segments.clear();
+                LOG_I(TAG_WHISPER,
+                      "Streaming finalize committed: base=%lldms window=%lldms accepted=%zu/%zu",
+                      static_cast<long long>(baseMs),
+                      static_cast<long long>(windowMs), accepted, capturedCount);
+            }
+            if (finalizeTailSamples > 0) {
+                std::lock_guard<std::mutex> lock(impl_->streamMutex);
+                impl_->promotedThroughSamples = std::max<int64_t>(
+                    impl_->promotedThroughSamples,
+                    finalizeBaseSamples + static_cast<int64_t>(finalizeTailSamples));
+                impl_->streamedBaseSamples += static_cast<int64_t>(finalizeTailSamples);
+            }
         }
 
         // The committed stream now includes every promoted window and the
@@ -1753,6 +2257,7 @@ std::string WhisperEngine::getRuntimeDescription() const { return ""; }
 int WhisperEngine::pushAudio(const int16_t*, int, int) { return -1; }
 int WhisperEngine::pushAudioFloat(const float*, int) { return -1; }
 std::string WhisperEngine::getPartial() { return ""; }
+std::string WhisperEngine::takeCommittedFinal() { return ""; }
 std::string WhisperEngine::finalize() { return ""; }
 void WhisperEngine::reset() {}
 bool WhisperEngine::resetChecked() { return false; }

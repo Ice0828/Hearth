@@ -16,6 +16,7 @@ public:
     int pushAudio(const int16_t* samples, int count, int sampleRate = 16000) override;
     int pushAudioFloat(const float* samples, int count, int sampleRate = 16000) override;
     std::string getPartial() override;
+    std::string takeCommittedFinal() override;
     std::string finalize() override;
     void reset() override;
     /** Report whether a reset actually cleared the streaming session. */

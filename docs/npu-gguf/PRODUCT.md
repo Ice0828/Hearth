@@ -36,10 +36,15 @@ Android 15；HTP0，hvx 4 / hmx 1 / vtcm 8 MB）。
   promote 扫描显示 4/5/6/7/8 s 窗口（Vulkan/CPU/NPU 解码文本一致的前提下）**全部**
   无法达到黄金文本：8 s 最好但仍出现 `over 4.5 years.` 幻觉与重复句，medium 更差；
   VAD on/off 与 overlap 2 s 也未通过（§6.4）。
-- 产品策略建议：**batch / 离线转写默认用 NPU** 不变；实时字幕的最小安全窗口在
-  4–8 s 内不存在，按 owner 规则**不擅自加到 >8 s**，生产 streaming 窗口下限暂保持
-  现有 4 s；待 owner 在 VAD 停顿提交 / 两窗一致前缀（LocalAgreement）/ 更大窗口等
-  方案中选型后落地（§6.5）。Vulkan/CPU streaming 同享本轮拼装修复与同一几何。
+- **owner 已选定方案 1「VAD 停顿提交」并落地（item 98 续，§6.6）**：引擎流式路径
+  （`enableVad && STREAMING`）用 20 ms 能量帧 VAD（默认 -40 dB、≥400 ms 停顿、
+  200 ms pre-roll / 200 ms post-context）在自然停顿整段解码提交；新增
+  `takeCommittedFinal()` → JNI → Kotlin → `CaptionEngineController` 接入，partial
+  仅作预览，stop 时 flush 尾句。batch/离线与固定窗口路径行为不变。NPU 1× 实时
+  turbo Q5_0：`long_64s` WER 0.000 / 15 段、`sample_16k` WER 0.000 / 4 段，无重复/
+  幻觉/截断，时间戳单调且相邻不重叠；停顿闭合→提交 `queue_ms` 均值 591 / 492 ms
+  （max 1105 / 512 ms）。固定 4–8 s 扫描仍全部失败（§6.4）。`>60 s` 无停顿仍显式
+  失败、拒绝截断；medium/Vulkan/CPU 未重跑（§6.6）。
 
 ## 2. 架构与数据流
 
@@ -324,6 +329,9 @@ overlap 2 s 变体（turbo long_64s，VAD off，tail_ms=0）：
 
 ### 6.5 结论与待 owner 选型
 
+> 说明：以下为 owner 选型前的历史记录；owner 已选择方案 1 并落地，实测见 §6.6。
+> 4–8 s 固定窗口扫描保留作为对照基线。
+
 - **4/5/6/7/8 s 全部失败，不存在实测通过的最小安全窗口**；8 s 是其中最好（turbo
   long WER 0.224 / sample WER 0.167、时间戳单调），但仍有明确幻觉与重复，按判定规则
   算失败；medium 明显更差。原因不是拼装 bug（本轮已修，偏移/去重/clamp 在设备日志与
@@ -351,6 +359,141 @@ overlap 2 s 变体（turbo long_64s，VAD off，tail_ms=0）：
   startMs（重叠窗时间戳非单调，JSON 段按提交顺序）；本轮扫描只在 NPU 跑（Vulkan 慢
   20–50×，wall-clock promote 次数不同，但窗口内文本此前三后端一致），Vulkan/CPU 仅为
   共享同一引擎与修复，未重跑完整矩阵。
+
+### 6.6 方案 1 落地：VAD 停顿提交（item 98 续）
+
+**社区参考与取舍**：whisper.cpp `examples/stream` 用滑动窗口 + token timestamp
+推进，`examples/server` 用 `whisper_vad_*`（silero）切分语音，`whisper_streaming`
+用 `HypothesisBuffer`/LocalAgreement-n 对重叠窗口做前缀一致提交并把尾窗保留为
+partial。本轮按 owner 规则不引入新依赖，直接复用仓库已有能量门控 `AudioGate`
+（20 ms 帧、`analyzeFloat` RMS dB）做 endpointing：停顿即整段解码提交；LocalAgreement
+需要 token 级对齐/更大重叠且不解决句尾长度，留作 `>60 s` 无停顿长句的后续候选。
+
+**VAD 参数与依据**（20 ms 帧 RMS dB，阈值取 `SttConfig.silenceThresholdDb`，
+默认 -40 dB；`AudioGateConfig` 设 `zeroCrossingMax=1, smoothingAlpha=1,
+attackAlpha=1, minActive=minSilence=320`）：
+
+- 实测 `sample_16k.wav`（14.072 s）：-45 dB 下 ≥200 ms 静音间隔仅 5 段
+  （0.12/0.3、2.1/0.4、5.22/0.32、5.56/0.36、10.4/0.2 s），400 ms 停顿只切出 2 段；
+  -40 dB 下为 (0,0.42)、(2.02,0.92)、(4.98,0.94)、(9.64,0.38)、(10.18,0.52)、
+  (13.78,0.28) s，配 400 ms 停顿 + 200 ms pre-roll/post 得 4 个完整句段。-45 dB 会把
+  约 -43～-40 dB 的底噪当语音（阈值过低，切不开）；-40/-42/-35 dB 在 `long_64s.wav`
+  与 `sample_16k.wav` 均得到约 12 / 4 个干净句段，故选产品默认 -40 dB。
+- 停顿阈值 **400 ms**：覆盖 0.5–0.9 s 自然停顿及 0.9–1.1 s 句间间隔；
+  20 ms 帧粒度下 0.5 s 留有 1 帧裕量；`whisper_streaming_test.cpp` 验证 300 ms 间隔
+  不切分、500/900 ms 均切分。pre-roll 200 ms、post-context 200 ms；停顿检测在
+  连续 400 ms 静音后以 `end=voiced+200 ms` 截窗（不把整段静音带入解码）。
+- 噪声底噪约 -40 dB 时（`long_64s.wav`）低阈值帧会延长静音计数，本轮通过
+  `finalize()` 尾部兜底与 `AudioGate` 帧级判定仍取得 WER 0；更嘈杂环境需调
+  `silenceThresholdDb` 或后续换模型 VAD。
+
+**引擎实现**（`whisper_engine.cpp`，仅 `config.enableVad &&
+config.audioProcessingMode == AudioProcessingMode::STREAMING` 生效；否则保留固定
+窗口/batch 原逻辑）：
+
+- `feedPauseVadLocked()`：逐 20 ms 帧判定；speech 开始时 `openStart =
+  frameStart - 200 ms`（夹到 `streamedBaseSamples`），静音连续 ≥400 ms 时把
+  `{start, voiced+200 ms}` 放入 `readyUtterances`。
+- worker 优先级：ready utterance（整段 `utteranceCommit` 解码，`ProcessingGuard`
+  串行）→ 无 open utterance 时只保留 pre-roll+VAD 帧的 silence drain → open 状态下
+  每 ≥1 s 新音频、≥700 ms 间隔发布一次 partial 预览（尾窗 ≤6 s、`max_tokens=96`，
+  不进入历史）。partial 与 utterance 均走同一 `commitSegments()`（clamp、偏移、
+  >50% 重叠去重、追加），提交后清空 `publishedPartial` 并把文本推入 `finalNotices`。
+- utterance 解码参数：`no_context=true`、`token_timestamps=false`、`max_tokens=0`、
+  `no_speech_thold=config.noSpeechThreshold`、`entropy_thold=2.8`、
+  `temperature_inc=0.2`；短窗 `audio_ctx = min(1500, max(512, windowFrames+16))`
+  （实测 3 s 窗 `clip_3s` 在 `audio_ctx=224` 让 NPU greedy 触发
+  `seek_delta/repetition` 失败，-288 仍失败，≥320 正常；512 对齐 batch 文本并留裕量）；
+  >30 s 无停顿 utterance 用 `audio_ctx=0` 全 30 s 保守多窗路径（不截断）。
+- NPU greedy-only 运行时无温度回退：utterance 解码若在缩短上下文失败，先**同一后端
+  用 `audio_ctx=0` 重试一次**，仍失败才走既有错误/后端回退（不把失败变空成功）。
+- 安全上限：无停顿连续语音累计待处理音频超过现有 60 s 队列上限时，push 返回 -1 并
+  设置明确错误 `... exceeded 60000 ms without a VAD pause; refusing to truncate audio`，
+  不静默截断/幻觉提交；≤60 s 的连续语音在停顿或 finalize 时整段解码（host 测试 31 s）。
+- API/生命周期：`IEngine::takeCommittedFinal()` 默认空实现，Whisper pause-commit
+  返回并弹出一条已提交文本；`finalize()` pause 分支依次冲刷 ready + open utterance
+  （同样入 `finalNotices`，不丢失轮询未取走的提交），空缓冲/全静音不推理、不序列化
+  残留段，重复 finalize 幂等，finalize 后再 push 延续同一时间线（base/VAD 状态续用）。
+- 日志：`Streaming geometry: ... mode=pause-commit`、`Streaming VAD: threshold=...
+  pauseMs=400 preRollMs=200 postContextMs=200 maxPendingMs=60000`、
+  `Streaming pause detected: start=... end=... silence=... queued=...`、
+  `Streaming utterance committed: ... accepted=x/y queue_ms=... tail=... final=...`、
+  `Streaming finalize committed: windows=... segments=...`。
+
+**Android 接入**（仅实时字幕）：
+
+- `router/stt_jni.cpp` 新增 `nativeTakeCommittedWhisper`；`WhisperEngine.kt` 新增
+  `usesPauseCommitFinals` 与 `takeCommittedFinals()`（非阻塞排空提交文本）。
+- `CaptionEngineController.kt` 每 100 ms 轮询时先 `takeCommittedFinals()` 逐条
+  `promoteFinal()`（exactly-once 进历史/翻译/TTS），partial 仅作显示预览（不再走
+  partial 提升逻辑）；`stop()` 在音频队列排空后、drain 等待前调用 `WhisperEngine.
+  finalize()` flush 未停顿尾句，由仍存活的 poller 呈现，再由 `stopInternal` 收尾。
+  离线/批量路径与其它引擎路径未改。
+
+**真机验证**（`b01b1c26`，NPU HTP0，`engine_probe.cpp` 1× 实时 50 ms 帧；
+chunk_ms=200 → 生产 pause-commit；turbo Q5_0；黄金为同模型同音频 batch）：
+
+| `long_64s.wav`（64.772 s，134 词） | promotes | 段数 | WER | dist | 单调 | 重复/幻觉/截断 | ELAPSED ms |
+|---|---:|---:|---:|---:|---|---|---:|
+| 固定 4 s（§6.4，overlap1/vad off） | 19 | 28 | 1.104 | 148 | 是 | `over a year`、`nature` 长串重复 | 66831.7 |
+| 固定 8 s（§6.4，overlap1/vad off） | 7 | 16 | 0.224 | 30 | 是 | `And so, And so`、重复句、`over 4.5 years.` | 67783.3 |
+| **暂停提交（本轮，vad on）** | **0** | **15** | **0.000** | **0** | **是** | **无** | **65789.5** |
+
+| `sample_16k.wav`（14.072 s，24 词） | promotes | 段数 | WER | dist | 单调 | 重复/幻觉/截断 | ELAPSED ms |
+|---|---:|---:|---:|---:|---|---|---:|
+| 固定 4 s（§6.4，overlap1/vad off） | 5 | 7 | 1.250 | 30 | 否 | `over a year`、片段重复 | 19543.5 |
+| 固定 8 s（§6.4，overlap1/vad off） | 2 | 2 | 0.167 | 4 | 是 | `over 4.5 years.` 幻觉 + 后窗重解 `4.5 billion years` 重复 | 19574.2 |
+| **暂停提交（本轮，vad on，tail4000）** | **0** | **4** | **0.000** | **0** | **是** | **无** | **18721.1** |
+
+停顿提交时序/预览（同一真机日志）：
+
+| 指标 | long_64s | sample_16k |
+|---|---:|---:|
+| live 停顿提交次数 / 总提交窗口（含 finalize 尾窗） | 13 / 13（finalize windows=0） | 3 / 4（finalize windows=1） |
+| 停顿闭合→提交 `queue_ms` avg / max | 591 / 1105 ms | 492 / 512 ms |
+| 末次语音→提交出现（400 ms 停顿等待 + `queue_ms`）avg | ≈991 ms | ≈892 ms |
+| partial 预览更新次数 / partial 推理次数 | 45 / 46 | 10 / 10 |
+| partial 预览更新率 / 中位间隔 | 0.69 /s / 1184 ms | 0.71 /s / 1059 ms |
+| partial 单次推理 avg / max | 388 / 1020 ms | 300 / 368 ms |
+| 时间戳 | 0→64380 ms 单调，相邻 end≤next start | 0→13700 ms 单调，相邻 end≤next start |
+
+说明：`long_64s` 13 个停顿窗口中 2 个各解出 2 段，合计 15 段；`sample_16k` 3 个
+停顿 + finalize 冲刷末句得 4 段。首段从 220 ms 开始（200 ms pre-roll + 20 ms 帧），
+末段 `endMs` 不超过音频输入长度。NPU 实测期间无 greedy/重试/后端回退；`clip_3s`
+短窗对照（batch 正确 `And so, my fellow Americans,`）在 `audio_ctx=224/288` 时 NPU
+失败，`320/352/384/512/768/1024/1500` 均正确，其中 512 推理约 448–463 ms，1500
+约 1365–1404 ms。
+
+**测试与构建**：
+
+- `common-jni/src/main/cpp/speech/tests/whisper_streaming_test.cpp` 扩展为 **355
+  checks PASS**：除原 12 个拼装场景外，新增 pause-commit 的 400 ms 边界（300 ms
+  不切/500/900 ms 切）、200 ms pre-roll/post-context、窗口 clamp/基准偏移/去重、
+  partial 预览清除、静音/底噪零推理且不序列化残留、31 s 无停顿整段 `audio_ctx=0`、
+  60 s 上限显式失败、finalize tail 入队恰好一次、finalize 后续 push 时间线续用、
+  缩短上下文失败后一次 full-context 重试。
+- `bash common-jni/src/main/cpp/speech/tests/run_speech_tests.sh` 全过：
+  `speech_test 142`、`phonon_backend_test 73`、`whisper_failure_test 183`、
+  `whisper_streaming_test 355`、`transcribepsy_backend_test 43`、
+  `transcribepsy_gpu_test 13`。
+- Gradle：`:common-jni:compileDebugKotlin :app:compileFossDebugKotlin` 通过；
+  `:common-jni:testDebugUnitTest :app:testFossDebugUnitTest --tests
+  'com.sal7one.transiber.caption.*'` 通过（`BUILD SUCCESSFUL`）；
+  `:common-jni:externalNativeBuildDebug -x verifyAndroidAbiConfiguration` 通过（4 ABI
+  原生库重编；该 verify 任务单独调用要求先有 app finalized ABI model）。
+
+**局限与已知问题**：
+
+- 400 ms 停顿会把长句内的停顿当句边界：`long_64s` 中 `And so my fellow Americans,`
+  与随后 `Ask not...` 分成两段（下一句首字母大写），归一化 WER 仍 0；若需要更少切分
+  可调高停顿但会牺牲 0.5 s 停顿触发。底噪接近 -40 dB 时静音检测更敏感。
+- 无停顿长句上限 60 s 采取显式失败而非 LocalAgreement/截断；真正连续讲话 >60 s
+  会中断当前会话（不产生幻觉/静默丢失）。后续可改用两窗一致前缀或更长保守窗口。
+- 仅 turbo Q5_0 真机重跑停顿提交（未重跑 medium、Vulkan、CPU 控制组）；未重建/安装
+  APK，UI 层仅通过 Kotlin 编译与 caption 单测验证。
+- `audio_ctx` min512 + 失败重试会增加短句编码开销（实测每个 utterance 约 0.4–1.1 s
+  提交延迟，含排队；长窗 13 s 约 0.9 s）；partial 仍是尾窗截断预览（≤6 s/96 token，
+  仅显示，不提交）。
 
 ## 7. 验证记录（本机/设备）
 
@@ -406,12 +549,19 @@ Vulkan 4.68–4.83 s；turbo NPU 4.78–5.20 s / Vulkan 4.27–4.57 s。
 
 ### 7.3 主机测试与构建产物
 
-- `bash common-jni/src/main/cpp/speech/tests/run_speech_tests.sh`：
+- `bash common-jni/src/main/cpp/speech/tests/run_speech_tests.sh`（item 98 续）：
   `speech_test: 142 checks PASS`、`phonon_backend_test: 73 checks PASS`、
-  `whisper_failure_test: 183 checks PASS`、`whisper_streaming_test: 148 checks PASS`、
+  `whisper_failure_test: 183 checks PASS`、`whisper_streaming_test: 355 checks PASS`、
   `transcribepsy_backend_test: 43 checks PASS`、`transcribepsy_gpu_test: 13 checks PASS`
   （包含 AUTO 回退、force-Vulkan/force-NPU/force-CPU、parse `auto/npu/bogus`、
-  audio_ctx 传递、streaming reset，以及本轮 finalize 偏移/统一去重/clamp/续用测试）。
+  audio_ctx 传递、streaming reset、finalize 偏移/统一去重/clamp/续用，以及
+  pause-commit 全部新增场景，见 §6.6）。
+- Gradle（item 98 续）：`:common-jni:compileDebugKotlin :app:compileFossDebugKotlin`
+  与 `:common-jni:testDebugUnitTest :app:testFossDebugUnitTest --tests
+  'com.sal7one.transiber.caption.*'` 通过；`:common-jni:externalNativeBuildDebug -x
+  verifyAndroidAbiConfiguration` 4 ABI 原生库编译通过。设备验证使用 1× 实时
+  `engine_probe`（NPU HTP0，turbo Q5_0，pause-commit）复跑 `long_64s`、`sample_16k`，
+  结果见 §6.6。
 - 设备流式扫描（item 98，b01b1c26 NPU）：`long_64s.wav` + `sample_16k.wav`，turbo/
   medium Q5_0，overlap 1 s 全矩阵 chunk 4–8 s × VAD on/off，overlap 2 s 抽查
   turbo long_64s 的 4/6/8 s，`scripts/whisper/engine_probe.cpp` 1× 实时输入；
@@ -437,12 +587,15 @@ Vulkan 4.68–4.83 s；turbo NPU 4.78–5.20 s / Vulkan 4.27–4.57 s。
 
 ## 8. 已知限制与风险
 
-1. **流式窗口质量（重要）**：如 §6，拼装 bug 已修，但 4/5/6/7/8 s 真 promote 扫描
-   全部无法达到黄金文本（8 s 最好仍有 `over 4.5 years.` 幻觉、重复句、跨窗时间戳
-   非单调）；旧「8 s 通过」已修正为 finalize batch 误读。按 owner 规则未升到 >8 s，
-   生产 streaming 窗口下限暂保持现有 4 s，待 owner 选择 VAD 停顿提交 / LocalAgreement /
-   更大窗口等方案；当前 streaming 不是质量可交付状态，batch/离线 NPU 不受影响。
-   partial 尾窗仍是截断预览；不要把短窗结果当作 NPU 数值缺陷。
+1. **流式策略（重要）**：固定 4–8 s 真 promote 扫描仍全部失败（§6.4）；owner 已选
+   VAD 停顿提交并落地（§6.6），`enableVad && STREAMING` 时默认启用，NPU turbo 两个
+   fixture 实测 WER 0、无重复/幻觉/截断、时间戳单调。剩余风险：能量 VAD 阈值依赖
+   底噪（默认 -40 dB 可在配置中调整）；400 ms 停顿可能切分长句内停顿（标点/大小写
+   变化）；`>60 s` 无停顿显式失败不截断（LocalAgreement 未实现）；停顿提交延迟约
+   0.9–1.0 s（400 ms 停顿 + ~0.5 s NPU 解码，长窗 max ~1.5 s），partial 仍是 ≤6 s
+   尾窗预览；NPU greedy-only 需 utterance `audio_ctx≥512` 且失败时 full-context 重试；
+   medium/Vulkan/CPU 未重跑 pause-commit。batch/离线 NPU 不受影响；固定窗口旧路径保留
+   在 `enableVad=false` 回退使用。不要把旧短窗结果当作 NPU 数值缺陷。
 2. **原生库体积**：NPU 运行时共约 3.3 MB（6 个 SO），其中 DSP skeleton 1.75 MB；
    `libggml-htp-v69.so` 是 ELF32 DSP 文件，绝不能交给 Android linker 链接。
 3. **共存**：Vulkan DSO 静态链接 ggml 0.9.2，Hexagon 使用 ggml 1.2；二者只靠
@@ -450,8 +603,9 @@ Vulkan 4.68–4.83 s；turbo NPU 4.78–5.20 s / Vulkan 4.27–4.57 s。
    不可把 Hexagon 的 `libggml*.so` 作为 Vulkan DSO 的 NEEDED，也不要 `dlclose`。
 4. **模型覆盖**：设备实测仅 medium-q5_0、large-v3-turbo-q5_0；其他量化/架构
    （如 small/base/tiny、q5_1/q8_0）走同一通用加载/图构建逻辑，但未逐一上机。
-5. **插件 API 限制**：无 VAD/prompt/beam/grammar 支持；`initial_prompt` 会明确失败；
-   非 greedy 策略不支持；语言自动检测可用（独立首步）。
+5. **插件 API 限制**：插件本身无 VAD/prompt/beam/grammar 支持（流式 VAD 停顿由
+   `whisper_engine.cpp` 侧能量帧实现）；`initial_prompt` 会明确失败；非 greedy 策略
+   不支持；语言自动检测可用（独立首步）。
 6. **UI 默认语义**：`SpeechAccelerationStore` 仍显示 cpu/vulkan；默认 `cpu` 现在
    映射到 `AUTO`，因此默认自动启用 NPU/Vulkan 回退；强制 CPU 只能通过测试开关或
    配置层，若产品要求 UI 显式“CPU 强制”需后续在设置页增加 `auto/npu` 选项。
@@ -466,7 +620,8 @@ Vulkan 4.68–4.83 s；turbo NPU 4.78–5.20 s / Vulkan 4.27–4.57 s。
 - 运行时：`common-jni/src/main/cpp/whisper/hexagon/{whisper_hexagon_plugin.cpp,
   CMakeLists.txt,exports.map}`；staged libs：`common-jni/src/main/jniLibs/arm64-v8a/`。
 - 产品集成：`common-jni/src/main/cpp/whisper/{whisper_runtime.h,whisper_engine.cpp}`、
-  `common-jni/src/main/cpp/common/engine_interface.cpp`、
+  `common-jni/src/main/cpp/common/{engine_interface.h,engine_interface.cpp}`、
+  `common-jni/src/main/cpp/router/stt_jni.cpp`、
   `common-jni/src/main/cpp/whisper/tests/whisper_failure_test.cpp`、
   `common-jni/src/main/cpp/speech/tests/whisper_streaming_test.cpp`、
   `scripts/whisper/{hexagon/*,engine_probe.cpp}`、`scripts/verify-release.py`。

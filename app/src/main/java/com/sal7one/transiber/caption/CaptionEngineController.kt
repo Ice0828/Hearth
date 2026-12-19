@@ -863,9 +863,15 @@ class CaptionEngineController(
                 val current = engine ?: break
                 val streaming = current as? com.sal7one.transiber.byok.StreamingCloudEngine
                 val snapshot = streaming?.takeSnapshot()
-                val partial = try { snapshot?.partial ?: current.getPartialTranscript()?.text?.trim().orEmpty() }
-                    catch (e: CancellationException) { throw e }
-                    catch (e: Exception) { reportError("Transcription: ${e.message}"); break }
+                val pauseCommitWhisper = (current as? WhisperEngine)?.takeIf { it.usesPauseCommitFinals }
+                val partial = try {
+                    // Pause-commit Whisper settles complete utterances at
+                    // natural pauses; promote each final exactly once, then
+                    // read the live preview for the currently open utterance.
+                    pauseCommitWhisper?.takeCommittedFinals().orEmpty().forEach { promoteFinal(it) }
+                    snapshot?.partial ?: current.getPartialTranscript()?.text?.trim().orEmpty()
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) { reportError("Transcription: ${e.message}"); break }
                 val now = System.currentTimeMillis()
                 if (partial.isNotEmpty()) lastActivityMs = now
 
@@ -891,9 +897,10 @@ class CaptionEngineController(
                 snapshot?.finals?.forEach { final -> promoteFinal(final) }
                 (current as? RemoteWhisperEngine)?.takeFinals()?.forEach { final -> promoteFinal(final) }
 
-                if (streaming != null || current is RemoteWhisperEngine) {
+                if (streaming != null || current is RemoteWhisperEngine || pauseCommitWhisper != null) {
                     // Streaming interims are DISPLAY-ONLY: history comes
-                    // exclusively from takeFinals above. Routing them through
+                    // exclusively from takeFinals above (or native pause-commit
+                    // committed finals for Whisper). Routing them through
                     // the whisper promotion machinery produced BOTH reported
                     // artifacts — the stable-display lock held OLD text when
                     // a fresh utterance's interim was shorter than the last
@@ -1433,6 +1440,25 @@ class CaptionEngineController(
             audioJob?.join()
             if (gen != sessionGeneration) return@launch
             localSpeech?.finish()
+            // Pause-commit Whisper only commits on a pause; flush the open
+            // utterance here so the final words are decoded in full and
+            // delivered via committed finals instead of the truncated partial
+            // preview. The poller is still alive during the drain below and
+            // will promote those finals before teardown.
+            val pauseWhisper = (engineAtStop as? WhisperEngine)
+                ?.takeIf { it.usesPauseCommitFinals }
+            if (_state.value.status != Status.ERROR && pauseWhisper != null) {
+                val flush = try {
+                    pauseWhisper.finalize()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Result.failure(e)
+                }
+                if (flush.isFailure) {
+                    reportError("Transcription: ${flush.exceptionOrNull()?.message ?: "Finalization failed"}")
+                }
+            }
             val cloudAtStop = engineAtStop as? com.sal7one.transiber.byok.StreamingCloudEngine
             cloudAtStop?.onCaptureEnded()
             val started = System.currentTimeMillis()

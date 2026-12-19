@@ -8,8 +8,8 @@
 //
 // MODE: auto | npu | vulkan | cpu. stream_ms=0 runs batch transcription.
 // Streaming feeds 50 ms frames at 1x real time (sleep 50 ms per frame), then
-// sleeps tail_ms (> 900 ms lets the worker observe silence grace and flush
-// pending voiced audio through real promote windows) before finalize().
+// sleeps tail_ms before finalize(). With enableVad=true (vad on) the engine
+// uses VAD pause-commit; vad off keeps the legacy fixed-window rolling path.
 #include "whisper_engine.h"
 #include "whisper.h"
 #include "whisper_runtime_api.h"
@@ -161,9 +161,16 @@ int main(int argc, char ** argv) {
                     return 1;
                 }
                 const std::string partial = engine.getPartial();
+                const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - start).count();
                 if (!partial.empty() && partial != lastPartialShown) {
                     lastPartialShown = partial;
+                    std::printf("PARTIAL_MS=%lld\n", static_cast<long long>(elapsed));
                     std::printf("PARTIAL=%s\n", partial.c_str());
+                    std::fflush(stdout);
+                } else if (partial.empty() && !lastPartialShown.empty()) {
+                    lastPartialShown.clear();
+                    std::printf("PARTIAL_CLEAR_MS=%lld\n", static_cast<long long>(elapsed));
                     std::fflush(stdout);
                 }
                 std::this_thread::sleep_for(std::chrono::milliseconds(50));

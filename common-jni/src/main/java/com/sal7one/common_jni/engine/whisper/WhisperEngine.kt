@@ -93,6 +93,7 @@ class WhisperEngine : DirectPcmSttEngine, CancellableSttEngine {
         handle: Long, buffer: java.nio.ByteBuffer, byteOffset: Int, byteCount: Int, sampleRate: Int
     ): Int
     private external fun nativeGetPartialWhisper(handle: Long): String?
+    private external fun nativeTakeCommittedWhisper(handle: Long): String?
     private external fun nativeFinalizeWhisper(handle: Long): String?
     private external fun nativeResetWhisper(handle: Long): Boolean
     private external fun nativeTranscribeBatchWhisper(handle: Long, samples: ShortArray, count: Int, sampleRate: Int): String?
@@ -241,6 +242,28 @@ class WhisperEngine : DirectPcmSttEngine, CancellableSttEngine {
         } catch (e: Exception) {
             Result.failure(SttError.ProcessingFailed(e.message ?: "Unknown error"))
         }
+    }
+
+    /**
+     * True when native streaming uses VAD pause-commit (enableVad + STREAMING).
+     * Committed utterances then arrive via [takeCommittedFinals] as soon as a
+     * natural pause closes them, instead of via the partial-clear cycle.
+     */
+    val usesPauseCommitFinals: Boolean
+        get() = _currentConfig?.let { config ->
+            config.enableVad && config.audioProcessingMode == AudioProcessingMode.STREAMING
+        } == true
+
+    /** Drain pause-commit utterance texts committed since the last poll, in order. */
+    fun takeCommittedFinals(): List<String> {
+        if (!_isInitialized || nativeHandle == 0L) return emptyList()
+        val out = ArrayList<String>(2)
+        while (out.size < 16) {
+            val next = nativeTakeCommittedWhisper(nativeHandle) ?: break
+            val text = next.trim()
+            if (text.isNotEmpty()) out.add(text)
+        }
+        return out
     }
 
     override suspend fun getPartialTranscript(): PartialTranscript? =

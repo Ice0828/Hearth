@@ -259,6 +259,13 @@ public:
      * @return JSON string with partial results, or empty if not available
      */
     virtual std::string getPartial() = 0;
+
+    /**
+     * Pop one committed streaming utterance final, or return empty when none
+     * is pending. Engines that settle utterances before finalize() (Whisper
+     * pause-commit) deliver them here; other engines keep the default no-op.
+     */
+    virtual std::string takeCommittedFinal() { return {}; }
     
     /**
      * Finalize streaming transcription.

@@ -44,27 +44,41 @@ struct StubSeg {
     const char* text;
 };
 struct CallRecord {
-    enum Kind { Partial, Promote, Batch } kind;
+    enum Kind { Partial, Promote, Utterance, Batch } kind;
     int nSamples;
     int audioCtx;
     bool noContext;
+    int maxTokens;
+    bool tokenTimestamps;
 };
 
 std::mutex stubMutex;
 std::condition_variable stubCv;
 std::deque<std::vector<StubSeg>> promoteQueue;
+std::deque<std::vector<StubSeg>> utteranceQueue;
 std::deque<std::vector<StubSeg>> batchQueue;
 std::vector<CallRecord> calls;
+int utteranceFailuresRemaining = 0;
 
 void resetStub() {
     std::lock_guard<std::mutex> lock(stubMutex);
     promoteQueue.clear();
+    utteranceQueue.clear();
     batchQueue.clear();
     calls.clear();
+    utteranceFailuresRemaining = 0;
+}
+void failNextUtterance() {
+    std::lock_guard<std::mutex> lock(stubMutex);
+    ++utteranceFailuresRemaining;
 }
 void queuePromote(std::vector<StubSeg> segments) {
     std::lock_guard<std::mutex> lock(stubMutex);
     promoteQueue.push_back(std::move(segments));
+}
+void queueUtterance(std::vector<StubSeg> segments) {
+    std::lock_guard<std::mutex> lock(stubMutex);
+    utteranceQueue.push_back(std::move(segments));
 }
 void queueBatch(std::vector<StubSeg> segments) {
     std::lock_guard<std::mutex> lock(stubMutex);
@@ -148,7 +162,47 @@ struct ModelFile {
         c.audioProcessingMode = stt::AudioProcessingMode::STREAMING;
         return c;
     }
+    stt::EngineConfig pauseConfig() const {
+        stt::EngineConfig c = config();
+        c.enableVad = true;
+        c.silenceThresholdDb = -40.0f;
+        // 4 s is the production clamped streaming geometry (a 200 ms config
+        // clamps to the same 4 s minimum in applyStreamingGeometry).
+        c.chunkDurationMs = 4000;
+        c.contextDurationMs = 1000;
+        return c;
+    }
 };
+
+std::vector<float> tone(int ms, float amp = 0.1f) {
+    return std::vector<float>(static_cast<size_t>(16000 * ms / 1000), amp);
+}
+void append(std::vector<float>& out, const std::vector<float>& part) {
+    out.insert(out.end(), part.begin(), part.end());
+}
+std::vector<std::string> collectCommitted(stt::WhisperEngine& engine, size_t expected,
+                                          int timeoutMs = 4000) {
+    std::vector<std::string> out;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+    while (out.size() < expected && std::chrono::steady_clock::now() < deadline) {
+        std::string next = engine.takeCommittedFinal();
+        if (!next.empty()) {
+            out.push_back(std::move(next));
+            continue;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return out;
+}
+bool waitForPartial(stt::WhisperEngine& engine, const std::string& expected,
+                    int timeoutMs = 4000) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+    while (std::chrono::steady_clock::now() < deadline) {
+        if (engine.getPartial() == expected) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return engine.getPartial() == expected;
+}
 }
 
 extern "C" {
@@ -166,18 +220,33 @@ int whisper_full(whisper_context* ctx, whisper_full_params params, const float*,
     record.nSamples = nSamples;
     record.audioCtx = params.audio_ctx;
     record.noContext = params.no_context;
+    record.maxTokens = params.max_tokens;
+    record.tokenTimestamps = params.token_timestamps;
     std::vector<StubSeg> planned;
     {
         std::lock_guard<std::mutex> lock(stubMutex);
-        if (params.audio_ctx > 0) {
+        if (params.max_tokens == 0 && params.no_context && !params.token_timestamps) {
+            // Pause-commit utterance: full output, independent context.
+            record.kind = CallRecord::Utterance;
+        } else if (params.audio_ctx > 0) {
+            // Legacy promote and pause-mode live partial both reset context;
+            // legacy partials share context.
             record.kind = params.no_context ? CallRecord::Promote : CallRecord::Partial;
         } else {
             record.kind = CallRecord::Batch;
         }
         calls.push_back(record);
+        if (record.kind == CallRecord::Utterance && utteranceFailuresRemaining > 0) {
+            --utteranceFailuresRemaining;
+            stubCv.notify_all();
+            return -9;
+        }
         if (record.kind == CallRecord::Promote && !promoteQueue.empty()) {
             planned = std::move(promoteQueue.front());
             promoteQueue.pop_front();
+        } else if (record.kind == CallRecord::Utterance && !utteranceQueue.empty()) {
+            planned = std::move(utteranceQueue.front());
+            utteranceQueue.pop_front();
         } else if (record.kind == CallRecord::Batch && !batchQueue.empty()) {
             planned = std::move(batchQueue.front());
             batchQueue.pop_front();
@@ -357,6 +426,299 @@ int main() {
             check(seg.endMs >= seg.startMs);
             previousStart = seg.startMs;
         }
+        engine.release();
+    }
+
+    // 5. Pause-commit VAD: 20 ms energy frames close utterances after a
+    //    400 ms pause with 200 ms pre-roll / 200 ms post-context. Verified
+    //    windows are [0,1200), [1300,2700), [3200,4200) ms.
+    {
+        resetStub();
+        stt::WhisperEngine engine;
+        check(engine.initialize(model.pauseConfig()));
+        std::vector<float> audio;
+        append(audio, tone(200, 0.0f));
+        append(audio, tone(800));
+        append(audio, tone(500, 0.0f));
+        append(audio, tone(1000));
+        append(audio, tone(900, 0.0f));
+        append(audio, tone(600));
+        append(audio, tone(500, 0.0f));
+        queueUtterance({{0, 80, "first phrase"}, {90, 150, "clamped tail"}});
+        queueUtterance({{0, 70, "second phrase"}});
+        queueUtterance({{5, 95, "third phrase"}});
+        check(engine.pushAudioFloat(audio.data(), audio.size(), 16000) == 0);
+        const auto finals = collectCommitted(engine, 3);
+        check(finals.size() == 3);
+        if (finals.size() == 3) {
+            check(finals[0] == "first phrase clamped tail");
+            check(finals[1] == "second phrase");
+            check(finals[2] == "third phrase");
+        }
+        check(waitForKind(CallRecord::Utterance, 3));
+        check(nthCall(CallRecord::Utterance, 0).nSamples == 16000 * 1200 / 1000);
+        check(nthCall(CallRecord::Utterance, 1).nSamples == 16000 * 1400 / 1000);
+        check(nthCall(CallRecord::Utterance, 2).nSamples == 16000 * 1000 / 1000);
+        check(nthCall(CallRecord::Utterance, 0).audioCtx == 512);
+        check(nthCall(CallRecord::Utterance, 0).noContext);
+        check(nthCall(CallRecord::Utterance, 0).maxTokens == 0);
+        check(!nthCall(CallRecord::Utterance, 0).tokenTimestamps);
+        const auto parsed = parseTranscript(engine.finalize());
+        check(parsed.text == "first phrase clamped tail second phrase third phrase");
+        check(parsed.segments.size() == 4);
+        if (parsed.segments.size() == 4) {
+            const int64_t expectedStart[] = {0, 900, 1300, 3250};
+            const int64_t expectedEnd[] = {800, 1200, 2000, 4150};
+            const char* expectedText[] = {
+                "first phrase", "clamped tail", "second phrase", "third phrase"
+            };
+            for (size_t i = 0; i < 4; ++i) {
+                check(parsed.segments[i].startMs == expectedStart[i]);
+                check(parsed.segments[i].endMs == expectedEnd[i]);
+                check(parsed.segments[i].text == expectedText[i]);
+            }
+        }
+        check(countCalls(CallRecord::Utterance) == 3);
+        check(engine.takeCommittedFinal().empty());
+        check(waitForPartial(engine, ""));
+        engine.release();
+    }
+
+    // 6. 0.3 s gaps do not split speech; 0.5 s and 0.9 s pauses both commit.
+    //    Gaps: 300 ms (no split), 500 ms (split), 900 ms (split).
+    //    Windows: [0,1900), [2000,3000), [3500,4500) ms.
+    {
+        resetStub();
+        stt::WhisperEngine engine;
+        check(engine.initialize(model.pauseConfig()));
+        std::vector<float> audio;
+        append(audio, tone(200, 0.0f));
+        append(audio, tone(600));
+        append(audio, tone(300, 0.0f));
+        append(audio, tone(600));
+        append(audio, tone(500, 0.0f));
+        append(audio, tone(600));
+        append(audio, tone(900, 0.0f));
+        append(audio, tone(600));
+        append(audio, tone(500, 0.0f));
+        queueUtterance({{0, 150, "merged pair"}});
+        queueUtterance({{0, 80, "after half"}});
+        queueUtterance({{0, 80, "after long"}});
+        check(engine.pushAudioFloat(audio.data(), audio.size(), 16000) == 0);
+        const auto finals = collectCommitted(engine, 3);
+        check(finals.size() == 3);
+        if (finals.size() == 3) {
+            check(finals[0] == "merged pair");
+            check(finals[1] == "after half");
+            check(finals[2] == "after long");
+        }
+        check(waitForKind(CallRecord::Utterance, 3));
+        check(nthCall(CallRecord::Utterance, 0).nSamples == 16000 * 1900 / 1000);
+        check(nthCall(CallRecord::Utterance, 1).nSamples == 16000 * 1000 / 1000);
+        check(nthCall(CallRecord::Utterance, 2).nSamples == 16000 * 1000 / 1000);
+        check(countCalls(CallRecord::Utterance) == 3);
+        const auto parsed = parseTranscript(engine.finalize());
+        check(parsed.text == "merged pair after half after long");
+        check(parsed.segments.size() == 3);
+        if (parsed.segments.size() == 3) {
+            check(parsed.segments[0].startMs == 0);
+            check(parsed.segments[0].endMs == 1500);
+            check(parsed.segments[1].startMs == 2000);
+            check(parsed.segments[1].endMs == 2800);
+            check(parsed.segments[2].startMs == 3500);
+            check(parsed.segments[2].endMs == 4300);
+        }
+        check(countCalls(CallRecord::Utterance) == 3);
+        engine.release();
+    }
+
+    // 7. Live partials preview the open utterance (no context carryover) and
+    //    are cleared when the completed utterance commits.
+    {
+        resetStub();
+        stt::WhisperEngine engine;
+        check(engine.initialize(model.pauseConfig()));
+        // Pause-mode partials set no_context=true (classified as Promote by
+        // the stub's parameter mapping).
+        queuePromote({{0, 60, "live preview"}});
+        queueUtterance({{0, 100, "committed preview"}});
+        std::vector<float> audio;
+        append(audio, tone(200, 0.0f));
+        append(audio, tone(1200));
+        check(engine.pushAudioFloat(audio.data(), audio.size(), 16000) == 0);
+        check(waitForKind(CallRecord::Promote, 1));
+        check(waitForPartial(engine, "live preview"));
+        const auto partialCall = nthCall(CallRecord::Promote, 0);
+        check(partialCall.nSamples <= 16000 * 6); // partial tail is capped
+        check(partialCall.noContext);
+        const auto pauseAudio = tone(400, 0.0f);
+        check(engine.pushAudioFloat(pauseAudio.data(), pauseAudio.size(), 16000) == 0);
+        const auto finals = collectCommitted(engine, 1);
+        check(finals.size() == 1);
+        if (finals.size() == 1) check(finals[0] == "committed preview");
+        check(waitForPartial(engine, ""));
+        const auto parsed = parseTranscript(engine.finalize());
+        check(parsed.text == "committed preview");
+        check(parsed.segments.size() == 1);
+        if (parsed.segments.size() == 1) {
+            check(parsed.segments[0].startMs == 0);
+            check(parsed.segments[0].endMs == 1000);
+        }
+        check(countCalls(CallRecord::Utterance) == 1);
+        check(countCalls(CallRecord::Promote) == 1);
+        engine.release();
+    }
+
+    // 8. Silence/noise below the threshold performs no inference, and an
+    //    empty pause-mode finalize never serializes stale batch segments.
+    {
+        resetStub();
+        queueBatch({{0, 300, "stale batch"}});
+        stt::WhisperEngine engine;
+        check(engine.initialize(model.pauseConfig()));
+        const std::vector<float> oneSecond(16000, 0.1f);
+        check(engine.transcribeBatchFloat(oneSecond.data(), oneSecond.size(), 16000)
+            .find("stale batch") != std::string::npos);
+        check(countCalls(CallRecord::Batch) == 1);
+        const auto quiet = tone(2000, 0.005f); // -46 dB RMS, below -40 dB gate
+        check(engine.pushAudioFloat(quiet.data(), quiet.size(), 16000) == 0);
+        const auto parsed = parseTranscript(engine.finalize());
+        check(parsed.text.empty());
+        check(parsed.segments.empty());
+        check(countCalls(CallRecord::Batch) == 1);
+        check(countCalls(CallRecord::Utterance) == 0);
+        check(countCalls(CallRecord::Partial) == 0);
+        check(countCalls(CallRecord::Promote) == 0);
+        check(engine.takeCommittedFinal().empty());
+        engine.release();
+    }
+
+    // 9. Continuous speech beyond 30 s without a pause is never cut into a
+    //    short window: finalize decodes the complete utterance with the
+    //    full-context (audio_ctx=0), untruncated decoder path.
+    {
+        resetStub();
+        stt::WhisperEngine engine;
+        check(engine.initialize(model.pauseConfig()));
+        queueUtterance({{0, 100, "long monologue"}});
+        const auto speech = tone(31000);
+        check(engine.pushAudioFloat(speech.data(), speech.size(), 16000) == 0);
+        const auto parsed = parseTranscript(engine.finalize());
+        check(parsed.text == "long monologue");
+        check(parsed.segments.size() == 1);
+        if (parsed.segments.size() == 1) {
+            check(parsed.segments[0].startMs == 0);
+            check(parsed.segments[0].endMs == 1000);
+        }
+        check(countCalls(CallRecord::Utterance) == 1);
+        const auto call = nthCall(CallRecord::Utterance, 0);
+        check(call.nSamples == 16000 * 31);
+        check(call.audioCtx == 0);
+        check(call.noContext);
+        check(call.maxTokens == 0);
+        check(!call.tokenTimestamps);
+        // The flushed tail is also queued exactly once for pollers.
+        check(engine.takeCommittedFinal() == "long monologue");
+        check(engine.takeCommittedFinal().empty());
+        const auto again = parseTranscript(engine.finalize());
+        check(again.text == "long monologue");
+        check(again.segments.size() == 1);
+        check(engine.takeCommittedFinal().empty());
+        check(countCalls(CallRecord::Utterance) == 1);
+        engine.release();
+    }
+
+    // 10. No-pause audio beyond the bounded pending queue fails visibly and
+    //     never commits a silently truncated/hallucinated utterance.
+    {
+        resetStub();
+        stt::WhisperEngine engine;
+        check(engine.initialize(model.pauseConfig()));
+        const auto tooLong = tone(61000);
+        check(engine.pushAudioFloat(tooLong.data(), tooLong.size(), 16000) == -1);
+        check(engine.getLastError().find("without a VAD pause") != std::string::npos);
+        check(engine.getLastError().find("refusing to truncate") != std::string::npos);
+        check(countCalls(CallRecord::Utterance) == 0);
+        check(engine.takeCommittedFinal().empty());
+        engine.release();
+    }
+
+    // 11. Post-finalize pushes continue the session timeline in pause mode.
+    {
+        resetStub();
+        stt::WhisperEngine engine;
+        check(engine.initialize(model.pauseConfig()));
+        queueUtterance({{0, 50, "one"}});
+        queueUtterance({{0, 50, "two"}});
+        std::vector<float> audio;
+        append(audio, tone(100, 0.0f));
+        append(audio, tone(800));
+        append(audio, tone(500, 0.0f));
+        check(engine.pushAudioFloat(audio.data(), audio.size(), 16000) == 0);
+        auto finals = collectCommitted(engine, 1);
+        check(finals.size() == 1);
+        if (finals.size() == 1) check(finals[0] == "one");
+        auto parsed = parseTranscript(engine.finalize());
+        check(parsed.text == "one");
+        check(parsed.segments.size() == 1);
+        if (parsed.segments.size() == 1) {
+            check(parsed.segments[0].startMs == 0);
+            check(parsed.segments[0].endMs == 500);
+        }
+        check(countCalls(CallRecord::Utterance) == 1);
+        check(engine.pushAudioFloat(audio.data(), audio.size(), 16000) == 0);
+        finals = collectCommitted(engine, 1);
+        check(finals.size() == 1);
+        if (finals.size() == 1) check(finals[0] == "two");
+        parsed = parseTranscript(engine.finalize());
+        check(parsed.text == "one two");
+        check(parsed.segments.size() == 2);
+        if (parsed.segments.size() == 2) {
+            check(parsed.segments[0].startMs == 0);
+            check(parsed.segments[0].endMs == 500);
+            check(parsed.segments[1].startMs == 1400);
+            check(parsed.segments[1].endMs == 1900);
+        }
+        check(countCalls(CallRecord::Utterance) == 2);
+        engine.release();
+    }
+
+    // 12. An utterance commit that fails with the shortened encoder context
+    //     retries once with the full 30 s context before surfacing any error
+    //     (NPU's greedy-only runtime can reject a short-context window even
+    //     when the same clip decodes correctly in batch).
+    {
+        resetStub();
+        stt::WhisperEngine engine;
+        check(engine.initialize(model.pauseConfig()));
+        queueUtterance({{0, 80, "retry recovered"}});
+        failNextUtterance();
+        std::vector<float> audio;
+        append(audio, tone(200, 0.0f));
+        append(audio, tone(800));
+        append(audio, tone(500, 0.0f));
+        check(engine.pushAudioFloat(audio.data(), audio.size(), 16000) == 0);
+        const auto finals = collectCommitted(engine, 1);
+        check(finals.size() == 1);
+        if (finals.size() == 1) check(finals[0] == "retry recovered");
+        check(waitForKind(CallRecord::Utterance, 2));
+        check(countCalls(CallRecord::Utterance) == 2);
+        const auto first = nthCall(CallRecord::Utterance, 0);
+        const auto retry = nthCall(CallRecord::Utterance, 1);
+        check(first.audioCtx == 512);
+        check(retry.audioCtx == 0);
+        check(first.nSamples == retry.nSamples);
+        check(retry.noContext);
+        check(retry.maxTokens == 0);
+        const auto parsed = parseTranscript(engine.finalize());
+        check(parsed.text == "retry recovered");
+        check(parsed.segments.size() == 1);
+        if (parsed.segments.size() == 1) {
+            check(parsed.segments[0].startMs == 0);
+            check(parsed.segments[0].endMs == 800);
+        }
+        check(engine.getLastError().empty());
+        check(countCalls(CallRecord::Utterance) == 2);
         engine.release();
     }
 
