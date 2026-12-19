@@ -28,11 +28,18 @@ Android 15；HTP0，hvx 4 / hmx 1 / vtcm 8 MB）。
     Vulkan；显式 `npu` 缺 HTP → `INIT=failed` + 明确错误（不静默成功）。
 - 4 s 短窗（`audio_ctx≈224`）的流式质量现象**不是 NPU 数值退化**：同窗同参数下
   NPU/CPU/Vulkan 文本一致（详见第 6 节）；短窗截断本身会让三个后端产生相同的截断/
-   hallucination，且 Hearth 现有流式引擎存在 finalize 时间戳未偏移、promote/finalize
-   dedup 不一致等问题。流式窗口升到 8 s 后 NPU/Vulkan 均恢复黄金文本。
-- 产品策略建议：**batch / 离线转写默认用 NPU**；实时字幕若继续当前 4 s 引擎几何，
-  应先用 8 s promote（`chunkDurationMs >= 8000`）或修复引擎 finalize offset/dedup 后
-  再默认 NPU；在引擎修复前保留强制 Vulkan / AUTO 回退能力。详见 §6.4。
+  hallucination。Hearth 既有 streaming 引擎的拼装 bug（finalize 缺
+  `streamedBaseSamples` 偏移、finalize/promote 未统一去重、段边界未 clamp、空 finalize
+  残留）已在 item 98 修复并通过确定性 host 测试（§6.3）。
+- **重要修正（2026-12-19，item 98）**：旧版文档的「8 s promote 重测恢复黄金文本」是
+  误读——那实际是 14.07 s 整段 batch finalize 解码，0 次 promote。本轮 1× 实时真
+  promote 扫描显示 4/5/6/7/8 s 窗口（Vulkan/CPU/NPU 解码文本一致的前提下）**全部**
+  无法达到黄金文本：8 s 最好但仍出现 `over 4.5 years.` 幻觉与重复句，medium 更差；
+  VAD on/off 与 overlap 2 s 也未通过（§6.4）。
+- 产品策略建议：**batch / 离线转写默认用 NPU** 不变；实时字幕的最小安全窗口在
+  4–8 s 内不存在，按 owner 规则**不擅自加到 >8 s**，生产 streaming 窗口下限暂保持
+  现有 4 s；待 owner 在 VAD 停顿提交 / 两窗一致前缀（LocalAgreement）/ 更大窗口等
+  方案中选型后落地（§6.5）。Vulkan/CPU streaming 同享本轮拼装修复与同一几何。
 
 ## 2. 架构与数据流
 
@@ -213,27 +220,137 @@ Vulkan 在同一次探针中输出更干净。
    `I've been here for over a year.`。这属于 Hearth 既有 streaming worker 的
    promote/finalize 时间轴与去重问题，不是 NPU 插件缺陷。
 
-### 6.3 重测：把 promote 窗口调到 8 s
+### 6.3 引擎流式拼装修复（item 98，三个后端共享）
 
-`engine_probe ... npu|vulkan en 8000`（chunk=8000 ms，audio_ctx≈416）：
+`common-jni/src/main/cpp/whisper/whisper_engine.cpp`：
 
-- NPU：`RESULT` 为黄金文本（4 段 0-2500 / 2500-5500 / 5500-10000 / 10000-14000，
-  标点 `years,` 变体），总 11.13 s；
-- Vulkan：`RESULT` 为黄金文本（同 4 段，标点 `years.`），总 24.97 s。
+1. `finalize()` 的尾部段按 `streamedBaseSamples * 1000 / 16000` 偏移到会话时间线
+   （不再从 0 重新计时）；
+2. promote 与 finalize 尾部走同一个 `commitSegments()`：先 clamp 到产生该段的窗口
+   时长，再偏移，再按「与已提交段重叠超过新段时长 50%」去重；<50% 的跨边界内容保留；
+3. finalize 开始先清空 `impl_->segments`；buffer 为空时不跑 `runInference`，不会把上次
+   batch 残留段序列化进结果；
+4. finalize 尾部提交进 `streamedSegments`，消费的尾部样本推进
+   `streamedBaseSamples`/`promotedThroughSamples`；finalize 后再 push 同一条时间线
+   续用，重复 finalize 幂等；
+5. 加固 silence drain：记录 `voicedSamples`/`promotedThroughSamples`，utterance 结束时
+   尚未解码的 voiced 音频继续按 promote 窗口冲刷而不是被静默丢弃，同时避免保留的
+   overlap 造成无限 promote 循环；
+6. 新增日志区分 `Streaming promote: window=... base=... pending=...` /
+   `Streaming partial: ...` / `Streaming promote committed: ...` /
+   `Streaming finalize committed: ...`，配合原有
+   `Streaming geometry: promote=... overlap=... partialMax=...` 和
+   `Inference done: N segments, Xms (streaming=1)`。
 
-### 6.4 产品策略建议
+确定性 host 测试 `common-jni/src/main/cpp/speech/tests/whisper_streaming_test.cpp`
+（148 checks）固定假解码段，覆盖偏移、>50% 去重、跨边界不误删、窗口 clamp、空 finalize
+清残留、finalize 后继续 push 的偏移，以及 silence flush 不丢 voiced 音频。
+`run_speech_tests.sh` 原有 183+43+13 checks 仍全过。
 
-- **batch/离线/文件转写**：默认 NPU（`AUTO` 首选项），质量与 CPU/Vulkan 一致、速度
-  约 8×（medium）/18×（turbo），推荐直接启用。
-- **实时字幕（streaming）**：
-  1. 推荐把 streaming promote 最小窗口从 4 s 提到 **>=8 s**（`applyStreamingGeometry`
-     或在 controller 传 `chunkDurationMs=8000`）；8 s 重测 NPU/Vulkan 均恢复黄金文本。
-     NPU 单次 4 s/8 s 推理仍 <0.6 s，延迟主要来自窗口本身而非 NPU；
-  2. 在引擎侧修复两个既有流式问题前，若产品不接受窗口调整，可将 streaming 默认
-     固定 Vulkan（保留 NPU 用于 batch），或在 UI 中以“实时字幕（稳定性）”提示；
-  3. 进一步修复点：`finalize()` 段偏移 `streamedBaseSamples`、finalize 与
-     streamedSegments 的统一去重、短窗时间戳截断到窗口；这些修复完成后 4 s 窗口也
-     可在 NPU 上使用，但质量仍受 Whisper 4 s 截断本身限制（所有后端一致）。
+注意：以上只修「拼装」，不改变任一窗口内的 Whisper 解码文本；窗口截断/幻觉仍需靠
+窗口/提交策略解决。
+
+### 6.4 2026-12-19 真流式 promote 扫描（修复后）
+
+**旧「8 s promote 重测」误读修正**：8 s 几何下连续语音滚动阈值 =
+`promote(8 s) + partialMax(10 s) = 18 s`，超过 `sample_16k.wav` 全长 14.07 s；旧
+probe `enableVad=false` 使 `voiceEnded` 永不成立，尾部仅 sleep 400 ms < 900 ms
+silenceGrace；`finalize()` 又先停 worker 再整段 batch 解码（`audio_ctx=1500`）。所以
+旧结果是一次 14.07 s 整段 batch 解码，**0 次 promote**，不能证明 8 s 窗口安全。
+
+本轮 probe 源码纳入 `scripts/whisper/engine_probe.cpp`（1× 实时：50 ms 帧、每帧
+sleep 50 ms；参数 `lang stream_ms vad on|off overlap_ms tail_ms`；Android 上将引擎
+log 同步镜像到 stderr）。模型 large-v3-turbo Q5_0（基准）与 medium Q5_0（对照），
+NPU（HTP0），音频 `long_64s.wav`（64.772 s）与 `sample_16k.wav`（14.072 s）；黄金文本
+用同 probe/同模型/同音频的 batch 输出。判定归一化大小写/标点后 WER，并人工核对
+截断/幻觉/重复；`long_64s` 用 `tail_ms=0`（feed 中多次真实 rolling promote，尾部
+finalize 为 full-context batch，promote 次数均 >0，全部有效）；`sample_16k` 用
+`tail_ms=4000` 以在尾部静默期冲刷出真实 promote（同样全部 >0；最后留下的
+`<chunk` 尾窗也是当前引擎真实行为）。长度 >1 的 WER 表示插入/幻觉多于参考词。
+
+**turbo Q5_0 + long_64s.wav（overlap 1 s，VAD on/off 文本逐字相同）**
+
+| chunk | VAD | promotes | partials | 段数 | WER | dist | 时间戳单调 | avg/max promote ms | avg/max partial ms | ELAPSED ms |
+|---:|---|---:|---:|---:|---:|---:|---|---:|---:|---:|
+| 4 s | off | 19 | 49 | 28 | 1.104 | 148 | 是 | 353.9 / 910 | 573.4 / 1996 | 66831.7 |
+| 4 s | on | 19 | 50 | 28 | 1.104 | 148 | 是 | 351.3 / 910 | 530.4 / 1362 | 66875.6 |
+| 5 s | off | 14 | 49 | 25 | 0.701 | 94 | 否 | 472.9 / 973 | 537.7 / 1171 | 66896.2 |
+| 5 s | on | 14 | 50 | 25 | 0.701 | 94 | 否 | 467.1 / 930 | 525.1 / 1174 | 67055.5 |
+| 6 s | off | 12 | 50 | 14 | 0.254 | 34 | 是 | 450.1 / 530 | 547.6 / 1157 | 67040.2 |
+| 6 s | on | 12 | 48 | 14 | 0.254 | 34 | 是 | 443.2 / 510 | 618.1 / 1158 | 67174.4 |
+| 7 s | off | 9 | 48 | 19 | 0.269 | 36 | 否 | 539.8 / 732 | 583.5 / 1145 | 66960.0 |
+| 7 s | on | 9 | 47 | 19 | 0.269 | 36 | 否 | 521.2 / 581 | 627.0 / 1142 | 67089.8 |
+| 8 s | off | 7 | 44 | 16 | 0.224 | 30 | 是 | 527.3 / 602 | 752.0 / 1851 | 67783.3 |
+| 8 s | on | 7 | 42 | 16 | 0.224 | 30 | 是 | 533.1 / 624 | 785.3 / 1873 | 67055.5 |
+
+overlap 2 s 变体（turbo long_64s，VAD off，tail_ms=0）：
+
+| chunk | promotes | partials | 段数 | WER | dist | 单调 | avg/max promote ms | ELAPSED ms |
+|---:|---:|---:|---:|---:|---:|---|---:|---:|
+| 4 s | 28 | 47 | 33 | 2.201 | 295 | 否 | 451.0 / 1885 | 66884.2 |
+| 6 s | 15 | 50 | 21 | 0.299 | 40 | 否 | 473.1 / 559 | 67163.2 |
+| 8 s | 9 | 45 | 13 | 0.269 | 36 | 是 | 538.2 / 645 | 66995.6 |
+
+**turbo Q5_0 + sample_16k.wav（overlap 1 s，tail_ms=4000，VAD on/off 文本相同；表中耗时/耗时为 VAD off，VAD on 均在 ±20 ms 内）**
+
+| chunk | promotes | partials | 段数 | WER | dist | 单调 | avg/max promote ms | ELAPSED ms |
+|---:|---:|---:|---:|---:|---:|---|---:|---:|
+| 4 s | 5 | 12 | 7 | 1.250 | 30 | 否 | 372.4 / 489 | 19543.5 |
+| 5 s | 4 | 12 | 7 | 0.500 | 12 | 否 | 392.2 / 448 | 19553.2 |
+| 6 s | 3 | 11 | 3 | 0.292 | 7 | 是 | 474.0 / 563 | 19542.8 |
+| 7 s | 3 | 11 | 5 | 0.583 | 14 | 否 | 495.7 / 570 | 19555.5 |
+| 8 s | 2 | 11 | 2 | 0.167 | 4 | 是 | 524.5 / 537 | 19574.2 |
+
+**medium Q5_0 对照（long_64s，overlap 1 s，VAD off，tail_ms=0）**
+
+| chunk | promotes | partials | 段数 | WER | dist | 单调 | avg/max promote ms | ELAPSED ms |
+|---:|---:|---:|---:|---:|---:|---|---:|---:|
+| 4 s | 19 | 42 | 27 | 0.828 | 111 | 是 | 548.8 / 894 | 67191.5 |
+| 8 s | 7 | 34 | 24 | 0.582 | 78 | 否 | 1150.0 / 2874 | 67994.9 |
+
+关键失败样本（均为真 promote 输出，非 finalize 整段）：
+- turbo 8 s sample_16k：`... I've been here for over 4.5 years.` / `over 4.5 billion years. ...`
+  —— 前一窗在 8 s 处截断产生幻觉，后一窗重叠重解码补出正确句，两段时间重叠
+  <50% 被统一去重保留，形成幻觉+重复；
+- turbo 8 s long_64s：`And so, And so, ...`、`Do not send the payment today.` 两次、
+  第二遍 `Others... Others call me...` 等跨窗重复；
+- turbo 4 s：`nature nature nature ...` 长串重复、`over a year`、`22,500 times long`
+  反复等严重幻觉（WER>1）；
+- medium 8 s：`open the door` 连续 4 段 40 ms 碎片重复、`And so, (beep)` 等，WER 0.582；
+- VAD on/off 全部逐字相同：当前 AudioGate（-45 dB、release α=0.25、minSilence
+  200 ms）+ 900 ms grace 在 0.9–1.1 s 停顿内未产生 `voiceEnded`（long 日志 0 次 silence
+  drain），VAD 只标记 `lastVoiceAt`、不门控缓冲，所以没有改变 promote 时机；
+- 4 s 长音频 overlap 2 s 更差（WER 2.201），8 s overlap 2 s 未改善（0.269 vs 0.224）。
+
+### 6.5 结论与待 owner 选型
+
+- **4/5/6/7/8 s 全部失败，不存在实测通过的最小安全窗口**；8 s 是其中最好（turbo
+  long WER 0.224 / sample WER 0.167、时间戳单调），但仍有明确幻觉与重复，按判定规则
+  算失败；medium 明显更差。原因不是拼装 bug（本轮已修，偏移/去重/clamp 在设备日志与
+  JSON 中验证正确），而是 Whisper 在窗口边界截断 + 现有 commit-based promote 会先
+  提交截断尾段，重叠窗又无法可靠覆盖已提交错误文本。
+- 按 owner 结论规则：**不擅自把窗口加到 >8 s**。`applyStreamingGeometry()` 的
+  `max(4000, ...)` 下限本轮保持不变（未落地新的 streaming 窗口值）；在 owner 选型前，
+  实时字幕 streaming 仍不是质量可交付状态，batch/离线 NPU 不受影响。
+- 备选方案（待 owner 决定后实现）：
+  1. **VAD 停顿提交**：在检测到自然停顿（如 ≥300–600 ms 静音，需调整 AudioGate
+     release/阈值或直接用更快 release 的 gate）时，仅解码并提交该 utterance；
+     优点：fixture 黄金句间有 0.5–0.9 s 停顿，切在句边界可避开大部分截断；缺点：需
+     处理 >grace 不语的长句（仍会被窗口切开）、增加 ~0.5 s 提交延迟、VAD 误判风险，
+     且当前 AudioGate 实测未能在 0.9–1.1 s 停顿触发 voiceEnded，必须先调参验证。
+  2. **两窗一致前缀（LocalAgreement 式）**：滚动重叠窗口解码，只提交连续两窗一致
+     的 token 前缀，尾窗仅作 partial 预览；优点：可从机制上避免提交截断尾段幻觉；
+     缺点：需要 token/timestamp 对齐与更大 overlap（2–3 s），推理次数与延迟上升，
+     会改动 partial/finalize 契约；本轮未实现。
+  3. **更大窗口 >8 s**（如 10–15 s，owner 明确批准后再测）：仍不能消除无停顿长句的
+     边界截断，需配合 LocalAgreement/VAD；延迟更高。
+  4. **社区 whisper.cpp stream 参考**（length 10 s / step 3 s / keep 200 ms /
+     audio_ctx 512 + LocalAgreement 风格提交）可作为重构方向，但属于更大改动。
+- 已知局限：partial 尾窗仍是截断预览（`getPartial()` 不提交）；跨窗重复若时间戳不
+  重叠（如相邻重复句）不在 >50% 去重范围；5 s/7 s 出现新窗首段 startMs 早于上一窗末段
+  startMs（重叠窗时间戳非单调，JSON 段按提交顺序）；本轮扫描只在 NPU 跑（Vulkan 慢
+  20–50×，wall-clock promote 次数不同，但窗口内文本此前三后端一致），Vulkan/CPU 仅为
+  共享同一引擎与修复，未重跑完整矩阵。
 
 ## 7. 验证记录（本机/设备）
 
@@ -290,9 +407,15 @@ Vulkan 4.68–4.83 s；turbo NPU 4.78–5.20 s / Vulkan 4.27–4.57 s。
 ### 7.3 主机测试与构建产物
 
 - `bash common-jni/src/main/cpp/speech/tests/run_speech_tests.sh`：
-  `whisper_failure_test: 183 checks PASS`、`transcribepsy_backend_test: 43 checks PASS`、
-  `transcribepsy_gpu_test: 13 checks PASS`（包含 AUTO 回退、force-Vulkan/force-NPU/
-  force-CPU、parse `auto/npu/bogus`、audio_ctx 传递、streaming reset 等）。
+  `speech_test: 142 checks PASS`、`phonon_backend_test: 73 checks PASS`、
+  `whisper_failure_test: 183 checks PASS`、`whisper_streaming_test: 148 checks PASS`、
+  `transcribepsy_backend_test: 43 checks PASS`、`transcribepsy_gpu_test: 13 checks PASS`
+  （包含 AUTO 回退、force-Vulkan/force-NPU/force-CPU、parse `auto/npu/bogus`、
+  audio_ctx 传递、streaming reset，以及本轮 finalize 偏移/统一去重/clamp/续用测试）。
+- 设备流式扫描（item 98，b01b1c26 NPU）：`long_64s.wav` + `sample_16k.wav`，turbo/
+  medium Q5_0，overlap 1 s 全矩阵 chunk 4–8 s × VAD on/off，overlap 2 s 抽查
+  turbo long_64s 的 4/6/8 s，`scripts/whisper/engine_probe.cpp` 1× 实时输入；
+  promote 次数均 >0，结果见 §6.4；所有窗口组合均未通过黄金文本判定。
 - Gradle：`./gradlew test` 最终复跑 **BUILD SUCCESSFUL in 7m 30s**（此前一次
   遇到的 `TranslatorChooserRefreshTest` Robolectric 时序 flake 单类重跑通过；
   `WhisperAccelerationTest`、`BenchmarkExecutionMetadataTest` 通过）。
@@ -314,10 +437,12 @@ Vulkan 4.68–4.83 s；turbo NPU 4.78–5.20 s / Vulkan 4.27–4.57 s。
 
 ## 8. 已知限制与风险
 
-1. **流式 4 s 窗口质量**：如 §6，NPU 在 4 s promote 下与 CPU/Vulkan 有相同的模型
-   截断/幻觉；Hearth 现有 streaming engine 的 finalize 段偏移/去重问题会让三后端在
-   4 s 模式下出现重复与错位时间戳。建议 8 s promote 或先修引擎；不要把 4 s 结果
-   当作 NPU 数值缺陷。
+1. **流式窗口质量（重要）**：如 §6，拼装 bug 已修，但 4/5/6/7/8 s 真 promote 扫描
+   全部无法达到黄金文本（8 s 最好仍有 `over 4.5 years.` 幻觉、重复句、跨窗时间戳
+   非单调）；旧「8 s 通过」已修正为 finalize batch 误读。按 owner 规则未升到 >8 s，
+   生产 streaming 窗口下限暂保持现有 4 s，待 owner 选择 VAD 停顿提交 / LocalAgreement /
+   更大窗口等方案；当前 streaming 不是质量可交付状态，batch/离线 NPU 不受影响。
+   partial 尾窗仍是截断预览；不要把短窗结果当作 NPU 数值缺陷。
 2. **原生库体积**：NPU 运行时共约 3.3 MB（6 个 SO），其中 DSP skeleton 1.75 MB；
    `libggml-htp-v69.so` 是 ELF32 DSP 文件，绝不能交给 Android linker 链接。
 3. **共存**：Vulkan DSO 静态链接 ggml 0.9.2，Hexagon 使用 ggml 1.2；二者只靠
@@ -343,7 +468,8 @@ Vulkan 4.68–4.83 s；turbo NPU 4.78–5.20 s / Vulkan 4.27–4.57 s。
 - 产品集成：`common-jni/src/main/cpp/whisper/{whisper_runtime.h,whisper_engine.cpp}`、
   `common-jni/src/main/cpp/common/engine_interface.cpp`、
   `common-jni/src/main/cpp/whisper/tests/whisper_failure_test.cpp`、
-  `scripts/whisper/hexagon/*`、`scripts/verify-release.py`。
+  `common-jni/src/main/cpp/speech/tests/whisper_streaming_test.cpp`、
+  `scripts/whisper/{hexagon/*,engine_probe.cpp}`、`scripts/verify-release.py`。
 - Kotlin：`common-jni/.../engine/whisper/WhisperEngine.kt`、`model/SttTypes.kt`、
   `app/.../caption/{CaptionEngineController.kt,...}`、
   `app/.../benchmark/{LocalBenchmarkRunner.kt,BenchmarkExecutionMetadata.kt,BenchmarkResultsTable.kt}`。

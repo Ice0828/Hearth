@@ -179,6 +179,13 @@ namespace stt {
         // transcript.
         std::vector<TranscriptSegment> streamedSegments;
         int64_t streamedBaseSamples = 0;
+        // End (in source-clock samples) of the last push the VAD marked active,
+        // and the end of the last window a promote/finalize actually decoded.
+        // Silence draining may only discard audio after every voiced sample has
+        // been decoded; otherwise a promote at utterance end could drop voiced
+        // audio still pending (or loop forever on the retained overlap).
+        int64_t voicedSamples = 0;
+        int64_t promotedThroughSamples = 0;
 
         // Chunk parameters (configurable, clamped to whisper-sane minimums)
         int chunkSamples = WHISPER_RATE * 30;  // 30 seconds default
@@ -390,6 +397,8 @@ namespace stt {
             segments.clear();
             streamedSegments.clear();
             streamedBaseSamples = 0;
+            voicedSamples = 0;
+            promotedThroughSamples = 0;
             inferenceBuffer.clear();
             detectedLang.clear();
             initialized = false;
@@ -442,6 +451,8 @@ namespace stt {
                 buffer.clear();
                 streamedSegments.clear();
                 streamedBaseSamples = 0;
+                voicedSamples = 0;
+                promotedThroughSamples = 0;
                 totalSamples = 0;
                 silentFramesSkipped = 0;
                 lastVoiceAt = {};
@@ -514,6 +525,49 @@ namespace stt {
                   (partialMaxSamples * 1000) / WHISPER_RATE);
         }
 
+        // ---------------------------------------------------------------------
+        // Segment assembly helpers shared by promote and finalize tails.
+        // Whisper stamps a window from 0 and can overshoot the window duration
+        // (e.g. 4560 ms for a 4000 ms slice), so every window's segments are
+        // clamped to the slice they came from before being shifted onto the
+        // session timeline. Deduplication is unified across promotes and the
+        // finalize tail: drop a segment only when an already-committed segment
+        // covers more than half of its duration, so genuinely new words that
+        // merely cross a window boundary are kept.
+        // ---------------------------------------------------------------------
+        static void clampSegmentToWindow(TranscriptSegment& seg, int64_t windowMs) {
+            seg.startMs = std::max<int64_t>(0, std::min(seg.startMs, windowMs));
+            seg.endMs = std::max<int64_t>(0, std::min(seg.endMs, windowMs));
+        }
+
+        static bool isDuplicateSegment(const TranscriptSegment& candidate,
+                                       const std::vector<TranscriptSegment>& committed) {
+            const int64_t len = candidate.endMs - candidate.startMs;
+            if (len <= 0) return false;
+            for (const auto& prev : committed) {
+                const int64_t overlap =
+                    std::min(prev.endMs, candidate.endMs) -
+                    std::max(prev.startMs, candidate.startMs);
+                if (overlap > 0 && overlap * 2 > len) return true;
+            }
+            return false;
+        }
+
+        static size_t commitSegments(std::vector<TranscriptSegment>& committed,
+                                     std::vector<TranscriptSegment> captured,
+                                     int64_t baseMs, int64_t windowMs) {
+            const size_t before = committed.size();
+            for (auto& seg : captured) {
+                clampSegmentToWindow(seg, windowMs);
+                if (seg.endMs <= seg.startMs) continue;
+                seg.startMs += baseMs;
+                seg.endMs += baseMs;
+                if (isDuplicateSegment(seg, committed)) continue;
+                committed.push_back(std::move(seg));
+            }
+            return committed.size() - before;
+        }
+
         // =========================================================================
         // Background worker
         // =========================================================================
@@ -537,30 +591,36 @@ namespace stt {
                 bool doPromote = false;
                 bool doPartial = false;
                 size_t count = 0;
+                int64_t decisionBaseSamples = 0;
                 const auto now = std::chrono::steady_clock::now();
                 auto promoteDecidedAt = std::chrono::steady_clock::time_point{};
                 {
                     std::lock_guard<std::mutex> lock(streamMutex);
                     const size_t pending = buffer.size();
                     if (pending == 0) continue;
+                    decisionBaseSamples = streamedBaseSamples;
                     const bool voiceEnded =
                         now - lastVoiceAt >= std::chrono::milliseconds(silenceGraceMs);
                     // Real speech pending? Both markers default to epoch, so a
                     // fresh session starts with "no speech since last promote".
                     const bool voiceSincePromote = lastVoiceAt > lastPromoteAt;
+                    const bool voicedPending = voicedSamples > promotedThroughSamples;
                     const bool cadenceOk =
                         now - lastPartialAt >= std::chrono::milliseconds(partialIntervalMs);
                     if (voiceEnded) {
                         if (pending >= static_cast<size_t>(partialMinSamples) &&
-                            voiceSincePromote) {
+                            (voiceSincePromote || voicedPending)) {
                             doPromote = true;
                             count = std::min(pending, static_cast<size_t>(promoteSamples));
-                        } else if (!voiceSincePromote &&
+                        } else if (!voiceSincePromote && !voicedPending &&
                                    pending > static_cast<size_t>(overlapSamples)) {
                             // Only silence since the last promote: drain without
                             // inference so idle audio never costs a whisper pass.
                             const size_t drop =
                                 pending - static_cast<size_t>(overlapSamples);
+                            LOG_I(TAG_WHISPER,
+                                  "Streaming silence drain: %zu samples (keep overlap %d samples)",
+                                  drop, overlapSamples);
                             buffer.discard_front(drop);
                             streamedBaseSamples += static_cast<int64_t>(drop);
                             continue;
@@ -590,9 +650,11 @@ namespace stt {
                 // Copy the window out of the buffer before releasing the lock:
                 // partials use the TAIL, promotes use the HEAD.
                 std::vector<float>& scratch = doPartial ? partialScratch : chunkScratch;
+                size_t windowPending = 0;
                 {
                     std::lock_guard<std::mutex> lock(streamMutex);
                     const size_t pending = buffer.size();
+                    windowPending = pending;
                     count = std::min(count, pending);
                     if (count == 0) continue;
                     scratch.resize(count);
@@ -609,6 +671,14 @@ namespace stt {
                         buffer.peek_front(scratch.data(), count);
                     }
                 }
+
+                const int windowMs = static_cast<int>(
+                    static_cast<int64_t>(count) * 1000 / WHISPER_RATE);
+                const int64_t baseMs =
+                    decisionBaseSamples * 1000 / WHISPER_RATE;
+                LOG_I(TAG_WHISPER, "Streaming %s: window=%dms base=%lldms pending=%zu samples",
+                      doPromote ? "promote" : "partial", windowMs,
+                      static_cast<long long>(baseMs), windowPending);
 
                 // Inference: serialized with batch/detect calls through the
                 // lifecycle operation + operation mutex. Never blocks pushes.
@@ -632,6 +702,8 @@ namespace stt {
                     // including between the check above and this lock.
                     if (!getInferenceFailure().empty()) break;
                     if (doPromote) {
+                        const int64_t windowMs =
+                            static_cast<int64_t>(count) * 1000 / WHISPER_RATE;
                         const int64_t offsetMs =
                             streamedBaseSamples * 1000 / WHISPER_RATE;
                         const size_t overlap =
@@ -646,7 +718,8 @@ namespace stt {
                         if (discard > 0 && !captured.empty()) {
                             int64_t coveredMs = 0;
                             for (const auto& seg : captured) {
-                                coveredMs = std::max<int64_t>(coveredMs, seg.endMs);
+                                coveredMs = std::max<int64_t>(
+                                    coveredMs, std::min(seg.endMs, windowMs));
                             }
                             if (coveredMs > 0) {
                                 const size_t covered = std::min(count,
@@ -655,33 +728,21 @@ namespace stt {
                                 discard = std::min(discard, std::max(safe, discard / 2));
                             }
                         }
-                        for (auto& seg : captured) {
-                            seg.startMs += offsetMs;
-                            seg.endMs += offsetMs;
-                            // The retained overlap tail is re-transcribed by
-                            // the NEXT promote. Drop a re-emitted segment only
-                            // when an already-streamed segment covers most of
-                            // it (>50% time overlap): a pure "starts inside
-                            // the overlap" test also drops words the next
-                            // window fails to re-emit at all.
-                            bool duplicate = false;
-                            const int64_t len = seg.endMs - seg.startMs;
-                            if (len > 0) {
-                                for (const auto& prev : streamedSegments) {
-                                    const int64_t ov =
-                                        std::min(prev.endMs, seg.endMs) -
-                                        std::max(prev.startMs, seg.startMs);
-                                    if (ov > 0 && ov * 2 >= len) {
-                                        duplicate = true;
-                                        break;
-                                    }
-                                }
-                            }
-                            if (duplicate) continue;
-                            streamedSegments.push_back(std::move(seg));
-                        }
+                        const size_t capturedCount = captured.size();
+                        const size_t accepted = commitSegments(
+                            streamedSegments, std::move(captured),
+                            offsetMs, windowMs);
+                        promotedThroughSamples = std::max<int64_t>(
+                            promotedThroughSamples,
+                            streamedBaseSamples + static_cast<int64_t>(count));
                         buffer.discard_front(discard);
                         streamedBaseSamples += static_cast<int64_t>(discard);
+                        LOG_I(TAG_WHISPER,
+                              "Streaming promote committed: base=%lldms window=%lldms discard=%dms accepted=%zu/%zu",
+                              static_cast<long long>(offsetMs),
+                              static_cast<long long>(windowMs),
+                              static_cast<int>(discard * 1000 / WHISPER_RATE),
+                              accepted, capturedCount);
                         // Decision time, not completion time: voice that
                         // arrived while this inference ran counts as "since"
                         // this promote and must not be drained as silence.
@@ -1347,6 +1408,7 @@ namespace stt {
             impl_->buffer.push_back(data, static_cast<size_t>(dataCount));
             if (active) {
                 impl_->lastVoiceAt = std::chrono::steady_clock::now();
+                impl_->voicedSamples = impl_->totalSamples + dataCount;
             }
 
             impl_->totalSamples += dataCount;
@@ -1384,11 +1446,20 @@ namespace stt {
 
         auto start = std::chrono::steady_clock::now();
 
+        // A previous batch/finalize call may have left segments behind; the
+        // tail call below clears them again, but an empty tail must never
+        // serialize stale text.
+        impl_->segments.clear();
+
         // Process remaining buffer (single inference over the tail).
+        int64_t finalizeBaseSamples = 0;
+        size_t finalizeTailSamples = 0;
         {
             std::lock_guard<std::mutex> lock(impl_->streamMutex);
+            finalizeBaseSamples = impl_->streamedBaseSamples;
             impl_->finalizeScratch.clear();
             if (impl_->buffer.size() > 0) {
+                finalizeTailSamples = impl_->buffer.size();
                 impl_->finalizeScratch.resize(impl_->buffer.size());
                 impl_->buffer.peek_front(impl_->finalizeScratch.data(), impl_->buffer.size());
                 impl_->buffer.clear();
@@ -1409,20 +1480,35 @@ namespace stt {
             if (impl_->checkCancelled()) {
                 return R"({"cancelled": true, "text": ""})";
             }
+
+            // The finalize tail is a new window starting at the ring buffer's
+            // session offset. Shift, clamp and deduplicate it exactly like a
+            // promoted window so the result is one ordered session timeline.
+            const int64_t baseMs =
+                finalizeBaseSamples * 1000 / WHISPER_RATE;
+            const int64_t windowMs =
+                static_cast<int64_t>(impl_->finalizeScratch.size()) * 1000 / WHISPER_RATE;
+            const size_t capturedCount = impl_->segments.size();
+            const size_t accepted = Impl::commitSegments(
+                impl_->streamedSegments, std::move(impl_->segments),
+                baseMs, windowMs);
+            impl_->segments.clear();
+            LOG_I(TAG_WHISPER,
+                  "Streaming finalize committed: base=%lldms window=%lldms accepted=%zu/%zu",
+                  static_cast<long long>(baseMs),
+                  static_cast<long long>(windowMs), accepted, capturedCount);
+        }
+        if (finalizeTailSamples > 0) {
+            std::lock_guard<std::mutex> lock(impl_->streamMutex);
+            impl_->promotedThroughSamples = std::max<int64_t>(
+                impl_->promotedThroughSamples,
+                finalizeBaseSamples + static_cast<int64_t>(finalizeTailSamples));
+            impl_->streamedBaseSamples += static_cast<int64_t>(finalizeTailSamples);
         }
 
-        // Build result text: streamed chunks first (chronological), then the
-        // finalize tail segments.
-        std::vector<TranscriptSegment> allSegments;
-        allSegments.reserve(
-            impl_->streamedSegments.size() + impl_->segments.size());
-        allSegments.insert(
-            allSegments.end(),
-            impl_->streamedSegments.begin(), impl_->streamedSegments.end());
-        allSegments.insert(
-            allSegments.end(),
-            impl_->segments.begin(), impl_->segments.end());
-
+        // The committed stream now includes every promoted window and the
+        // finalize tail; a later push continues on the same timeline.
+        const auto& allSegments = impl_->streamedSegments;
         std::string text;
         for (const auto& s : allSegments) {
             if (!text.empty()) text += " ";
