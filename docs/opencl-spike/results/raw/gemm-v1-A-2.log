@@ -1,0 +1,8 @@
+device: QUALCOMM Adreno(TM) (OpenCL 3.0 Adreno(TM) 730)
+compile: file=gemm_q5_0.cl kernel=gemm_q5_0_v1 opts="-cl-std=CL2.0 -cl-mad-enable -D KERNEL_NAME=gemm_q5_0_v1 -D BM=64 -D BN=64 -D TM=4 -D TN=8 -D HALF_LOCAL=0 -D ACC_HALF=0 -D VEC_LOAD=0" err=0 (CL_SUCCESS) compile_ms=110.2
+--- build log (5 bytes) ---
+Pass
+--- end build log ---
+kernel info: max_wg=384 local_mem=16384 pref_wg_multiple=64
+gemm variant=v1 m=1024 n=1500 k=1024 bm=64 bn=64 tm=4 tn=8 half_local=0 acc_half=0 vec=0 wg=128
+RESULT {"kernel":"gemm","variant":"v1","m":1024,"n":1500,"k":1024,"iters":3,"median_ms":440.2760,"min_ms":440.2519,"max_ms":442.6109,"wall_ms":1325.1273,"gflops":7.145,"compile_ms":110.2,"wg":128,"max_wg":384,"local_mem":16384,"checksum":3620.211688,"maxabs":14.748071,"flops":3145728000}

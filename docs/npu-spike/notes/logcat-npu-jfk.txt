@@ -1,0 +1,60 @@
+12-19 01:08:37.421 19352 19357 E npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/apps_std_imp.c:360::error: 9: 0 == (nErr = apps_std_FILE_get(sin, &sinfo))
+12-19 01:08:37.422 19352 19357 E npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/apps_std_imp.c:235:Error 0x9: apps_std_FILE_get failed for fd 0x464, errno Bad file descriptor 
+12-19 01:08:37.422 19352 19357 E npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/apps_std_imp.c:508::error: 9: 0 == (nErr = apps_std_FILE_get(sin, &sinfo))
+12-19 01:08:37.422 19352 19357 E npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/apps_std_imp.c:529:Error 0x9: fseek failed for 464, errno is Bad file descriptor
+12-19 01:08:37.423 19352 19357 E npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/rpcmem_android.c:359:Warning: rpcmem_alloc_internal: uncached buffers not supported, moving ahead with cached buffer.
+12-19 01:08:37.424 19352 19357 E npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/apps_std_imp.c:235:Error 0x9: apps_std_FILE_get failed for fd 0x464, errno Bad file descriptor 
+12-19 01:08:37.424 19352 19357 E npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/apps_std_imp.c:508::error: 9: 0 == (nErr = apps_std_FILE_get(sin, &sinfo))
+12-19 01:08:37.424 19352 19357 E npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/apps_std_imp.c:529:Error 0x9: fseek failed for 464, errno is Bad file descriptor
+12-19 01:08:37.425 19352 19357 E npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/apps_std_imp.c:235:Error 0x9: apps_std_FILE_get failed for fd 0x464, errno Bad file descriptor 
+12-19 01:08:37.425 19352 19357 E npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/apps_std_imp.c:360::error: 9: 0 == (nErr = apps_std_FILE_get(sin, &sinfo))
+12-19 01:08:37.431 19352 19357 E npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/apps_std_imp.c:235:Error 0x9: apps_std_FILE_get failed for fd 0x464, errno Bad file descriptor 
+12-19 01:08:37.431 19352 19357 E npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/apps_std_imp.c:508::error: 9: 0 == (nErr = apps_std_FILE_get(sin, &sinfo))
+12-19 01:08:37.431 19352 19357 E npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/apps_std_imp.c:529:Error 0x9: fseek failed for 464, errno is Bad file descriptor
+12-19 01:08:37.432 19352 19357 E npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/apps_std_imp.c:235:Error 0x9: apps_std_FILE_get failed for fd 0x464, errno Bad file descriptor 
+12-19 01:08:37.433 19352 19357 E npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/apps_std_imp.c:360::error: 9: 0 == (nErr = apps_std_FILE_get(sin, &sinfo))
+12-19 01:08:37.434 19352 19357 E npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/apps_std_imp.c:235:Error 0x9: apps_std_FILE_get failed for fd 0x464, errno Bad file descriptor 
+12-19 01:08:37.435 19352 19357 E npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/apps_std_imp.c:334::error: 9: 0 == (nErr = apps_std_FILE_get(sin, &sinfo))
+12-19 01:08:37.435 19352 19357 E npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/apps_std_imp.c:346:Error 0x9: freopen for 464 failed. errno: Bad file descriptor
+12-19 01:08:37.436 19352 19357 W npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/apps_std_imp.c:893: Warning: apps_std_fopen_with_env failed with 0x2 for libc++abi.so.1 (No such file or directory)
+12-19 01:08:37.437  2053  2060 I cdsprpcd: vendor/qcom/proprietary/adsprpc/src/apps_std_imp.c:860: Successfully opened file /vendor/dsp/cdsp/libc++abi.so.1
+12-19 01:08:37.437 19352 19357 E npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/rpcmem_android.c:359:Warning: rpcmem_alloc_internal: uncached buffers not supported, moving ahead with cached buffer.
+12-19 01:08:37.438 19352 19357 E npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/apps_std_imp.c:235:Error 0x9: apps_std_FILE_get failed for fd 0x464, errno Bad file descriptor 
+12-19 01:08:37.439 19352 19357 E npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/apps_std_imp.c:508::error: 9: 0 == (nErr = apps_std_FILE_get(sin, &sinfo))
+12-19 01:08:37.439 19352 19357 E npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/apps_std_imp.c:529:Error 0x9: fseek failed for 464, errno is Bad file descriptor
+12-19 01:08:37.440 19352 19357 E npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/apps_std_imp.c:235:Error 0x9: apps_std_FILE_get failed for fd 0x464, errno Bad file descriptor 
+12-19 01:08:37.441 19352 19357 E npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/apps_std_imp.c:360::error: 9: 0 == (nErr = apps_std_FILE_get(sin, &sinfo))
+12-19 01:08:37.442 19352 19357 E npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/apps_std_imp.c:235:Error 0x9: apps_std_FILE_get failed for fd 0x464, errno Bad file descriptor 
+12-19 01:08:37.442 19352 19357 E npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/apps_std_imp.c:508::error: 9: 0 == (nErr = apps_std_FILE_get(sin, &sinfo))
+12-19 01:08:37.442 19352 19357 E npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/apps_std_imp.c:529:Error 0x9: fseek failed for 464, errno is Bad file descriptor
+12-19 01:08:37.442 19352 19357 E npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/rpcmem_android.c:359:Warning: rpcmem_alloc_internal: uncached buffers not supported, moving ahead with cached buffer.
+12-19 01:08:37.443 19352 19357 E npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/apps_std_imp.c:235:Error 0x9: apps_std_FILE_get failed for fd 0x464, errno Bad file descriptor 
+12-19 01:08:37.444 19352 19357 E npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/apps_std_imp.c:508::error: 9: 0 == (nErr = apps_std_FILE_get(sin, &sinfo))
+12-19 01:08:37.444 19352 19357 E npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/apps_std_imp.c:529:Error 0x9: fseek failed for 464, errno is Bad file descriptor
+12-19 01:08:37.445 19352 19357 E npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/apps_std_imp.c:235:Error 0x9: apps_std_FILE_get failed for fd 0x464, errno Bad file descriptor 
+12-19 01:08:37.445 19352 19357 E npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/apps_std_imp.c:360::error: 9: 0 == (nErr = apps_std_FILE_get(sin, &sinfo))
+12-19 01:08:37.447 19352 19357 E npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/apps_std_imp.c:235:Error 0x9: apps_std_FILE_get failed for fd 0x464, errno Bad file descriptor 
+12-19 01:08:37.447 19352 19357 E npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/apps_std_imp.c:508::error: 9: 0 == (nErr = apps_std_FILE_get(sin, &sinfo))
+12-19 01:08:37.447 19352 19357 E npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/apps_std_imp.c:529:Error 0x9: fseek failed for 464, errno is Bad file descriptor
+12-19 01:08:37.448 19352 19357 E npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/apps_std_imp.c:235:Error 0x9: apps_std_FILE_get failed for fd 0x464, errno Bad file descriptor 
+12-19 01:08:37.449 19352 19357 E npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/apps_std_imp.c:360::error: 9: 0 == (nErr = apps_std_FILE_get(sin, &sinfo))
+12-19 01:08:37.451 19352 19357 E npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/apps_std_imp.c:235:Error 0x9: apps_std_FILE_get failed for fd 0x464, errno Bad file descriptor 
+12-19 01:08:37.451 19352 19357 E npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/apps_std_imp.c:334::error: 9: 0 == (nErr = apps_std_FILE_get(sin, &sinfo))
+12-19 01:08:37.451 19352 19357 E npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/apps_std_imp.c:346:Error 0x9: freopen for 464 failed. errno: Bad file descriptor
+12-19 01:08:37.501 19352 19352 I npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/fastrpc_apps_user.c:1499: remote_handle64_open: Successfully opened handle 0x78caed0 for file:///libQnnHtpV69Skel.so?qnn_2_51_0_skel_handle_invoke&_modver=1.0&_dom=cdsp on domain 3
+12-19 01:08:37.507 19352 19357 E npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/rpcmem_android.c:359:Warning: rpcmem_alloc_internal: uncached buffers not supported, moving ahead with cached buffer.
+12-19 01:08:37.645 19352 19357 E npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/rpcmem_android.c:359:Warning: rpcmem_alloc_internal: uncached buffers not supported, moving ahead with cached buffer.
+12-19 01:08:37.654 19352 19357 E npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/rpcmem_android.c:359:Warning: rpcmem_alloc_internal: uncached buffers not supported, moving ahead with cached buffer.
+12-19 01:08:37.704  4650  5280 D SmartNetworkRecoveryController: doRecovery policy:-1 ddsPhoneId:1 dataType:13
+12-19 01:08:37.743 19352 19352 W onnxruntime:  [W:onnxruntime:NpuWhisper, qnn_execution_provider.cc:489 QNNExecutionProvider] File mapped weights feature is only available on Windows arm64 devices for QNN API versions >= 2.32. Feature will be disabled by default
+12-19 01:08:39.053 19352 19352 I npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/fastrpc_apps_user.c:1524: remote_handle_close: closed handle 0xebe430
+12-19 01:08:39.053 19352 19352 I npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/fastrpc_apps_user.c:2631: domain_deinit for domain 3: dev 8
+12-19 01:08:39.054 19352 19357 E npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/fastrpc_apps_user.c:3407: exit_thread current process1 thread exit nErr = 0x8000040d domain 3, handle 0xb4000070078caed0
+12-19 01:08:39.054 19352 19358 W npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/log_config.c:368:Warning: file_watcher_thread received exit for domain 3, file npu_whisper_cli.farf
+12-19 01:08:39.054 19352 19358 I npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/log_config.c:415: file_watcher_thread exiting for domain 3
+12-19 01:08:39.055 19352 19352 I npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/mod_table.c:772: open_mod_table_close: closed reverse module apps_mem with handle 0xec374ec0
+12-19 01:08:39.055 19352 19352 I npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/mod_table.c:772: open_mod_table_close: closed reverse module apps_std with handle 0xec374dc0
+12-19 01:08:39.055 19352 19352 I npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/fastrpc_apps_user.c:2826: close_device_node: close device 8 thru HAL on domain 3
+12-19 01:08:39.059 19352 19352 I dsp-client: DspClient.cpp (152): close_hal_session: closed device fd 8 on domain 3
+12-19 01:08:39.059 19352 19352 I npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/fastrpc_apps_user.c:1563: remote_handle64_close: closed handle 0xb4000070078caed0
+12-19 01:08:39.100 31906 31906 I adbd    : in ShellService: logcat -d -t 400 | grep -i -E "qnn|htp|fastrpc|cdsprpc|adsprpc|onnx|dsp" | tail -60

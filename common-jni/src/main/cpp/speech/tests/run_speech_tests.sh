@@ -26,12 +26,22 @@ trap 'rm -rf "$BUILD"' EXIT
 # The legacy Whisper adapter also serves live captions. Stub only its pinned C
 # API so decoder failures exercise production worker/finalize/batch behavior.
 CPP="$(dirname "$SPEECH")"
-"${CXX:-c++}" -std=c++17 -O1 -g -Wall -Wextra -fsanitize=address,undefined \
+"${CXX:-c++}" -std=c++17 -O1 -g -Wall -Wextra -Wno-changes-meaning -fsanitize=address,undefined \
   -DWHISPER_AVAILABLE=1 -I"$CPP/common" -I"$CPP/whisper/upstream/include" -I"$CPP/whisper/upstream/ggml/include" \
   "$CPP/whisper/tests/whisper_failure_test.cpp" "$CPP/whisper/whisper_engine.cpp" \
   "$CPP/common/json_utils.cpp" "$CPP/common/engine_interface.cpp" "$CPP/common/logging.cpp" \
   -pthread -o "$BUILD/whisper_failure_test"
 "$BUILD/whisper_failure_test"
+
+# Streaming window assembly: finalize offset, unified dedup, window clamps,
+# empty-tail clearing and post-finalize continuation against deterministic
+# fake decoder output (production worker/finalize paths, no weights).
+"${CXX:-c++}" -std=c++17 -O1 -g -Wall -Wextra -Wno-changes-meaning -fsanitize=address,undefined \
+  -DWHISPER_AVAILABLE=1 -I"$CPP/common" -I"$CPP/whisper/upstream/include" -I"$CPP/whisper/upstream/ggml/include" \
+  "$SPEECH/tests/whisper_streaming_test.cpp" "$CPP/whisper/whisper_engine.cpp" \
+  "$CPP/common/json_utils.cpp" "$CPP/common/engine_interface.cpp" "$CPP/common/logging.cpp" \
+  -pthread -o "$BUILD/whisper_streaming_test"
+"$BUILD/whisper_streaming_test"
 
 # Fake the QVAC model API, retaining the production plugin and owner session.
 "${CXX:-c++}" -std=c++17 -O1 -g -Wall -Wextra -fsanitize=address,undefined \

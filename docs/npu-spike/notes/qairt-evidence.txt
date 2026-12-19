@@ -1,0 +1,22 @@
+# QAIRT Community SDK download probe (2026-12-19, host Arch Linux)
+# Docs: https://docs.qualcomm.com/doc/80-70029-15B/topic/qairt-install.html
+#   "Direct Download | No prerequisites for download | 2.43.0.260128"
+$ curl -sIL 'https://softwarecenter.qualcomm.com/api/download/software/sdks/Qualcomm_AI_Runtime_Community/All/2.43.0.260128/v2.43.0.260128.zip' | head
+HTTP/2 301
+location: https://apigwx-aws.qualcomm.com:443/qsc/public/v1/api/download/software/sdks/Qualcomm_AI_Runtime_Community/All/2.43.0.260128/v2.43.0.260128.zip
+HTTP/2 403
+content-type: application/xml
+# NOTE: HEAD is 403, but GET Range works:
+$ curl -sL -r 0-0 -D - -o /dev/null 'https://softwarecenter.qualcomm.com/api/download/software/sdks/Qualcomm_AI_Runtime_Community/All/2.43.0.260128/v2.43.0.260128.zip' | grep -i -E 'HTTP/|content-range|content-type'
+HTTP/2 301
+HTTP/2 206
+content-type: application/x-zip-compressed
+content-range: bytes 0-0/1545361255
+# 1 KB body starts with zip magic:
+$ xxd /tmp/hearth-npu/qairt_head.bin | head -1
+00000000: 504b 0304 0a00 0000 0000 6591 3e5c 0000  PK........e.>\..
+# Guessed newer version direct URL is 404:
+$ curl -sL -r 0-0 -D - -o /dev/null '.../All/2.53.40.260929/v2.53.40.260929.zip' | grep -i HTTP
+HTTP/2 301
+HTTP/2 404
+# Workbench: qai-hub 0.61.0 on PyPI; requires Qualcomm ID + API token (env has no QAI_HUB_API_TOKEN).

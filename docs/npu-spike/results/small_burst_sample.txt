@@ -1,0 +1,8 @@
+AUDIO_SAMPLES=225151 DURATION_S=14.072
+INIT_MS=693.8
+RESULT run=0 mel_ms=248.0 enc_ms=83.0 dec_ms=416.9 dec_steps=35 dec_ms_per_tok=11.91 tokens=31 avg_p=0.919 no_speech=0.0418
+TEXT run=0  Some call me nature. Others call me mother nature. I've been here for over 4.5 billion years. 22,500 times longer than you.
+TOKENS run=0 2188,818,385,3687,13,20277,818,385,2895,3687,13,286,600,668,510,337,670,1017,13,20,5218,924,13,5853,11,7526,1413,2854,813,291,13
+RESULT run=1 mel_ms=245.2 enc_ms=74.4 dec_ms=426.9 dec_steps=35 dec_ms_per_tok=12.20 tokens=31 avg_p=0.919 no_speech=0.0418
+TEXT run=1  Some call me nature. Others call me mother nature. I've been here for over 4.5 billion years. 22,500 times longer than you.
+TOKENS run=1 2188,818,385,3687,13,20277,818,385,2895,3687,13,286,600,668,510,337,670,1017,13,20,5218,924,13,5853,11,7526,1413,2854,813,291,13

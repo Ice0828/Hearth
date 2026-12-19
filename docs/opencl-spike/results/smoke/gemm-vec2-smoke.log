@@ -1,0 +1,13 @@
+/home/cww/Downloads/opencl-spike/bin/cl_bench: 1 file pushed, 0 skipped. 322.4 MB/s (650544 bytes in 0.002s)
+kernel info: max_wg=512 local_mem=12288 pref_wg_multiple=64
+RESULT {"kernel":"gemm","variant":"v10","m":1024,"n":1500,"k":1024,"iters":2,"median_ms":20.9979,"min_ms":20.9800,"max_ms":20.9979,"wall_ms":45.3902,"gflops":149.812,"compile_ms":70.5,"wg":512,"max_wg":512,"local_mem":12288,"checksum":3620.271209,"maxabs":14.748079,"flops":3145728000}
+kernel info: max_wg=384 local_mem=12288 pref_wg_multiple=64
+RESULT {"kernel":"gemm","variant":"v14","m":1024,"n":1500,"k":1024,"iters":2,"median_ms":17.8980,"min_ms":17.2288,"max_ms":17.8980,"wall_ms":36.9486,"gflops":175.759,"compile_ms":76.5,"wg":256,"max_wg":384,"local_mem":12288,"checksum":3620.271209,"maxabs":14.748079,"flops":3145728000}
+kernel info: max_wg=512 local_mem=16384 pref_wg_multiple=64
+RESULT {"kernel":"gemm","variant":"v15","m":1024,"n":1500,"k":1024,"iters":2,"median_ms":14.9860,"min_ms":14.9678,"max_ms":14.9860,"wall_ms":31.3194,"gflops":209.911,"compile_ms":69.2,"wg":512,"max_wg":512,"local_mem":16384,"checksum":3620.271209,"maxabs":14.748079,"flops":3145728000}
+kernel info: max_wg=384 local_mem=20480 pref_wg_multiple=64
+RESULT {"kernel":"gemm","variant":"v16","m":1024,"n":1500,"k":1024,"error":"max_wg=384 < wg=512"}
+kernel info: max_wg=640 local_mem=12288 pref_wg_multiple=64
+RESULT {"kernel":"gemm","variant":"v17","m":1024,"n":1500,"k":1024,"iters":2,"median_ms":20.1728,"min_ms":20.1521,"max_ms":20.1728,"wall_ms":41.7806,"gflops":155.939,"compile_ms":59.2,"wg":512,"max_wg":640,"local_mem":12288,"checksum":3620.271209,"maxabs":14.748079,"flops":3145728000}
+kernel info: max_wg=640 local_mem=16384 pref_wg_multiple=64
+RESULT {"kernel":"gemm","variant":"v18","m":1024,"n":1500,"k":1024,"error":"max_wg=640 < wg=1024"}

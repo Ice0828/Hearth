@@ -1,0 +1,12 @@
+ggml-hex: Loading driver libcdsprpc.so
+ggml-hex: forcing ndev to 1 for SoCs archs lower than v75.
+ggml-hex: v69 uses FP16 HMX matmul/GDN/FA (capping MM_SELECT=2, FA_SELECT=2, LI_SELECT=1)
+ggml-hex: Hexagon backend (experimental) : allocating new registry : ndev 1
+ggml-hex: Hexagon Arch version v69, DMA64 disabled
+ggml-hex: device 0: HTP0 (phys=0, virt=0, domain=cdsp:3)
+| model                          |       size |     params | backend    | ngl | dev          |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | --: | ------------ | --------------: | -------------------: |
+| qwen2 1B Q4_0                  | 403.20 MiB |   630.17 M | HTP        |  99 | HTP0         |           pp128 |       2843.23 ± 5.66 |
+| qwen2 1B Q4_0                  | 403.20 MiB |   630.17 M | HTP        |  99 | HTP0         |            tg64 |         62.34 ± 0.15 |
+
+build: fe27d4c (40)

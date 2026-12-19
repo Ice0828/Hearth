@@ -48,6 +48,47 @@ public:
         (void)api->deviceDescription();
         return *api;
     }
+    static const HearthWhisperApi& hexagon() {
+        // Optional ARM64-only Hexagon NPU runtime. Loaded RTLD_LOCAL so its
+        // dynamic libggml*.so dependencies do not collide with the statically
+        // linked hidden GGML inside the Vulkan DSO.
+        static std::mutex mutex;
+        static void* library = nullptr;
+        static const HearthWhisperApi* candidate = nullptr;
+        static std::string probeError;
+        std::lock_guard<std::mutex> lock(mutex);
+        if (!library) {
+#if defined(__APPLE__)
+            const char* name = "libhearth_whisper_hexagon.dylib";
+#else
+            const char* name = "libhearth_whisper_hexagon.so";
+#endif
+            void* opened = dlopen(name, RTLD_NOW | RTLD_LOCAL);
+            if (!opened) {
+                const char* error = dlerror();
+                throw std::runtime_error(std::string("Whisper Hexagon NPU runtime is unavailable: ") +
+                                         (error ? error : "loader failed") + ".");
+            }
+            auto get = reinterpret_cast<const HearthWhisperApi* (*)()>(
+                dlsym(opened, "hearth_whisper_hexagon_api_v1"));
+            const HearthWhisperApi* api = get ? get() : nullptr;
+            if (!hearthWhisperApiValid(api)) {
+                dlclose(opened);
+                throw std::runtime_error("Whisper Hexagon NPU runtime version or source revision mismatch.");
+            }
+            // Retain the module for process lifetime once validated: GGML
+            // backend registries and HTP callbacks may still reference it.
+            library = opened;
+            candidate = api;
+            try {
+                (void)candidate->deviceDescription();
+            } catch (const std::exception& e) {
+                probeError = e.what();
+            }
+        }
+        if (!probeError.empty()) throw std::runtime_error(probeError);
+        return *candidate;
+    }
 };
 }
 #endif

@@ -1,0 +1,25 @@
+#version 450
+// Same stream/reduce shape as gemv_q5_0.comp but reads pre-dequantized fp16
+// weights: 32 half values per block = 16 uint words (64 bytes).
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+layout(std430, binding = 0) readonly buffer F16 { uint w[]; };
+layout(std430, binding = 1) writeonly buffer Out { float out_data[]; };
+shared float sums[64];
+
+void main() {
+    uint block = gl_GlobalInvocationID.x;
+    uint base = block * 16u;
+    float acc = 0.0;
+    for (uint k = 0; k < 16u; ++k) {
+        vec2 v = unpackHalf2x16(w[base + k]);
+        acc += v.x + v.y;
+    }
+    uint lx = gl_LocalInvocationID.x;
+    sums[lx] = acc;
+    barrier();
+    for (uint stride = 32u; stride > 0u; stride >>= 1u) {
+        if (lx < stride) sums[lx] += sums[lx + stride];
+        barrier();
+    }
+    if (lx == 0u) out_data[gl_WorkGroupID.x] = sums[0];
+}

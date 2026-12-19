@@ -161,6 +161,12 @@ int main(){using namespace fixture;using namespace stt::speech;std::vector<float
  fails([&]{SpeechNativeSession s(v2,paired);},"Expected NVIDIA");
  fails([&]{SpeechNativeSession s(v2,config("xx"));},"source declaration");
  badVariant=true;fails([&]{SpeechNativeSession s(v2,config("fr"));},"architecture/variant mismatch");badVariant=false;check(models==0&&sessions==0);
+ // 2.1B declares the unsuffixed variant and is admitted only without a speaker-turn encoder.
+ nextVariant="cohere-transcribe-2.0";
+ {SpeechNativeSession s(v2,config("fr"),statsFn);s.push(audio.data(),16000,0);check(s.finish().find("\"language\":\"fr\"")!=std::string::npos);}
+ {auto speakerTurns=config("fr");speakerTurns.encoder="speaker-turns.gguf";
+  fails([&]{SpeechNativeSession s(v2,speakerTurns);},"architecture/variant mismatch");check(models==0&&sessions==0);}
+ badVariant=true;fails([&]{SpeechNativeSession s(v2,config("fr"));},"architecture/variant mismatch");badVariant=false;check(models==0&&sessions==0);
  nextArch="funasr_nano";nextVariant="fun-asr-mlt-nano-2512";
  {SpeechNativeSession s(*hearth_funasr_backend_v1(),config("auto"),statsFn);s.push(audio.data(),16000,0);check(s.finish().find("\"language\":\"ar\"")!=std::string::npos);}
  nextArch="voxtral_realtime";nextVariant="voxtral-mini-4b-realtime-2602";

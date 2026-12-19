@@ -96,7 +96,7 @@ data class SttConfig(
     /** Pinned or TOFU SHA-256 for the app-private model snapshot. */
     val modelSha256: String? = null,
     val whisperAcceleration: com.sal7one.common_jni.engine.whisper.WhisperAcceleration =
-        com.sal7one.common_jni.engine.whisper.WhisperAcceleration.CPU
+        com.sal7one.common_jni.engine.whisper.WhisperAcceleration.AUTO
 ) {
     companion object {
         const val SAMPLE_RATE_16K = 16000

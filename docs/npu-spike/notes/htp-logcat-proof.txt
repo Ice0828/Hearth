@@ -1,0 +1,2 @@
+12-19 01:08:37.501 19352 19352 I npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/fastrpc_apps_user.c:1499: remote_handle64_open: Successfully opened handle 0x78caed0 for file:///libQnnHtpV69Skel.so?qnn_2_51_0_skel_handle_invoke&_modver=1.0&_dom=cdsp on domain 3
+12-19 01:08:39.053 19352 19352 I npu_whisper_cli: vendor/qcom/proprietary/adsprpc/src/fastrpc_apps_user.c:2631: domain_deinit for domain 3: dev 8

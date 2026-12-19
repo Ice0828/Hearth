@@ -1,0 +1,5 @@
+AUDIO_SAMPLES=225151 DURATION_S=14.072
+INIT_MS=1931.3
+RESULT run=0 mel_ms=216.5 enc_ms=247.9 dec_ms=1643.3 dec_steps=35 dec_ms_per_tok=46.95 tokens=31 avg_p=0.879 no_speech=0.1633
+TEXT run=0  Some call me nature. Others call me mother nature. I've been here for over 4.5 billion years. 22,500 times longer than you.
+TOKENS run=0 2188,818,385,3687,13,20277,818,385,2895,3687,13,286,600,668,510,337,670,1017,13,20,5218,924,13,5853,11,7526,1413,2854,813,291,13

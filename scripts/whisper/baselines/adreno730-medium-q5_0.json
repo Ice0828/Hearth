@@ -1,0 +1,334 @@
+{
+  "schema": "hearth-whisper-baseline-v1",
+  "name": "adreno730-medium-q5_0",
+  "commit": "0168d9b05f04fa74bb2c7dbfe73333c6681a29f5",
+  "commitShort": "0168d9b",
+  "branch": "Ice0828/hearth-vk11-spike",
+  "collectedAt": "2026-12-19T01:22:00+08:00",
+  "device": {
+    "serial": "b01b1c26",
+    "model": "Redmi K60 / mondrian (23013RK75C)",
+    "android": "Android 15",
+    "gpu": "Adreno (TM) 730",
+    "vulkanApiVersion": "1.1.128",
+    "driver": "Qualcomm Technologies Inc. Adreno Vulkan Driver",
+    "benchRuntime": "libhearth_whisper_vulkan.so sha256 f98f0e84d78d0b57c106efe002a41926336d779ce474ebba684282c6d196a0d0 (0168d9b + whisper-perf-logger.patch; perf path inactive without GGML_VK_PERF_LOGGER)"
+  },
+  "model": {
+    "name": "ggml-medium-q5_0.bin",
+    "path": "/home/cww/Downloads/ggml-medium-q5_0.bin",
+    "sha256": "19fea4b380c3a618ec4723c3eef2eb785ffba0d0538cf43f8f235e7b3b34220f",
+    "bytes": 539212467
+  },
+  "command": "scripts/whisper/bench/device.sh --runtime-dir build/whisper-runtime/android --bench-bin <ref>/build/whisper-android-bench/stage/whisper_bench_android --fixtures-dir <ref>/build/whisper-host-bench/fixtures --out build/whisper-bench-results/baseline-*.json",
+  "fixtures": {
+    "sample_16k.wav": {
+      "fixture": "sample_16k.wav",
+      "sha256": "a8096a0c2ac136bcaf70143dc80ba576ade8dfbf7f9f30ecdec29b920ab3e3cb",
+      "audioDurationS": 14.071938,
+      "runtime": "Vulkan GPU: Adreno (TM) 730 + CPU",
+      "loadMs": 4489.63,
+      "loadSamplesMs": [
+        4476.69,
+        4489.63,
+        4526.68
+      ],
+      "loadSpreadPct": 1.113,
+      "batchMs": 34869.4,
+      "batchSamplesMs": [
+        34727.2,
+        34869.4,
+        35268.5
+      ],
+      "batchSpreadPct": 1.552,
+      "rtf": 2.478,
+      "text": "Some call me nature. Others call me Mother Nature. I've been here for over 4.5 billion years. 22,500 times longer than you.",
+      "textSha256": "5bd6f4e1449684e73addcf3752417a1b47d74cea57658f275a1a6cb40580b251",
+      "golden": "Some call me nature. Others call me Mother Nature. I've been here for over 4.5 billion years. 22,500 times longer than you.",
+      "textMatch": "exact",
+      "textConsistent": true,
+      "passed": true
+    },
+    "negation_trim.wav": {
+      "fixture": "negation_trim.wav",
+      "sha256": "8832d78058645e6c0e1e6f58bf296f154e1065da6950f48a8648d5f9bbb63323",
+      "audioDurationS": 7.357563,
+      "runtime": "Vulkan GPU: Adreno (TM) 730 + CPU",
+      "loadMs": 4587.23,
+      "loadSamplesMs": [
+        4587.23
+      ],
+      "loadSpreadPct": 0.0,
+      "batchMs": 33712.9,
+      "batchSamplesMs": [
+        33712.9
+      ],
+      "batchSpreadPct": 0.0,
+      "rtf": 4.582,
+      "text": "Do not send the payment today. No one should open the door. Ask not what your country can do for you.",
+      "textSha256": "f201ec10c62f53c5fef3bae617641a006a89eccc1e2cd34bb1cf5243a3c53577",
+      "golden": "Do not send the payment today. No one should open the door. Ask not what your country can do for you.",
+      "textMatch": "exact",
+      "textConsistent": true,
+      "passed": true
+    },
+    "negation.wav": {
+      "fixture": "negation.wav",
+      "sha256": "e9d0c9aedc4146491178a58650fa36f2de622bc0097d10fe13887a957b70c90a",
+      "audioDurationS": 7.371437,
+      "runtime": "Vulkan GPU: Adreno (TM) 730 + CPU",
+      "loadMs": 4722.66,
+      "loadSamplesMs": [
+        4722.66
+      ],
+      "loadSpreadPct": 0.0,
+      "batchMs": 33560.7,
+      "batchSamplesMs": [
+        33560.7
+      ],
+      "batchSpreadPct": 0.0,
+      "rtf": 4.553,
+      "text": "Do not send the payment today. No one should open the door. Ask not what your country can do for you.",
+      "textSha256": "f201ec10c62f53c5fef3bae617641a006a89eccc1e2cd34bb1cf5243a3c53577",
+      "golden": "Do not send the payment today. No one should open the door. Ask not what your country can do for you.",
+      "textMatch": "exact",
+      "textConsistent": true,
+      "passed": true
+    },
+    "jfk_trim.wav": {
+      "fixture": "jfk_trim.wav",
+      "sha256": "45e0fbaf69bb9123bbc6e2b00a2caa3912469b842ea2d75961451ad214e2d853",
+      "audioDurationS": 10.956312,
+      "runtime": "Vulkan GPU: Adreno (TM) 730 + CPU",
+      "loadMs": 5203.8,
+      "loadSamplesMs": [
+        5203.8
+      ],
+      "loadSpreadPct": 0.0,
+      "batchMs": 33819.8,
+      "batchSamplesMs": [
+        33819.8
+      ],
+      "batchSpreadPct": 0.0,
+      "rtf": 3.087,
+      "text": "And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.",
+      "textSha256": "37d003a932256f11d07e00d0c1478443140ea5e87d817b0f8bc577c1d2aa2e1b",
+      "golden": "And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.",
+      "textMatch": "exact",
+      "textConsistent": true,
+      "passed": true
+    }
+  },
+  "goldenTranscripts": {
+    "sample_16k.wav": "Some call me nature. Others call me Mother Nature. I've been here for over 4.5 billion years. 22,500 times longer than you.",
+    "negation_trim.wav": "Do not send the payment today. No one should open the door. Ask not what your country can do for you.",
+    "negation.wav": "Do not send the payment today. No one should open the door. Ask not what your country can do for you.",
+    "jfk_trim.wav": "And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country."
+  },
+  "stagesMs": {
+    "metric": "HEARTH_PROFILE instrumented build at 0168d9b, sample_16k, total batchMs 35954.5 (r4 report §8.4)",
+    "source": "/tmp/hearth-whisper-r4-integrated.md §8.4 / /tmp/hearth-whisper-r3-fa-report.md §8.4",
+    "conv": 742.2,
+    "encoder": 26090.0,
+    "cross": 2299.8,
+    "decode": 6058.8,
+    "matmul_q5_0": 15700.0,
+    "flash_attn_tiled": 12000.0,
+    "note": "r4 task brief numbers: encoder 26.1 s, Q5_0 matmul 15.7 s, tiled FA 12.0 s, decode 6.1 s, cross 2.3 s, conv 0.74 s"
+  },
+  "perfLoggerCrossCheck": {
+    "command": "GGML_VK_PERF_LOGGER=1 LD_LIBRARY_PATH=. ./whisper_bench_android medium.bin <sha> jfk_trim.wav vulkan 1",
+    "batchMs": 34045.5,
+    "textMatch": "exact",
+    "graphCount": 34,
+    "graphTotalMs": 32223.851,
+    "note": "GGML_VK_PERF_LOGGER=1 on Adreno 730 (Vulkan 1.1) now exits 0 via destroy/create query pool fallback; graph sum excludes CPU-side gaps/mel/sample",
+    "topOps": {
+      "FLASH_ATTN_EXT": {
+        "count": 1512,
+        "totalMs": 14534.48,
+        "avgUs": 9612.751
+      },
+      "MUL_MAT q5_0 m=1024 n=1500 k=1024": {
+        "count": 144,
+        "totalMs": 6816.446,
+        "avgUs": 47336.433
+      },
+      "MUL_MAT q5_0 m=1024 n=1500 k=4096": {
+        "count": 24,
+        "totalMs": 4497.264,
+        "avgUs": 187386.0
+      },
+      "MUL_MAT q5_0 m=4096 n=1500 k=1024": {
+        "count": 24,
+        "totalMs": 4369.488,
+        "avgUs": 182062.0
+      },
+      "MUL_MAT_VEC q5_0 m=1024 n=1 k=1024": {
+        "count": 4320,
+        "totalMs": 345.846,
+        "avgUs": 80.057
+      },
+      "MUL_MAT f16 m=1500 n=1024 k=3072": {
+        "count": 1,
+        "totalMs": 252.11,
+        "avgUs": 252110.0
+      },
+      "ADD": {
+        "count": 9978,
+        "totalMs": 233.623,
+        "avgUs": 23.414
+      },
+      "MUL_MAT_VEC q5_0 m=4096 n=1 k=1024": {
+        "count": 720,
+        "totalMs": 171.522,
+        "avgUs": 238.226
+      }
+    }
+  },
+  "hostRtx": {
+    "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU",
+    "vulkanApiVersion": "1.4.357 (Vulkan loader 1.4.363)",
+    "protocol": "flock /tmp/hearth-rtx.lock + systemctl --user stop/start qwen4-strata (trap) + VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/nvidia_icd.json + timeout",
+    "r4ReferenceBatchMs": {
+      "source": "/tmp/hearth-whisper-r4-integrated.md §3.1 (base = 0168d9b, high host load; medians)",
+      "base0168d9b": {
+        "sample_16k.wav": 341.0,
+        "negation_trim.wav": 256.2,
+        "negation.wav": 255.0,
+        "jfk_trim.wav": 282.6
+      },
+      "pairedSampleMedian": {
+        "base0168d9b": 326.1,
+        "new": 300.3
+      }
+    },
+    "measured20261219": {
+      "source": "scripts/whisper/bench/host/run_host_bench.sh --before-dir /tmp/r5-base-lib --after-dir build/whisper-runtime/host --fixtures all --host-runs 3",
+      "note": "shared host load 7-17 during run; batchSpreadPct 22-38% => timing noise dominates, values informational only",
+      "before0168d9b": {
+        "sample_16k.wav": {
+          "sha256": "a8096a0c2ac136bcaf70143dc80ba576ade8dfbf7f9f30ecdec29b920ab3e3cb",
+          "loadMs": 2119.04,
+          "batchMs": 299.95,
+          "rtf": 0.021,
+          "loadSpreadPct": 12.829,
+          "batchSpreadPct": 31.001,
+          "text": "Some call me nature. Others call me Mother Nature. I've been here for over 4.5 billion years, 22,500 times longer than you.",
+          "textMatch": "punctuation_variant",
+          "golden": "Some call me nature. Others call me Mother Nature. I've been here for over 4.5 billion years. 22,500 times longer than you."
+        },
+        "negation_trim.wav": {
+          "sha256": "8832d78058645e6c0e1e6f58bf296f154e1065da6950f48a8648d5f9bbb63323",
+          "loadMs": 2015.79,
+          "batchMs": 259.38,
+          "rtf": 0.035,
+          "loadSpreadPct": 7.977,
+          "batchSpreadPct": 36.379,
+          "text": "Do not send the payment today. No one should open the door. Ask not what your country can do for you.",
+          "textMatch": "exact",
+          "golden": "Do not send the payment today. No one should open the door. Ask not what your country can do for you."
+        },
+        "negation.wav": {
+          "sha256": "e9d0c9aedc4146491178a58650fa36f2de622bc0097d10fe13887a957b70c90a",
+          "loadMs": 2087.06,
+          "batchMs": 282.03,
+          "rtf": 0.038,
+          "loadSpreadPct": 10.419,
+          "batchSpreadPct": 23.945,
+          "text": "Do not send the payment today. No one should open the door. Ask not what your country can do for you.",
+          "textMatch": "exact",
+          "golden": "Do not send the payment today. No one should open the door. Ask not what your country can do for you."
+        },
+        "jfk_trim.wav": {
+          "sha256": "45e0fbaf69bb9123bbc6e2b00a2caa3912469b842ea2d75961451ad214e2d853",
+          "loadMs": 1934.96,
+          "batchMs": 283.28,
+          "rtf": 0.026,
+          "loadSpreadPct": 4.055,
+          "batchSpreadPct": 38.37,
+          "text": "And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.",
+          "textMatch": "exact",
+          "golden": "And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country."
+        }
+      },
+      "afterPerfPatch": {
+        "sample_16k.wav": {
+          "sha256": "a8096a0c2ac136bcaf70143dc80ba576ade8dfbf7f9f30ecdec29b920ab3e3cb",
+          "loadMs": 2224.88,
+          "batchMs": 276.2,
+          "rtf": 0.02,
+          "loadSpreadPct": 32.863,
+          "batchSpreadPct": 35.016,
+          "text": "Some call me nature. Others call me Mother Nature. I've been here for over 4.5 billion years, 22,500 times longer than you.",
+          "textMatch": "punctuation_variant",
+          "golden": "Some call me nature. Others call me Mother Nature. I've been here for over 4.5 billion years. 22,500 times longer than you."
+        },
+        "negation_trim.wav": {
+          "sha256": "8832d78058645e6c0e1e6f58bf296f154e1065da6950f48a8648d5f9bbb63323",
+          "loadMs": 2177.29,
+          "batchMs": 223.7,
+          "rtf": 0.03,
+          "loadSpreadPct": 12.595,
+          "batchSpreadPct": 26.171,
+          "text": "Do not send the payment today. No one should open the door. Ask not what your country can do for you.",
+          "textMatch": "exact",
+          "golden": "Do not send the payment today. No one should open the door. Ask not what your country can do for you."
+        },
+        "negation.wav": {
+          "sha256": "e9d0c9aedc4146491178a58650fa36f2de622bc0097d10fe13887a957b70c90a",
+          "loadMs": 2026.4,
+          "batchMs": 217.88,
+          "rtf": 0.03,
+          "loadSpreadPct": 7.835,
+          "batchSpreadPct": 30.346,
+          "text": "Do not send the payment today. No one should open the door. Ask not what your country can do for you.",
+          "textMatch": "exact",
+          "golden": "Do not send the payment today. No one should open the door. Ask not what your country can do for you."
+        },
+        "jfk_trim.wav": {
+          "sha256": "45e0fbaf69bb9123bbc6e2b00a2caa3912469b842ea2d75961451ad214e2d853",
+          "loadMs": 1983.91,
+          "batchMs": 226.15,
+          "rtf": 0.021,
+          "loadSpreadPct": 7.693,
+          "batchSpreadPct": 22.331,
+          "text": "And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.",
+          "textMatch": "exact",
+          "golden": "And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country."
+        }
+      },
+      "kernelCheck": {
+        "shape": {
+          "M": 1024,
+          "N": 32,
+          "K": 1024
+        },
+        "dtype": "Q5_0",
+        "after": {
+          "cosine": 0.999991354,
+          "l2Rel": 0.00415850312,
+          "maxAbs": 0.21219635,
+          "cpuMs": 4.397,
+          "gpuMs": 0.0623,
+          "passed": true
+        },
+        "before": {
+          "cosine": 0.999991354,
+          "l2Rel": 0.00415850312,
+          "maxAbs": 0.21219635,
+          "cpuMs": 3.0098,
+          "gpuMs": 0.0585,
+          "passed": true
+        },
+        "toleranceRule": "cosine>=0.9999 or l2Rel<=1e-3"
+      }
+    }
+  },
+  "notes": [
+    "真机 sample_16k 为 --runs 3 中位数（load spread 1.11%, batch spread 1.55%, 均 <=3%）；其余三 fixture 为单次运行（spread 0）。",
+    "r4 报告 §6.1 shipped 0168d9b 参考值：sample batchMs 34598.8 / RTF 2.46；negation_trim 33461.5；negation 33657.2；jfk 33518.5。本次实测在其 ±2% 内。",
+    "设备端 sample 文本是黄金转录（years. 22,500）；host smoke batch 偶发 years, 22,500（仅标点差异，已列入允许变体）。",
+    "Android DSO 包含 whisper-perf-logger.patch：仅在 GGML_VK_PERF_LOGGER=1 时生效，非 perf 路径与 0168d9b 字节码一致（同一编译单元新增分支在 vk_perf_logger_enabled 为 false 时不执行）。"
+  ]
+}

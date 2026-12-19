@@ -75,7 +75,7 @@ internal fun BenchmarkResultsTable(
     val rows = remember(results, task, source, target, query, status, allInputs, allLanguages, actualGpuOnly, activeCohort, sort) {
         BenchmarkTableModel.sorted(BenchmarkTableModel.filtered(
             BenchmarkTableModel.scopedRows(results, task, source, target, allInputs, allLanguages, activeCohort), query, status,
-        ).filter { !actualGpuOnly || it.actualAcceleration?.lowercase(Locale.ROOT) in setOf("vulkan", "opencl", "metal", "cuda") }, sort)
+        ).filter { !actualGpuOnly || it.actualAcceleration?.lowercase(Locale.ROOT) in setOf("vulkan", "opencl", "metal", "cuda", "npu") }, sort)
     }
     LaunchedEffect(query, status, allInputs, allLanguages, actualGpuOnly, activeCohort, sort) { page = 0 }
     val pageSize = 25
