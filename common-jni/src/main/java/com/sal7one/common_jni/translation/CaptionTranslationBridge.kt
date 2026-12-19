@@ -36,6 +36,8 @@ class CaptionTranslationBridge(
     val hasPendingWork: Boolean get() = synchronized(lock) { !closed.get() && pending > 0 }
     private val closed = AtomicBoolean(false)
     private val queue = Channel<Request>(capacity)
+    /** Last published notice: consecutive identical failures must not re-notify the overlay. */
+    private var lastNotice: String? = null
     @Volatile private var translator: CancellableTextTranslator? = null
     private val job = scope.launch(Dispatchers.IO) {
         try {
@@ -52,8 +54,8 @@ class CaptionTranslationBridge(
                 directions = active.captionDirections(to)
                 progress("Translator ready · waiting for a completed caption")
             } catch (e: CancellationException) { throw e }
-            catch (e: LinkageError) { if (!closed.get()) notice(e.toString()); return@launch }
-            catch (e: Exception) { if (!closed.get()) notice(e.message ?: e.toString()); return@launch }
+            catch (e: LinkageError) { if (!closed.get()) notify(e.toString()); return@launch }
+            catch (e: Exception) { if (!closed.get()) notify(e.message ?: e.toString()); return@launch }
             val preparedAt = clock()
             for (request in queue) {
                 if (closed.get()) break
@@ -65,7 +67,7 @@ class CaptionTranslationBridge(
                     check(source != null || active.supportsAutoSource) {
                         "Source language is unknown or mixed. Choose the spoken language to enable local translation; CC continues"
                     }
-                    if (source == to) { publish(request) { notice(null) }; continue }
+                    if (source == to) { publish(request) { notify(null) }; continue }
                     if (closed.get() || !isActive) break
                     val direction = source?.let {
                         TranslationDirection(it, to).also { direction ->
@@ -96,12 +98,12 @@ class CaptionTranslationBridge(
                         )
                         if (cached == null && source != null) recent?.remember(request.text, source, text)
                         result(request.id, text, stages)
-                        notice(null)
+                        notify(null)
                         completed = true
                     }
                 } catch (e: CancellationException) { throw e }
-                catch (e: LinkageError) { publish(request) { notice(e.toString()) } }
-                catch (e: Exception) { publish(request) { notice(e.message ?: e.toString()) } }
+                catch (e: LinkageError) { publish(request) { notify(e.toString()) } }
+                catch (e: Exception) { publish(request) { notify(e.message ?: e.toString()) } }
                 finally {
                     // Keep the completed line's stage timing visible; only a
                     // failed request needs its transient progress cleared.
@@ -116,10 +118,10 @@ class CaptionTranslationBridge(
     }
     fun offer(id: Long, text: String, source: String?): Boolean = synchronized(lock) {
         if (closed.get() || text.isBlank()) return false
-        if (text.length > 2000) { notice("Caption exceeds 2000 characters; this line stays CC only"); return false }
+        if (text.length > 2000) { notify("Caption exceeds 2000 characters; this line stays CC only"); return false }
         queue.trySend(Request(id, text, source, clock(), generation)).isSuccess.also {
             if (it) pending++
-            else if (!closed.get()) notice("Local translation queue is full; this line stays CC only")
+            else if (!closed.get()) notify("Local translation queue is full; this line stays CC only")
         }
     }
 
@@ -134,11 +136,19 @@ class CaptionTranslationBridge(
         recent?.clear()
         while (queue.tryReceive().isSuccess) { }
         pending = 0
-        notice(null)
+        notify(null)
     }
 
     private fun isCurrent(request: Request) = synchronized(lock) {
         !closed.get() && request.generation == generation
+    }
+    /** Publish only a changed notice: a repeated identical failure must not re-render the overlay. */
+    private fun notify(message: String?) {
+        synchronized(lock) {
+            if (message == lastNotice) return
+            lastNotice = message
+            notice(message)
+        }
     }
     private inline fun publish(request: Request, block: () -> Unit) = synchronized(lock) {
         if (!closed.get() && request.generation == generation) block()

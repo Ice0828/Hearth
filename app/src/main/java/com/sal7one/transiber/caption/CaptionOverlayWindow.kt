@@ -66,6 +66,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.testTag
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -187,8 +188,10 @@ fun CaptionOverlayWindow(
     if (television) {
         val content = live
         // Keep real errors visible, without rendering the phone's status/control chrome.
+        // A transient translation status must never push the caption text off the TV.
+        val caption = tvCaptionText(content, cfg)
         val message = state.error ?: state.historyError?.let { uiText(UiR.string.caption_history_error, it) }
-            ?: state.translationNotice ?: tvCaptionText(content, cfg)
+            ?: caption.ifBlank { state.translationStatus ?: state.translationNotice ?: "" }
         TvOverlayText(message, cfg, Modifier.fillMaxWidth().height(availableHeightDp.coerceAtLeast(1f).dp))
         return
     }
@@ -509,6 +512,12 @@ private fun CaptionBody(
             }, color = palette.onSurface, fontSize = 14.sp)
         }
         // Keep diagnostic counters above the text: live scrolling must land on captions.
+        // Transient translation failures live here too, as one bounded line, so they can
+        // never replace or crowd out the caption body.
+        state.translationStatus?.takeUnless { minimal }?.let {
+            Text(it, color = palette.accent, fontSize = 11.sp, maxLines = 2,
+                overflow = TextOverflow.Ellipsis)
+        }
         state.localTranslationMetrics?.takeUnless { minimal }?.let {
             Text(it, color = palette.onSurfaceMuted, fontSize = 11.sp)
         }
@@ -553,7 +562,8 @@ private fun CaptionBody(
             Text(uiText(UiR.string.caption_history_error, it), color = palette.accent, fontSize = 12.sp)
         }
         state.translationNotice?.let {
-            Text(it, color = palette.accent, fontSize = 12.sp)
+            Text(it, color = palette.accent, fontSize = 12.sp, maxLines = 3,
+                overflow = TextOverflow.Ellipsis)
         }
     }
 }

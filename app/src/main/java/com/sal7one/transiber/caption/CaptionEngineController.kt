@@ -231,7 +231,10 @@ class CaptionEngineController(
         val history: List<CaptionLine> = emptyList(),
         val partial: String = "",
         val partialTranslation: String? = null,
+        /** Configuration/actionable notice shown once below the captions. */
         val translationNotice: String? = null,
+        /** Transient runtime translation status (rate limit, network, queue) shown in the metrics row. */
+        val translationStatus: String? = null,
         val historyError: String? = null,
         val error: String? = null,
         val modelName: String? = null,
@@ -437,6 +440,11 @@ class CaptionEngineController(
         _state.update { it.copy(status = Status.ERROR, error = message) }
     }
 
+    /** A repeated identical notice must not re-render the overlay on every caption. */
+    private fun setTranslationNotice(message: String?) {
+        _state.update { if (it.translationNotice == message) it else it.copy(translationNotice = message) }
+    }
+
     /** Stop processing immediately; the service retains consent for Resume. */
     fun pauseProcessing() {
         ++sessionGeneration
@@ -497,10 +505,10 @@ class CaptionEngineController(
         val cleanup = translationCleanup
         translationCleanup = cleanupScope.launch { cleanup?.join(); previous?.awaitClosed() }
         val generation = ++translationGeneration
-        _state.update { it.copy(translationNotice = null, localTranslationMetrics = null) }
+        _state.update { it.copy(translationNotice = null, translationStatus = null, localTranslationMetrics = null) }
         if (activeRoute != CaptionTranslationRoute.TEXT_TRANSLATOR) return
         if (config.localTranslationModelId.isBlank() && config.textTranslationProviderId in setOf("", "local")) {
-            _state.update { it.copy(translationNotice = "Import and select a local translation model in Models to translate captions.") }
+            setTranslationNotice("Import and select a local translation model in Models to translate captions.")
             return
         }
         val pendingCleanup = translationCleanup
@@ -509,7 +517,7 @@ class CaptionEngineController(
             com.sal7one.transiber.translation.ConversationTranslationSettings.snapshot(context,
                 config.localTranslationModelId, config.textTranslationProviderId.ifBlank { "local" })
         } catch (e: Exception) {
-            _state.update { it.copy(translationNotice = e.message ?: e.toString()) }; return
+            setTranslationNotice(e.message ?: e.toString()); return
         }
         fun translationLabel() = snapshot.label
         localTranslationBridge = com.sal7one.common_jni.translation.CaptionTranslationBridge(
@@ -537,9 +545,13 @@ class CaptionEngineController(
             progress = { message -> scope.launch {
                 if (generation == translationGeneration) _state.update { it.copy(localTranslationMetrics = message) }
             } },
+            // Runtime translation failures (rate limit, network, queue) are a compact status
+            // line, never a replacement for the caption body. The bridge already suppresses
+            // consecutive identical notices; the equality check covers the rest.
             notice = { message -> scope.launch {
-                if (generation == translationGeneration && _state.value.translationNotice != message)
-                    _state.update { it.copy(translationNotice = message) }
+                if (generation == translationGeneration) _state.update {
+                    if (it.translationStatus == message) it else it.copy(translationStatus = message)
+                }
             } },
         )
     }
@@ -909,11 +921,11 @@ class CaptionEngineController(
                 // user knows why lines stopped (quota, network, bad key).
                 (current as? RemoteWhisperEngine)?.takeLastErrorForUi()?.let { cloudError ->
                     Log.w(TAG, "Cloud STT failed; details available in UI")
-                    _state.update { it.copy(translationNotice = cloudError) }
+                    setTranslationNotice(cloudError)
                 }
                 (current as? RemoteWhisperEngine)?.takeLastNoticeForUi()?.let { cloudNotice ->
                     Log.i(TAG, "Cloud STT notice available in UI")
-                    _state.update { it.copy(translationNotice = cloudNotice) }
+                    setTranslationNotice(cloudNotice)
                 }
                 // Streaming engines deliver SETTLED utterances here — promote
                 // each final straight into history (real-time utterance
@@ -1230,7 +1242,7 @@ class CaptionEngineController(
 
             is TranslationResult.Unavailable -> {
                 Log.w(TAG, "Translation unavailable; details available in UI")
-                _state.update { it.copy(translationNotice = result.reason) }
+                setTranslationNotice(result.reason)
             }
         }
     }
@@ -1266,14 +1278,12 @@ class CaptionEngineController(
             if (generation != sessionGeneration || !currentConfig.speakCaptions || currentConfig.paused || stopping) return@launch
             val choice = config.speakerChoice
             if (choice != CaptionSpeakerChoice.CLOUD && !CaptionSpeakerFactory.isAvailable(context, choice, config.speakerGender)) {
-                _state.update {
-                    it.copy(translationNotice = "Voice unavailable (${choice.label}) — pick another in settings")
-                }
+                setTranslationNotice("Voice unavailable (${choice.label}) — pick another in settings")
                 return@launch
             }
             try {
                 val current = speaker?.takeIf { speakerChoice == choice }
-                    ?: CaptionSpeakerFactory.create(context, choice) {message -> _state.update {it.copy(translationNotice=message)}}.also {
+                    ?: CaptionSpeakerFactory.create(context, choice) {message -> setTranslationNotice(message)}.also {
                         speaker?.release()
                         speaker = it
                         speakerChoice = choice
@@ -1283,12 +1293,12 @@ class CaptionEngineController(
                 } else {
                     detectedLanguage?.takeUnless {it == "auto" || it.isBlank()}
                         ?: CaptionLanguages.effectiveSource(config, com.sal7one.transiber.byok.CloudConfigStore.sttMode(context), captionLanguageModel(context,config)).takeUnless {it == "auto"}
-                        ?: if (choice == CaptionSpeakerChoice.CLOUD) "und" else run {_state.update {it.copy(translationNotice="Read aloud needs a recognized language. Choose a spoken language supported by this model.")};return@launch}
+                        ?: if (choice == CaptionSpeakerChoice.CLOUD) "und" else run {setTranslationNotice("Read aloud needs a recognized language. Choose a spoken language supported by this model.");return@launch}
                 }
                 Log.i(TAG, "Speaking line via ${choice.label} ($languageTag)")
                 current.speak(text, languageTag, config.speakerGender, config.speakerVolume)
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { _state.update { it.copy(translationNotice = e.message ?: e.toString()) } }
+            catch (e: Exception) { setTranslationNotice(e.message ?: e.toString()) }
         }
     }
 
@@ -1413,7 +1423,8 @@ class CaptionEngineController(
         resetOpportunistic()
         releaseSpeaker()
         _state.update { it.copy(history = emptyList(), partial = "", partialTranslation = null,
-            partialRole = CaptionTextRole.SOURCE, translationNotice = null, localTranslationMetrics = null) }
+            partialRole = CaptionTextRole.SOURCE, translationNotice = null, translationStatus = null,
+            localTranslationMetrics = null) }
         // Cloud reset() only clears its UI queue: old server audio can still return.
         // A new connection/request worker is the reliable boundary between videos.
         if (!currentConfig.paused && !stopping && _state.value.status != Status.ERROR &&

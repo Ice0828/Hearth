@@ -18,12 +18,34 @@ class TranslationHttpTransportTest {
             }
         }
     }
-    @Test fun actualHttpErrorRetainsStatusAndBodyButRedactsKey() = runBlocking {
+    @Test fun rateLimitedHttpErrorIsOneShortSentenceAndNeverTheBody() = runBlocking {
         MockWebServer().use { server ->
-            server.enqueue(MockResponse().setResponseCode(429).setBody("{\"error\":\"quota exhausted key=private-key\"}"))
+            server.enqueue(MockResponse().setResponseCode(429)
+                .setBody("<html><head><title>429</title></head><body>quota exhausted key=private-key</body></html>"))
             TranslationHttpTransport(enabled = true).use { transport ->
-                val failure = runCatching { transport.execute(Request.Builder().url(server.url("/")).build(), "private-key") }.exceptionOrNull()
-                assertEquals("HTTP 429: {\"error\":\"quota exhausted key=[redacted key]\"}", failure?.message)
+                val failure = runCatching { transport.execute(Request.Builder().url(server.url("/")).build(), "private-key") }
+                    .exceptionOrNull()
+                val message = failure?.message.orEmpty()
+                assertEquals(TranslationHttpErrors.rateLimited(null, 429), message)
+                assertTrue(message.contains("429"))
+                assertFalse("the body must not leak: $message", message.contains("quota"))
+                assertFalse("no HTML tags may reach the overlay: $message", message.contains("<"))
+                assertTrue(message.length <= TranslationHttpErrors.MAX_MESSAGE_LENGTH)
+            }
+        }
+    }
+    @Test fun nonRateLimitHttpErrorStripsHtmlRedactsKeyAndStaysBounded() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(400)
+                .setBody("<html><body>bad key=private-key ${"x".repeat(500)}</body></html>"))
+            TranslationHttpTransport(enabled = true).use { transport ->
+                val message = runCatching { transport.execute(Request.Builder().url(server.url("/")).build(), "private-key") }
+                    .exceptionOrNull()?.message.orEmpty()
+                assertTrue("the status stays visible: $message", message.startsWith("HTTP 400"))
+                assertTrue("the secret is redacted: $message", message.contains("[redacted key]"))
+                assertFalse("no HTML tags: $message", message.contains("<"))
+                assertFalse("no HTML entities: $message", message.contains("&"))
+                assertTrue("bounded: ${message.length}", message.length <= TranslationHttpErrors.MAX_MESSAGE_LENGTH)
             }
         }
     }
@@ -35,6 +57,7 @@ class TranslationHttpTransportTest {
                 // The caller retries only Google's rate-limit family, so the code must survive.
                 assertTrue(failure is TranslationHttpStatus)
                 assertEquals(302, (failure as TranslationHttpStatus).code)
+                assertFalse(failure!!.message.orEmpty().contains("<"))
             }
         }
     }
