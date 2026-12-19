@@ -25,6 +25,7 @@ import com.sal7one.common_jni.model.ModelDigestTrust
 import com.sal7one.common_jni.translation.Ct2Catalog
 import com.sal7one.common_jni.translation.TranslationCatalog
 import com.sal7one.transiber.R
+import com.sal7one.transiber.byok.ByokPolicy
 import com.sal7one.transiber.models.ModelEngineType
 import com.sal7one.transiber.models.ModelRegistry
 import com.sal7one.transiber.preferences.ModelSourceBindings
@@ -37,6 +38,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -146,6 +148,33 @@ class TranslatorChooserRefreshTest {
         awaitInventory()
         click(pair.id)
         compose.runOnIdle { assertEquals(1, selected); assertEquals(2, openedModels) }
+    }
+
+    @Test fun keylessProvidersHideManageWhileAReadyKeyedProviderKeepsIt() {
+        assumeTrue(ByokPolicy.FEATURE_BYOK)
+        val google = TextTranslationProvider.GOOGLE
+        check(UserPreferences.store(context, "conversation-translators").edit()
+            .putString("${google.id}.key", "fixture")
+            .putString("${google.id}.languages", """{"sources":{"en":"en","ar":"ar"},"targets":{"ar":"ar"},"pairs":{}}""")
+            .commit())
+        var picked: String? = null
+        compose.setContent {
+            CompositionLocalProvider(LocalLifecycleOwner provides owner) {
+                MaterialTheme {
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                        TranslatorChooser("local", "", "Fixture scope", location = SettingsLocation.CLOUD,
+                            onSelect = { provider, _ -> picked = provider; selected++ },
+                            onModels = { openedModels++ })
+                    }
+                }
+            }
+        }
+        awaitInventory()
+        compose.onNodeWithText("Manage ${google.label}").assertExists()
+        compose.onNodeWithText("Manage ${TextTranslationProvider.GOOGLE_FREE.label}").assertDoesNotExist()
+        compose.onNodeWithText("Manage ${TextTranslationProvider.AZURE_FREE.label}").assertDoesNotExist()
+        compose.onNodeWithText(TextTranslationProvider.GOOGLE_FREE.label).performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(TextTranslationProvider.GOOGLE_FREE.id, picked) }
     }
 
     @Test fun inventoryIncludesCt2AndRequiresBothMarianPivotPackages() {
