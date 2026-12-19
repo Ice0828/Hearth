@@ -1,0 +1,7 @@
+model: models-gguf/whisper-medium-q5_0.gguf | vocab=51865 (file 50257) audio=24L/16H/1024 mels=80 text=24L/16H n_ctx_self=512 | weights=36.5 MB loaded=538 MB tensors=947
+model loaded in 286.4 ms
+run 1: total=4917.7 ms | mel=9.4 | conv=50.0 encoder=3832.9 cross=506.9 enc_total=4389.8 | decoder_prefill=26.3 decoder=477.5 (31 tok, 15.40 ms/tok) dec_total=503.9 | rtf=0.349 | tokens=31 | mean_logprob=-0.123
+text: "Some call me nature. Others call me Mother Nature. I've been here for over 4.5 billion years, 22,500 times longer than you."
+BEST: total=4917.7 ms | mel=9.4 | conv=50.0 encoder=3832.9 cross=506.9 enc_total=4389.8 | decoder_prefill=26.3 decoder=477.5 (31 tok, 15.40 ms/tok) dec_total=503.9 | audio=14.072 s rtf=0.349
+FINAL_TEXT: Some call me nature. Others call me Mother Nature. I've been here for over 4.5 billion years, 22,500 times longer than you.
+TOKEN_IDS: 2188 818 385 3687 13 20277 818 385 8931 20159 13 286 600 668 510 337 670 1017 13 20 5218 924 11 5853 11 7526 1413 2854 813 291 13

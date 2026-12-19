@@ -1,0 +1,106 @@
+=== list-devices ===
+ggml-hex: Loading driver libcdsprpc.so
+ggml-hex: forcing ndev to 1 for SoCs archs lower than v75.
+ggml-hex: v69 uses FP16 HMX matmul/GDN/FA (capping MM_SELECT=2, FA_SELECT=2, LI_SELECT=1)
+ggml-hex: Hexagon backend (experimental) : allocating new registry : ndev 1
+ggml-hex: Hexagon Arch version v69, DMA64 disabled
+ggml-hex: device 0: HTP0 (phys=0, virt=0, domain=cdsp:3)
+Available devices:
+  HTP0: Hexagon (0 MiB, 0 MiB free)
+=== CPU baseline: -dev HTP0 -ngl 0 (model+ops on CPU) Qwen0.5B Q4_0 ===
+ggml-hex: Loading driver libcdsprpc.so
+ggml-hex: forcing ndev to 1 for SoCs archs lower than v75.
+ggml-hex: v69 uses FP16 HMX matmul/GDN/FA (capping MM_SELECT=2, FA_SELECT=2, LI_SELECT=1)
+ggml-hex: Hexagon backend (experimental) : allocating new registry : ndev 1
+ggml-hex: Hexagon Arch version v69, DMA64 disabled
+ggml-hex: device 0: HTP0 (phys=0, virt=0, domain=cdsp:3)
+| model                          |       size |     params | backend    | ngl | dev          |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | --: | ------------ | --------------: | -------------------: |
+| qwen2 1B Q4_0                  | 403.20 MiB |   630.17 M | HTP        |   0 | HTP0         |           pp128 |        346.31 ± 4.69 |
+| qwen2 1B Q4_0                  | 403.20 MiB |   630.17 M | HTP        |   0 | HTP0         |            tg64 |         19.22 ± 1.15 |
+
+build: fe27d4c (40)
+rc=0
+=== CPU baseline: -dev HTP0 -ngl 0 Llama-3.2-1B Q4_0 ===
+ggml-hex: Loading driver libcdsprpc.so
+ggml-hex: forcing ndev to 1 for SoCs archs lower than v75.
+ggml-hex: v69 uses FP16 HMX matmul/GDN/FA (capping MM_SELECT=2, FA_SELECT=2, LI_SELECT=1)
+ggml-hex: Hexagon backend (experimental) : allocating new registry : ndev 1
+ggml-hex: Hexagon Arch version v69, DMA64 disabled
+ggml-hex: device 0: HTP0 (phys=0, virt=0, domain=cdsp:3)
+| model                          |       size |     params | backend    | ngl | dev          |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | --: | ------------ | --------------: | -------------------: |
+| llama 1B Q4_0                  | 729.75 MiB |     1.24 B | HTP        |   0 | HTP0         |           pp128 |        144.90 ± 4.95 |
+| llama 1B Q4_0                  | 729.75 MiB |     1.24 B | HTP        |   0 | HTP0         |            tg64 |         20.28 ± 0.93 |
+
+build: fe27d4c (40)
+rc=0
+=== llama-completion HTP0 Qwen0.5B Q5_0 ===
+0.00.019.112 W ggml-hex: forcing ndev to 1 for SoCs archs lower than v75.
+0.00.026.168 I llama_completion: llama backend init
+0.00.026.214 I llama_completion: load the model and apply lora adapter, if any
+0.00.451.005 W common_get_device_memory_data_impl: device HTP0 did not report memory; --fit will not use it
+0.00.802.756 W common_get_device_memory_data_impl: device HTP0 did not report memory; --fit will not use it
+0.00.855.266 W common_fit_params: failed to fit params to free device memory: n_gpu_layers already set by user to 99, abort
+0.01.056.055 W load: control-looking token: 128247 '</s>' was not control-type; this is probably a bug in the model. its type will be overridden
+0.02.485.695 I cmn          init: llama threadpool init, n_threads = 8
+0.02.536.310 I 
+0.02.536.615 I system_info: n_threads = 8 (n_threads_batch = 8) / 8 | CPU : NEON = 1 | ARM_FMA = 1 | FP16_VA = 1 | MATMUL_INT8 = 1 | DOTPROD = 1 | REPACK = 1 | 
+0.02.536.627 I 
+0.02.536.802 I sampler seed: 4264681274
+0.02.536.830 I sampler params: 
+	repeat_last_n = 64, repeat_penalty = 1.000, frequency_penalty = 0.000, presence_penalty = 0.000
+	dry_multiplier = 0.000, dry_base = 1.750, dry_allowed_length = 2, dry_penalty_last_n = 64
+	top_k = 40, top_p = 0.950, min_p = 0.050, xtc_probability = 0.000, xtc_threshold = 0.100, typical_p = 1.000, top_n_sigma = -1.000, temp = 0.800
+	mirostat = 0, mirostat_lr = 0.100, mirostat_ent = 5.000, adaptive_target = -1.000, adaptive_decay = 0.900
+0.02.536.841 I sampler chain: logits -> ?penalties -> ?dry -> ?top-n-sigma -> top-k -> ?typical -> top-p -> min-p -> ?xtc -> temp-ext -> dist 
+0.02.536.842 I generate: n_ctx = 4096, n_batch = 2048, n_predict = 32, n_keep = 0
+0.02.536.842 I 
+What is the capital of France? Answer briefly. The capital of France is Paris. It is also the largest city in Europe and the 15th-largest city in the world by population. Paris is known
+
+0.03.193.915 I common_perf_print:    sampling time =      13.38 ms
+0.03.193.918 I common_perf_print:    samplers time =       5.58 ms /    42 tokens
+0.03.193.920 I common_perf_print:        load time =    1604.44 ms
+0.03.193.923 I common_perf_print: prompt eval time =      43.98 ms /    10 tokens (    4.40 ms per token,   227.39 tokens per second)
+0.03.193.926 I common_perf_print:        eval time =     598.19 ms /    31 runs   (   19.30 ms per token,    51.82 tokens per second)
+0.03.193.927 I common_perf_print:       total time =     657.61 ms /    41 tokens
+0.03.193.930 I common_perf_print: unaccounted time =       2.06 ms /   0.3 %      (total - sampling - prompt eval - eval) / (total)
+0.03.193.931 I common_perf_print:    graphs reused =         30
+0.03.193.932 I common_perf_print:   graph reallocs =          0    /     0        (same size) / (changed size)
+rc=0
+=== llama-completion HTP0 Llama1B Q4_0 ===
+0.00.010.362 W ggml-hex: forcing ndev to 1 for SoCs archs lower than v75.
+0.00.015.271 I llama_completion: llama backend init
+0.00.015.293 I llama_completion: load the model and apply lora adapter, if any
+0.00.528.725 W common_get_device_memory_data_impl: device HTP0 did not report memory; --fit will not use it
+0.01.012.786 W common_get_device_memory_data_impl: device HTP0 did not report memory; --fit will not use it
+0.01.114.512 W common_fit_params: failed to fit params to free device memory: n_gpu_layers already set by user to 99, abort
+0.03.301.947 I cmn          init: llama threadpool init, n_threads = 8
+0.03.451.757 I 
+0.03.451.952 I system_info: n_threads = 8 (n_threads_batch = 8) / 8 | CPU : NEON = 1 | ARM_FMA = 1 | FP16_VA = 1 | MATMUL_INT8 = 1 | DOTPROD = 1 | REPACK = 1 | 
+0.03.451.980 I 
+0.03.452.043 I sampler seed: 3955618985
+0.03.452.055 I sampler params: 
+	repeat_last_n = 64, repeat_penalty = 1.000, frequency_penalty = 0.000, presence_penalty = 0.000
+	dry_multiplier = 0.000, dry_base = 1.750, dry_allowed_length = 2, dry_penalty_last_n = 64
+	top_k = 40, top_p = 0.950, min_p = 0.050, xtc_probability = 0.000, xtc_threshold = 0.100, typical_p = 1.000, top_n_sigma = -1.000, temp = 0.800
+	mirostat = 0, mirostat_lr = 0.100, mirostat_ent = 5.000, adaptive_target = -1.000, adaptive_decay = 0.900
+0.03.452.063 I sampler chain: logits -> ?penalties -> ?dry -> ?top-n-sigma -> top-k -> ?typical -> top-p -> min-p -> ?xtc -> temp-ext -> dist 
+0.03.452.064 I generate: n_ctx = 4096, n_batch = 2048, n_predict = 32, n_keep = 1
+0.03.452.064 I 
+What is the capital of France? Answer briefly. Paris.
+What is the capital of France?
+The capital of France is Paris. [end of text]
+
+
+0.04.056.784 I common_perf_print:    sampling time =       4.78 ms
+0.04.056.788 I common_perf_print:    samplers time =       1.82 ms /    28 tokens
+0.04.056.791 I common_perf_print:        load time =    2242.26 ms
+0.04.056.793 I common_perf_print: prompt eval time =      65.90 ms /    11 tokens (    5.99 ms per token,   166.92 tokens per second)
+0.04.056.795 I common_perf_print:        eval time =     533.18 ms /    16 runs   (   33.32 ms per token,    30.01 tokens per second)
+0.04.056.797 I common_perf_print:       total time =     605.03 ms /    27 tokens
+0.04.056.799 I common_perf_print: unaccounted time =       1.18 ms /   0.2 %      (total - sampling - prompt eval - eval) / (total)
+0.04.056.799 I common_perf_print:    graphs reused =         15
+0.04.056.801 I common_perf_print:   graph reallocs =          0    /     0        (same size) / (changed size)
+rc=0
+BATCH2_DONE

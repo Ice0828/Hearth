@@ -1,0 +1,57 @@
+diff --git a/ggml/src/ggml-hexagon/ggml-hexagon.cpp b/ggml/src/ggml-hexagon/ggml-hexagon.cpp
+index b491cfe..8032104 100644
+--- a/ggml/src/ggml-hexagon/ggml-hexagon.cpp
++++ b/ggml/src/ggml-hexagon/ggml-hexagon.cpp
+@@ -137,6 +137,7 @@ size_t opt_mbuf_total  = 0;                        // total buffer space limit (
+ int    opt_mm_select     = 3; // 3 = W8A8 INT HMX -> FP16 HMX -> HVX -> CPU (default), 2 = FP16 HMX -> HVX -> CPU, 1 = HVX -> CPU, 0 = CPU
+ int    opt_mm_fwht       = 1; // 0 = off, 1 = auto (default, Q6_K/Q8_0/F8_E4M3), 2 = always enable online block-32 FWHT in W8A8 HMX matmul
+ int    opt_fa_select     = 3; // 3 = INT HMX W8A8 (default) -> FP16 HMX -> HVX -> CPU, 2 = FP16 HMX -> HVX -> CPU, 1 = HVX -> CPU, 0 = CPU
++int    opt_fa_m1_hvx     = 0; // 1 = force HVX for M=1 flash_attn_ext (HMX pads M=1 to 64 rows)
+ int    opt_fa_split      = 1; // 1 = head-split + team-split when n_kv_heads < N_cores (default), 0 = off
+ int    opt_li_select     = 2; // 2 = HMX -> HVX, 1 = HVX, 0 = CPU (unsupported)
+ int    opt_gdn_select    = 2; // 2 = HMX -> HVX, 1 = HVX, 0 = CPU (unsupported)
+@@ -3749,6 +3750,7 @@ static void ggml_hexagon_init(ggml_backend_reg * reg) {
+     const char * str_mm_select = getenv("GGML_HEXAGON_MM_SELECT");
+     const char * str_mm_fwht   = getenv("GGML_HEXAGON_MM_FWHT");
+     const char * str_fa_select = getenv("GGML_HEXAGON_FA_SELECT");
++    const char * str_fa_m1_hvx = getenv("GGML_HEXAGON_FA_M1_HVX");
+     const char * str_fa_split  = getenv("GGML_HEXAGON_FA_SPLIT");
+     const char * str_li_select = getenv("GGML_HEXAGON_LI_SELECT");
+     const char * str_gdn_select = getenv("GGML_HEXAGON_GDN_SELECT");
+@@ -3824,6 +3826,7 @@ static void ggml_hexagon_init(ggml_backend_reg * reg) {
+     opt_mm_select = str_mm_select ? atoi(str_mm_select)                   : opt_mm_select;
+     opt_mm_fwht   = str_mm_fwht   ? atoi(str_mm_fwht)                     : opt_mm_fwht;
+     opt_fa_select = str_fa_select ? atoi(str_fa_select)                   : opt_fa_select;
++    opt_fa_m1_hvx = str_fa_m1_hvx ? (atoi(str_fa_m1_hvx) != 0 ? 1 : 0)    : opt_fa_m1_hvx;
+     opt_fa_split  = str_fa_split  ? atoi(str_fa_split)                   : opt_fa_split;
+     opt_li_select = str_li_select ? atoi(str_li_select)                   : opt_li_select;
+     opt_gdn_select    = str_gdn_select    ? atoi(str_gdn_select)          : opt_gdn_select;
+diff --git a/ggml/src/ggml-hexagon/htp-common.h b/ggml/src/ggml-hexagon/htp-common.h
+index cc52372..f756403 100644
+--- a/ggml/src/ggml-hexagon/htp-common.h
++++ b/ggml/src/ggml-hexagon/htp-common.h
+@@ -25,6 +25,7 @@ extern size_t opt_mbuf_total;
+ extern int    opt_mm_select;
+ extern int    opt_mm_fwht;
+ extern int    opt_fa_select;
++extern int    opt_fa_m1_hvx;
+ extern int    opt_fa_split;
+ extern int    opt_li_select;
+ extern int    opt_gdn_select;
+diff --git a/ggml/src/ggml-hexagon/htp-kparams.cpp b/ggml/src/ggml-hexagon/htp-kparams.cpp
+index 0c6d85b..10ff7b1 100644
+--- a/ggml/src/ggml-hexagon/htp-kparams.cpp
++++ b/ggml/src/ggml-hexagon/htp-kparams.cpp
+@@ -286,6 +286,12 @@ static bool htp_flash_attn_is_hmx_eligible(
+         return true;
+     }
+ 
++    // HMX pads M=1 query rows to a full 64-row tile; for decode-shaped attention
++    // (M=1, e.g. Whisper cross-attention over 1500 frames) HVX is 2.2x faster.
++    if (opt_fa_m1_hvx) {
++        return false;
++    }
++
+     const uint32_t n_hvx         = htp_session_n_hvx(sess);
+     const uint32_t n_head        = q->ne[2];
+     const uint32_t n_kv_heads    = k->ne[2];
