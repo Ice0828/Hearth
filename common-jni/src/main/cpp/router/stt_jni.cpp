@@ -275,6 +275,25 @@ Java_com_sal7one_common_1jni_engine_whisper_WhisperEngine_nativeGetPartialWhispe
 }
 
 JNIEXPORT jstring JNICALL
+Java_com_sal7one_common_1jni_engine_whisper_WhisperEngine_nativeTakeCommittedWhisper(
+    JNIEnv* env, jobject, jlong handle
+) {
+    JNI_TRY_CATCH_BEGIN
+
+    auto engine = EngineRouter::getInstance().getEngine(handle, EngineType::WHISPER);
+    if (!engine) {
+        jni::throwIllegalStateException(env, "Invalid Whisper handle");
+        return nullptr;
+    }
+
+    // One settled pause-commit utterance per call; plain UTF-8 text.
+    std::string result = engine->takeCommittedFinal();
+    return result.empty() ? nullptr : jni::utf8ToJString(env, result);
+
+    JNI_TRY_CATCH_END(env, nullptr)
+}
+
+JNIEXPORT jstring JNICALL
 Java_com_sal7one_common_1jni_engine_whisper_WhisperEngine_nativeFinalizeWhisper(
     JNIEnv* env, jobject, jlong handle
 ) {
