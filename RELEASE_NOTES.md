@@ -7,7 +7,8 @@ Cumulative changes since `v0.30.5-fork.1` (published 2026-12-09).
 Personal fork build for the owner's own device.
 
 - Debug-signed QA artifact — **not** a signed store release.
-- `arm64-v8a` only, `play` flavor only.
+- `arm64` only, `play` flavor only for the published asset; the `foss` flavor
+  is built and verified locally but not published.
 - Android 9 (API 28) and newer.
 - Model downloads and cloud providers work in the `play` flavor; the `foss`
   flavor has no network permission.
@@ -46,18 +47,62 @@ gone, so it cannot be updated in place:
   longer killed by a slow decode.
 - Dropped seconds, RTF and decode failures are surfaced in the metrics line.
 - `SpeechSession.skip` keeps the timeline contiguous.
+- Whisper live captions now commit on speech pauses instead of fixed windows:
+  an energy VAD on 20 ms frames (default −40 dB) closes an utterance after a
+  pause of 400 ms or more and decodes it whole, keeping 200 ms of audio on each
+  side. Partial text stays a preview only (up to 6 s); committed text reaches
+  history and translation exactly once through the new `takeCommittedFinal`
+  API. An utterance that never pauses for 60 s fails explicitly instead of
+  growing without bound.
+- Measured on the device with large-v3-turbo Q5_0 on the NPU: a 64 s clip
+  produced 15 utterances with WER 0.000 and about 0.5 s of queue latency.
 
-## Runtime
+## Speech runtime
 
+- Whisper Vulkan r5: flash-attention rewrite, pre-dequantised weights, decode
+  batching, IM2COL, fused layer norm and a fixed-tile Q5_0/Q5_1 path for the
+  Adreno 730.
+- The Vulkan backend now guards buffer device address on the device entry point
+  before enabling it, so older drivers fall back instead of crashing.
 - Rebuilt the transcribe.cpp runtime (CPU and Vulkan) and all speech plugin
   runtimes for the new async decode ABI: qwen, nemotron and transcribepsy
   across 4 ABIs; transcribepsy Vulkan/OpenCL; OWSM/Audar.
 - The Vulkan transcribepsy DSO grew from about 24.5 MB to 44.1 MB because the
   current `glslc` enables coopmat2/bf16 shader variants.
+- Cohere Transcribe 2 gained a 2B Q5_K_M precision option, and the model list
+  now labels CPU inference paths.
+
+## Hexagon NPU
+
+- Optional NPU runtimes for Whisper and Cohere Transcribe 2. Whisper's plugin
+  reads the legacy ggml `.bin` directly; `auto` tries NPU, then Vulkan, then
+  CPU, and names the backend it fell back to. Explicit `npu` / `vulkan` / `cpu`
+  and the `HEARTH_WHISPER_ACCELERATION` environment variable override it.
+  Cohere ships a separate NPU runtime, and the manifest declares
+  `libcdsprpc.so` as optional so the DSP loader is reachable.
+- Measured on the device (HTP0): Whisper medium Q5_0 on 8.6 s of audio took
+  1.8 s against 16.5 s on Vulkan; Cohere nano on 15.6 s of audio took 2.8 s
+  against 6.3 s on Vulkan and 3.0 s on CPU. Transcripts match the CPU/Vulkan
+  output word for word.
+- Both NPU lines now build one reproducible DSP skeleton: the pinned llama.cpp
+  checkout and the generated stub directory are mapped with
+  `-ffile-prefix-map`, so the shipped 1,751,144-byte
+  `libggml-htp-v69.so` (sha256 `0c12c30f…`) carries no builder paths and both
+  recipes produce the identical file.
+
+## UI
+
+- Keyless free translators no longer show a "Manage …" button that did
+  nothing.
 
 ## Build and CI
 
 - Unified QA keystore sourced from the `HEARTH_QA_KEYSTORE_BASE64` secret.
 - Signer certificate assertion added so a QA APK signed with a different key is
   rejected.
+- Fork releases are published from a tag push, and a tag build is isolated from
+  branch-push cancellation.
+- `verify-release.py` now fails when any shipped Hexagon library embeds a
+  `/home/` or `/tmp/` path, and checks the staged runtime snapshots for every
+  speech plugin.
 - Delivery verification step now passes.
