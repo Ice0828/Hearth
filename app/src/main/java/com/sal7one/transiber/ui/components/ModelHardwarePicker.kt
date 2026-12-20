@@ -19,19 +19,22 @@ internal fun ModelHardwarePicker(filter: ModelHardwareFilter, onChange: (String)
         ModelFilterPicker(text(R.string.model_hardware_filter), filter.key, listOf(
             ModelHardwareFilter.ALL.key to text(R.string.model_hardware_all),
             ModelHardwareFilter.GPU.key to text(R.string.model_hardware_gpu),
+            ModelHardwareFilter.NPU.key to text(R.string.translation_acceleration_npu),
             ModelHardwareFilter.VULKAN.key to text(R.string.translation_acceleration_vulkan),
             ModelHardwareFilter.OPENCL.key to text(R.string.translation_acceleration_opencl),
             ModelHardwareFilter.CPU_ONLY.key to text(R.string.model_hardware_cpu),
         ), onChange)
-        if (filter != ModelHardwareFilter.ALL) Text(text(if (filter == ModelHardwareFilter.CPU_ONLY)
-            R.string.model_hardware_cpu_hint else R.string.model_hardware_gpu_hint),
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (filter != ModelHardwareFilter.ALL) Text(text(when (filter) {
+            ModelHardwareFilter.CPU_ONLY -> R.string.model_hardware_cpu_hint
+            ModelHardwareFilter.NPU -> R.string.model_hardware_npu_hint
+            else -> R.string.model_hardware_gpu_hint
+        }), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
-/** Model-card inference paths across all engines; CPU is always listed because it is the default. */
+/** Model-card inference paths across all engines; the engine's own default is marked. */
 @Composable
-internal fun ModelInferencePaths(paths: List<String>) {
+internal fun ModelInferencePaths(paths: List<String>, defaultPath: String = "cpu") {
     if (paths.isEmpty()) return
     val text = rememberUiText()
     val rendered = paths.joinToString(" · ") { path ->
@@ -40,9 +43,10 @@ internal fun ModelInferencePaths(paths: List<String>) {
             "vulkan" -> R.string.translation_acceleration_vulkan
             "opencl" -> R.string.translation_acceleration_opencl
             "npu" -> R.string.translation_acceleration_npu
+            "auto" -> R.string.translation_acceleration_auto
             else -> R.string.translation_acceleration_cpu
         })
-        if (path == "cpu") "$name (${text(R.string.model_inference_path_default)})" else name
+        if (path == defaultPath) "$name (${text(R.string.model_inference_path_default)})" else name
     }
     Text(text(R.string.model_inference_paths, rendered), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
 }

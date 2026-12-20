@@ -34,11 +34,13 @@ class BenchmarkAccelerationPlanTest {
 
     @Test fun whisperHasNoOpenClAndHundredsOfSelectedModelsRemainAvailable() {
         val whisper = BenchmarkCandidate("w", "Whisper", "Whisper / batch", setOf("en"))
-        assertEquals(listOf("cpu", "vulkan"), BenchmarkAccelerationPlan.expand(listOf(whisper), true).map { it.acceleration })
+        // Whisper ships a separate Hexagon plugin, so NPU is a comparable route; the
+        // automatic chain is a preference, not a third placement, and is not enumerated.
+        assertEquals(listOf("cpu", "vulkan", "npu"), BenchmarkAccelerationPlan.expand(listOf(whisper), true).map { it.acceleration })
         val hundreds = List(500) { whisper.copy(id = "model-$it") }
-        assertEquals(1000, BenchmarkAccelerationPlan.expand(hundreds, true).size)
+        assertEquals(1500, BenchmarkAccelerationPlan.expand(hundreds, true).size)
         assertEquals(500, BenchmarkAccelerationPlan.expand(hundreds, false).size)
-        assertEquals(2, BenchmarkAccelerationPlan.expand(listOf(whisper, whisper), true).size)
-        assertEquals(2, BenchmarkAccelerationPlan.expand(listOf(whisper.copy(acceleration = "cpu"), whisper.copy(acceleration = "vulkan")), true).size)
+        assertEquals(3, BenchmarkAccelerationPlan.expand(listOf(whisper, whisper), true).size)
+        assertEquals(3, BenchmarkAccelerationPlan.expand(listOf(whisper.copy(acceleration = "cpu"), whisper.copy(acceleration = "vulkan")), true).size)
     }
 }

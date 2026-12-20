@@ -790,8 +790,9 @@ class CaptionEngineController(
             // Arabic's local Marian model accepts English: Whisper supplies
             // the English pivot even when the source is Russian or Chinese.
             translateToEnglish = activeRoute.sttToEnglish,
-            whisperAcceleration = if (isWhisper && SpeechAccelerationStore.current(context, CaptionEngineChoice.WHISPER) == "vulkan")
-                com.sal7one.common_jni.engine.whisper.WhisperAcceleration.VULKAN
+            // Each chip is one backend: an explicit CPU choice must not run the NPU chain.
+            whisperAcceleration = if (isWhisper)
+                whisperAcceleration(SpeechAccelerationStore.current(context, CaptionEngineChoice.WHISPER))
             else com.sal7one.common_jni.engine.whisper.WhisperAcceleration.AUTO,
         )
 

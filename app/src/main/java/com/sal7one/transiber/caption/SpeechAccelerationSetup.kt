@@ -28,7 +28,8 @@ internal fun SpeechAccelerationSetup(engine: CaptionEngineChoice, onApplied: () 
     val context = LocalContext.current
     val ui = rememberUiText()
     val scope = rememberCoroutineScope()
-    val selected by remember(engine) { SpeechAccelerationStore.selected(context, engine) }.collectAsState("cpu")
+    val selected by remember(engine) { SpeechAccelerationStore.selected(context, engine) }
+        .collectAsState(SpeechAccelerationStore.defaultFor(engine))
     val arm64 = remember { Process.is64Bit() && Build.SUPPORTED_ABIS.firstOrNull() == "arm64-v8a" }
     var error by remember(engine) { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
@@ -44,11 +45,12 @@ internal fun SpeechAccelerationSetup(engine: CaptionEngineChoice, onApplied: () 
                             catch (e: Exception) { error = e.message ?: e.toString() }
                             finally { saving = false }
                         }
-                    }, enabled = !saving && (id == "cpu" || arm64), label = {
+                    }, enabled = !saving && (id == "cpu" || id == "auto" || arm64), label = {
                         Text(ui(when (id) {
                             "vulkan" -> R.string.translation_acceleration_vulkan
                             "opencl" -> R.string.translation_acceleration_opencl
                             "npu" -> R.string.translation_acceleration_npu
+                            "auto" -> R.string.translation_acceleration_auto
                             else -> R.string.translation_acceleration_cpu
                         }))
                     })

@@ -85,11 +85,11 @@ class BenchmarkLanguagePlanTest {
         val whisper = BenchmarkCandidate("whisper", "Whisper", "Whisper / batch", setOf("en", "ar", "auto"), artifactFingerprint = "pin")
         val planned = BenchmarkLanguagePlan.expand(listOf(whisper, whisper), "en", BenchmarkLanguageMode.BOTH).models
         val accelerated = BenchmarkAccelerationPlan.expand(planned, true)
-        assertEquals(4, accelerated.size)
-        assertEquals(4, accelerated.map(BenchmarkAccelerationPlan::identity).toSet().size)
-        assertEquals(4, accelerated.map { BenchmarkExecutionMetadata.configurationHash(it, 3) }.toSet().size)
+        assertEquals(6, accelerated.size)
+        assertEquals(6, accelerated.map(BenchmarkAccelerationPlan::identity).toSet().size)
+        assertEquals(6, accelerated.map { BenchmarkExecutionMetadata.configurationHash(it, 3) }.toSet().size)
         assertEquals(setOf("en", "auto"), accelerated.map { it.recognitionLanguage }.toSet())
-        assertEquals(setOf("cpu", "vulkan"), accelerated.map { it.acceleration }.toSet())
+        assertEquals(setOf("cpu", "vulkan", "npu"), accelerated.map { it.acceleration }.toSet())
         assertNull(whisper.recognitionLanguage)
         assertEquals("whisper", BenchmarkAccelerationPlan.identity(whisper))
     }

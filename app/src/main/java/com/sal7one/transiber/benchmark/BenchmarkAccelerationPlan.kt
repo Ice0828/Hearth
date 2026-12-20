@@ -22,7 +22,7 @@ internal object BenchmarkAccelerationPlan {
                 model.translation != null || model.profile?.backend == SpeechBackend.TRANSCRIBEPSY -> listOf("cpu", "vulkan", "opencl")
                 model.profile?.backend == SpeechBackend.COHERE_V2 -> listOf("cpu", "vulkan", "npu")
                 model.profile?.backend in setOf(SpeechBackend.COHERE, SpeechBackend.FUNASR_MLT, SpeechBackend.VOXTRAL_REALTIME) -> listOf("cpu", "vulkan")
-                model.route.startsWith("Whisper /") -> listOf("cpu", "vulkan")
+                model.route.startsWith("Whisper /") -> listOf("cpu", "vulkan", "npu")
                 else -> listOf("cpu")
             }
             modes.map { mode -> model.copy(label = "${model.label} · ${mode.uppercase(java.util.Locale.ROOT)}", acceleration = mode) }

@@ -12,8 +12,16 @@ import org.junit.Test
 class ModelHardwareFilterTest {
     @Test fun speechPathsFollowRuntimeChoicesAndNeverClaimQwenGpu() {
         val catalog = SpeechArtifactCatalog.all
-        for (item in catalog) assertEquals(SpeechAccelerationStore.choices(item.engine).filter { it != "cpu" }.toSet(), speechGpuPaths(item))
-        for (engine in listOf(CaptionEngineChoice.WHISPER, CaptionEngineChoice.COHERE, CaptionEngineChoice.FUNASR_MLT, CaptionEngineChoice.VOXTRAL)) {
+        // "auto" is a fallback chain, not a device path, so it is never a placement.
+        for (item in catalog) assertEquals(SpeechAccelerationStore.choices(item.engine).filter { it != "cpu" && it != "auto" }.toSet(), speechGpuPaths(item))
+        // Whisper now exposes its NPU and Vulkan plugins separately, and "auto" is a
+        // fallback chain rather than a device, so neither may be listed as a placement.
+        catalog.filter { it.engine == CaptionEngineChoice.WHISPER }.also { assertTrue(it.isNotEmpty()) }
+            .forEach {
+                assertEquals(setOf("npu", "vulkan"), speechGpuPaths(it))
+                assertEquals(listOf("auto", "npu", "vulkan", "cpu"), speechInferencePaths(it))
+            }
+        for (engine in listOf(CaptionEngineChoice.COHERE, CaptionEngineChoice.FUNASR_MLT, CaptionEngineChoice.VOXTRAL)) {
             val models = catalog.filter { it.engine == engine }
             assertTrue(models.isNotEmpty())
             models.forEach { assertEquals(setOf("vulkan"), speechGpuPaths(it)) }
@@ -31,7 +39,8 @@ class ModelHardwareFilterTest {
         for (item in catalog) {
             val paths = speechInferencePaths(item)
             assertEquals(SpeechAccelerationStore.choices(item.engine), paths)
-            assertEquals("cpu", paths.first())
+            // CPU stays offered and stays the default everywhere it is supported.
+            assertTrue("CPU path missing on ${item.id}", "cpu" in paths)
         }
         val cohereV2 = catalog.first { it.family == "cohere-v2" }
         assertEquals(listOf("cpu", "vulkan", "npu"), speechInferencePaths(cohereV2))
@@ -57,6 +66,29 @@ class ModelHardwareFilterTest {
         val shown = speechCheckpointGroups(catalog, selected.family, "ar", "", true, setOf(selected.id), ModelHardwareFilter.VULKAN)
         assertEquals(listOf(selected.id), shown.flatten().map { it.id })
         assertTrue(speechCheckpointGroups(catalog, "qwen3-asr", "", "", false, emptySet(), ModelHardwareFilter.GPU).isEmpty())
+    }
+
+    @Test fun npuFilterSelectsOnlyArtifactsWhoseRuntimeOffersItAndGpuStillMatchesThem() {
+        val catalog = SpeechArtifactCatalog.all
+        val npu = speechCheckpointGroups(catalog, "", "", "", false, emptySet(), ModelHardwareFilter.NPU)
+        assertTrue(npu.isNotEmpty())
+        npu.flatten().forEach {
+            assertTrue("NPU filter returned ${it.id}", "npu" in speechGpuPaths(it))
+            // The broader GPU filter keeps matching NPU placements.
+            assertTrue(ModelHardwareFilter.GPU.matches(speechGpuPaths(it)))
+        }
+        // An NPU-only path is selected by the broad GPU filter too, not just by NPU.
+        val npuOnly = setOf("npu")
+        assertTrue(ModelHardwareFilter.GPU.matches(npuOnly))
+        assertTrue(ModelHardwareFilter.NPU.matches(npuOnly))
+        assertFalse(ModelHardwareFilter.VULKAN.matches(npuOnly))
+        assertFalse(ModelHardwareFilter.CPU_ONLY.matches(npuOnly))
+        // Both engines that ship an NPU runtime are reachable through the dropdown.
+        assertEquals(setOf(CaptionEngineChoice.WHISPER, CaptionEngineChoice.COHERE_V2),
+            npu.flatten().map { it.engine }.toSet())
+        assertTrue(speechCheckpointGroups(catalog, "cohere", "", "", false, emptySet(), ModelHardwareFilter.NPU).isEmpty())
+        assertTrue(speechCheckpointGroups(catalog, "qwen3-asr", "", "", false, emptySet(), ModelHardwareFilter.NPU).isEmpty())
+        assertEquals(ModelHardwareFilter.NPU, ModelHardwareFilter.fromKey("npu"))
     }
 
     @Test fun translationGpuExcludesAllCompactCt2AndMarianRoutes() {
