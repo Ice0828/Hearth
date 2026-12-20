@@ -94,6 +94,14 @@ gone, so it cannot be updated in place:
 
 - Keyless free translators no longer show a "Manage …" button that did
   nothing.
+- Whisper's speech acceleration now offers explicit
+  `Automatic (NPU → Vulkan → CPU)`, `Hexagon NPU`, `Vulkan GPU` and `CPU`
+  choices, and each choice maps to exactly that backend; a CPU saved under
+  the old CPU/Vulkan list keeps the automatic chain.
+- The model-library hardware filter gains a `Hexagon NPU` entry with its own
+  hint, so cards whose runtime supports NPU (Whisper, Cohere Transcribe 2)
+  can be filtered directly; Cohere Arabic still lists CPU/Vulkan only because
+  its runtime has no NPU path.
 
 ## Build and CI
 
