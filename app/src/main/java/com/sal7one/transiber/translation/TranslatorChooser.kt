@@ -216,9 +216,9 @@ internal fun TranslatorChooser(
                             if (ready) uiText(UiR.string.ui_connection_saved_1_s_source_2_s_target_languages_f7ddd, capabilities!!.sourceLanguages.size, capabilities.targetLanguages.size) + pair(capabilities::supports)
                             else if (provider == TextTranslationProvider.LIBRETRANSLATE) uiText(UiR.string.ui_connect_your_server_key_depends_on_server_dd541) else uiText(UiR.string.ui_set_up_api_key_check_languages_db97d),
                             providerId == provider.id, enabled, actionLabel = if (ready) null else uiText(UiR.string.ui_set_up_a5041)) {
-                            if (ready) { onSelect(provider.id, localId); expanded = location != null } else editing = provider
+                            if (ready) { onSelect(provider.id, localId); expanded = location != null } else if (!provider.keyless) editing = provider
                         }
-                        if (ready) TextButton(onClick = { editing = provider }, enabled = enabled) { Text(uiText(UiR.string.ui_manage_1_s_126c2, provider.label)) }
+                        if (ready && !provider.keyless) TextButton(onClick = { editing = provider }, enabled = enabled) { Text(uiText(UiR.string.ui_manage_1_s_126c2, provider.label)) }
                     }
                 }
             }
