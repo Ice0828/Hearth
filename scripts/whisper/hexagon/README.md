@@ -1,0 +1,65 @@
+# Optional Hexagon Whisper runtime
+
+`libhearth_whisper_hexagon.so` lets Hearth run Whisper on Qualcomm Hexagon HTP v69
+NPUs (Snapdragon 8 Gen 1 / SM8450-class, Android arm64). It is optional: `auto`
+falls back to the Vulkan runtime and then CPU when the plugin or DSP library is
+missing, initialization fails, or inference returns an error. The explicit
+`npu`, `vulkan` and `cpu` modes stay available for tests and diagnostics.
+
+## Components
+
+- `common-jni/src/main/cpp/whisper/hexagon/whisper_hexagon_plugin.cpp` — mel,
+  legacy whisper.cpp ggml `.bin` model loader, encoder/cross/decoder graph builders, greedy
+  logit filters/sampling, and the versioned `hearth_whisper_hexagon_api_v1` table.
+- `patches/0001-hexagon-fa-m1-hvx.patch` — selects HVX flash attention for M=1
+  decoder steps (HMX pads M=1 to 64 rows) on top of llama.cpp PR #34082.
+- Staged files in `common-jni/src/main/jniLibs/arm64-v8a/`:
+  `libhearth_whisper_hexagon.so`, `libggml.so`, `libggml-base.so`,
+  `libggml-cpu.so`, `libggml-hexagon.so` (Android ELF64, 16 KiB aligned), and
+  `libggml-htp-v69.so` (ELF32 Qualcomm DSP6 FastRPC skeleton, never linked by the
+  Android linker; it must sit beside `libggml-hexagon.so`).
+- `common-jni/src/main/assets/licenses/whisper-hexagon/runtime-build.json` —
+  upstream revision, source-set digest, binary hashes, toolchain and selection.
+
+## Rebuild
+
+Prerequisites: Android NDK 27.0.12077973, a llama.cpp checkout at
+`fe27d4cb406fb5a92b4cb9b243fdc4f4d09816ee` (PR #34082
+`hexagon-v69-support`), and the Hexagon SDK 6.7.0.0 / tools 21.0.04 from the
+Snapdragon Toolchain OCI image
+`ghcr.io/snapdragon-toolchain/arm64-android:v0.8`
+(amd64 manifest `sha256:89a351c9e41e5ee1e227a76e42f3f2f20f997fe63fad861cc4c167319a5a1d5c`).
+The image can be unpacked into a rootfs directory without Docker; `bwrap` binds
+it as `/` during the build.
+
+```bash
+export HEARTH_HEXAGON_ROOT=/path/to/hexagon-work
+export LLAMA_SRC=/path/to/llama.cpp
+export HEXAGON_ROOTFS=$HEARTH_HEXAGON_ROOT/rootfs
+export ANDROID_NDK_HOME=/path/to/android-ndk-r27
+scripts/whisper/hexagon/build-runtime.sh
+scripts/whisper/hexagon/stage-runtime.py
+```
+
+`stage-runtime.py` verifies the pinned llama.cpp commit, ELF machines/page
+alignment/exports, strips the Android libraries with the NDK `llvm-strip`,
+updates `common-jni/src/main/jniLibs/SHA256SUMS`, and writes the provenance
+record. The build uses `android-28`, `c++_shared`, and the Hexagon SDK flags
+`-march=armv8.7a+fp16+dotprod+i8mm` and LTO; see `build-runtime.sh`.
+
+## Runtime selection and test switch
+
+`SttConfig.whisperAcceleration` / the engine config accept `auto`, `npu`,
+`vulkan`, `cpu`. `auto` tries NPU (ARM64 plugin), then Vulkan, then CPU; a
+failure during initialization or inference tears down the failed backend,
+re-opens the verified model on the next backend and retries the same audio.
+
+For tests, `HEARTH_WHISPER_ACCELERATION` (and on Android the
+`debug.hearth.whisper_acceleration` system property) overrides the configured
+value with `auto`, `npu`, `force-npu`, `vulkan`, `force-vulkan`, `cpu` or
+`force-cpu`.
+
+The plugin is loaded with `RTLD_LOCAL` and retained for process lifetime so
+its `libggml*.so` / `libggml-htp-v69.so` dependencies and HTP callbacks stay
+alive; the Vulkan DSO keeps its own statically linked hidden GGML. Both can
+be used in one process without soname or symbol clashes.

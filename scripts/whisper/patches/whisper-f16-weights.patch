@@ -1,0 +1,105 @@
+--- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -590,6 +590,7 @@
+     vk_matmul_pipeline pipeline_matmul_bf16 {};
+     vk_matmul_pipeline2 pipeline_matmul_f16;
+     vk_matmul_pipeline2 pipeline_matmul_f16_f32;
++    vk_pipeline pipeline_f16_f32_fixed_m;
+ 
+     vk_matmul_pipeline2 pipeline_dequant_mul_mat_mat[GGML_TYPE_COUNT];
+     vk_matmul_pipeline2 pipeline_dequant_mul_mat_mat_f16[GGML_TYPE_COUNT];
+@@ -3266,6 +3267,9 @@
+         CREATE_MM(GGML_TYPE_F32, pipeline_matmul_f32_f16, matmul_f32_f16, , wg_denoms, warptile, vk_mat_mat_push_constants, 3, , 0);
+         CREATE_MM2(GGML_TYPE_F16, pipeline_matmul_f16, matmul_f16, wg_denoms, warptile, vk_mat_mat_push_constants, 3, , 0);
+         CREATE_MM2(GGML_TYPE_F16, pipeline_matmul_f16_f32, matmul_f16_f32, wg_denoms, warptile, vk_mat_mat_push_constants, 3, , 0);
++        if (device->mul_mat_m[GGML_TYPE_F16]) {
++            ggml_vk_create_pipeline(device, device->pipeline_f16_f32_fixed_m, "matmul_f16_f32_f16acc_fixed_m", matmul_f16_f32_f16acc_fixed_m_len, matmul_f16_f32_f16acc_fixed_m_data, "main", 3, sizeof(vk_mat_mat_push_constants), m_wg_denoms, std::vector<uint32_t>(), m_align, false, false, 0);
++        }
+ 
+         CREATE_MM(GGML_TYPE_BF16, pipeline_matmul_bf16, matmul_bf16, , wg_denoms, warptile, vk_mat_mat_push_constants, 3, , 0);
+ 
+@@ -6706,7 +6710,25 @@
+         quantize_y = false;
+     }
+ 
+-    const bool qx_needs_dequant = mmp == nullptr || x_non_contig;
++    // Hearth: f16 pre-dequantized weight path for Q5_0/Q5_1 on the vk11-capped
++    // non-coopmat fp16 path (Adreno 730). Dequantize the weight matrix once per
++    // matmul into the existing prealloc_x scratch buffer (max 8 MiB for medium)
++    // and run a fixed-tile f16 x f32 (f16 accumulate) kernel on it, avoiding
++    // repeated 5-bit unpacking across token tiles. HEARTH_VK_PREDEQUANT=0 opts out.
++    static const bool hearth_predequant_enabled = []() {
++        const char * e = std::getenv("HEARTH_VK_PREDEQUANT");
++        return e == nullptr || std::atoi(e) != 0;
++    }();
++    const bool hearth_predequant = hearth_predequant_enabled &&
++        !ctx->device->coopmat2 && !ctx->device->coopmat_support && ctx->device->fp16 &&
++        ctx->device->properties.apiVersion < VK_API_VERSION_1_2 &&
++        ctx->device->pipeline_f16_f32_fixed_m != nullptr &&
++        src1->type == GGML_TYPE_F32 && y_f32_kernel && !y_non_contig && !quantize_y && !x_non_contig &&
++        (src0->type == GGML_TYPE_Q5_0 || src0->type == GGML_TYPE_Q5_1) &&
++        src0->ne[2] == 1 && src0->ne[3] == 1 && src1->ne[2] == 1 && src1->ne[3] == 1 &&
++        ne11 >= 64 && ne01 >= 64 && ne01 % 64 == 0 && ne10 % 64 == 0 &&
++        ggml_vk_dim01_contiguous(src1);
++    const bool qx_needs_dequant = mmp == nullptr || x_non_contig || hearth_predequant;
+     const bool qy_needs_dequant = !quantize_y && ((src1->type != f16_type && !y_f32_kernel) || y_non_contig);
+ 
+     if (qx_needs_dequant) {
+@@ -6721,6 +6743,9 @@
+     const bool aligned = !quantize_y && ne10 == kpad && ne01 > 8 && ne11 > 8;
+ 
+     vk_pipeline pipeline = ggml_vk_guess_matmul_pipeline(ctx, mmp, ne01, ne11, aligned, qx_needs_dequant ? f16_type : src0->type, quantize_y ? GGML_TYPE_Q8_1 : (y_f32_kernel ? GGML_TYPE_F32 : src1->type));
++    if (hearth_predequant && aligned) {
++        pipeline = ctx->device->pipeline_f16_f32_fixed_m;
++    }
+ 
+     // Reserve extra storage in the N dimension for the Y matrix, so we can avoid bounds-checking
+     uint32_t padded_n = qy_needs_dequant ? ROUNDUP_POW2(ne11, pipeline->wg_denoms[1]) : ne11;
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mm.comp
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mm.comp
+@@ -395,7 +395,11 @@
+         for (uint i = 0; i < fixed_k_steps; i++) {
+             [[unroll]] for (uint wsir = 0; wsir < WMITER; wsir++) {
+                 [[unroll]] for (uint j = 0; j < TM; j++) {
++#if defined(DATA_A_F16)
++                    cache_a[wsir * TM + j].xy = buf_a[fixed_a_base[wsir * TM + j] + i];
++#else
+                     cache_a[wsir * TM + j] = buf_a[fixed_a_base[wsir * TM + j] + i];
++#endif
+                 }
+             }
+             [[unroll]] for (uint wsic = 0; wsic < WNITER; wsic++) {
+@@ -428,7 +432,11 @@
+                     [[unroll]] for (uint wsir = 0; wsir < WMITER; wsir++) {
+                         [[unroll]] for (uint cr = 0; cr < TM / 2; cr++) {
+                             const uint sums_idx = (wsic * TN + cc) * WMITER * (TM / 2) + wsir * (TM / 2) + cr;
++#if defined(DATA_A_F16)
++                            sums[sums_idx] = dot_product_v2_bcast2(cache_a[wsir * TM + 2 * cr].xy, cache_a[wsir * TM + 2 * cr + 1].xy, bb1[cc], bb0[cc], sums[sums_idx]);
++#else
+                             sums[sums_idx] = dot_product_v2_bcast2(cache_a[wsir * TM + 2 * cr], cache_a[wsir * TM + 2 * cr + 1], bb1[cc], bb0[cc], sums[sums_idx]);
++#endif
+                         }
+                     }
+                 }
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
+@@ -621,6 +621,19 @@
+             }
+         }
+ 
++        if (fp16 && f16acc && !coopmat && !coopmat2 && matmul_id_type == MatMulIdType::NONE && tname == "f16") {
++            const std::map<std::string, std::string> fixed_defs = merge_maps(merge_maps(base_dict, float_type_dict), {
++                {data_a_key, "1"}, {"LOAD_VEC_A", "8"}, {"LOAD_VEC_B", "1"},
++                {"B_TYPE", "float"}, {"D_TYPE", "float"}, {"ALIGNED", "1"}, {"MULMAT_FIXED_TILES", "1"}
++            });
++            std::map<std::string, std::string> defs = merge_maps(fixed_defs, {
++                {"FIXED_BLOCK_SIZE", "64"}, {"FIXED_BM", "64"}, {"FIXED_BN", "64"}, {"FIXED_BK", "32"},
++                {"FIXED_WM", "64"}, {"FIXED_WN", "64"}, {"FIXED_WMITER", "2"},
++                {"FIXED_TM", "4"}, {"FIXED_TN", "4"}, {"FIXED_TK", "1"}, {"FIXED_WARP", "64"}
++            });
++            string_to_spv(shader_name + "_f16_f32_f16acc_fixed_m", source_name, defs, fp16, false, false, false);
++        }
++
+ #if defined(GGML_VULKAN_INTEGER_DOT_GLSLC_SUPPORT)
+         // Integer dot mmq performs better with f32 accumulators
+         if (!f16acc && !coopmat && !coopmat2 && (is_legacy_quant(tname) || is_k_quant(tname) || tname == "mxfp4")) {

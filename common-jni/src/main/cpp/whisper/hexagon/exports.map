@@ -1,0 +1,6 @@
+{
+  global:
+    hearth_whisper_hexagon_api_v1;
+  local:
+    *;
+};

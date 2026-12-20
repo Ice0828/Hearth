@@ -1,0 +1,55 @@
+=== OpenCL probe (Adreno 730 only) ===
+dlopen("libOpenCL.so") ... OK
+clGetPlatformIDs: err=0 (CL_SUCCESS) nplat=1
+
+--- Platform 0 ---
+name:       QUALCOMM Snapdragon(TM)
+vendor:     QUALCOMM
+version:    OpenCL 3.0 QUALCOMM build: commit #c1fe339905 changeid #Id5fe42143e Date: 01/23/25 Thu Local Branch:  Remote Branch: refs/tags/AU_LINUX_ANDROID_LA.VENDOR.1.0.R1.11.00.00.816.269
+profile:    FULL_PROFILE
+extensions:  
+clGetDeviceIDs: err=0 (CL_SUCCESS) ndev=1
+
+=== Device 0 capability dump ===
+CL_DEVICE_NAME:                    QUALCOMM Adreno(TM)
+CL_DEVICE_VENDOR:                  QUALCOMM
+CL_DEVICE_VERSION:                 OpenCL 3.0 Adreno(TM) 730
+CL_DRIVER_VERSION:                 OpenCL 3.0 QUALCOMM build: commit #c1fe339905 changeid #Id5fe42143e Date: 01/23/25 Thu Local Branch:  Remote Branch: refs/tags/AU_LINUX_ANDROID_LA.VENDOR.1.0.R1.11.00.00.816.269 Compiler E031.38.11.14
+CL_DEVICE_OPENCL_C_VERSION:        OpenCL C 3.0 Adreno(TM) 730
+CL_DEVICE_PROFILE:                 FULL_PROFILE
+CL_DEVICE_EXTENSIONS:
+cl_khr_3d_image_writes cl_khr_byte_addressable_store cl_khr_depth_images cl_khr_egl_event cl_khr_egl_image cl_khr_fp16 cl_khr_gl_sharing cl_khr_global_int32_base_atomics cl_khr_global_int32_extended_atomics cl_khr_image2d_from_buffer cl_khr_local_int32_base_atomics cl_khr_local_int32_extended_atomics cl_khr_mipmap_image cl_khr_srgb_image_writes cl_khr_subgroups cl_qcom_accelerated_image_ops cl_qcom_android_ahardwarebuffer_host_ptr cl_qcom_android_native_buffer_host_ptr cl_qcom_bitreverse cl_qcom_compressed_image cl_qcom_create_buffer_from_image cl_qcom_dmabuf_host_ptr cl_qcom_dot_product8 cl_qcom_ext_host_ptr cl_qcom_ext_host_ptr_iocoherent cl_qcom_extended_query_image_info cl_qcom_extract_image_plane cl_qcom_filter_bicubic cl_qcom_ion_host_ptr cl_qcom_ml_ops cl_qcom_other_image cl_qcom_perf_hint cl_qcom_priority_hint cl_qcom_protected_context cl_qcom_recordable_queues cl_qcom_reqd_sub_group_size cl_qcom_subgroup_shuffle cl_qcom_vector_image_ops 
+CL_DEVICE_TYPE:                    0x4 (GPU)
+CL_DEVICE_MAX_COMPUTE_UNITS:       4
+CL_DEVICE_MAX_CLOCK_FREQUENCY:     1 MHz
+CL_DEVICE_ADDRESS_BITS:            64
+CL_DEVICE_ENDIAN_LITTLE:           1
+CL_DEVICE_AVAILABLE:               1
+CL_DEVICE_COMPILER_AVAILABLE:      1
+CL_DEVICE_IMAGE_SUPPORT:           1
+CL_DEVICE_GLOBAL_MEM_SIZE:         5579.98 MB
+CL_DEVICE_MAX_MEM_ALLOC_SIZE:      1024.00 MB
+CL_DEVICE_LOCAL_MEM_SIZE:          32768 bytes (32.0 KB)
+CL_DEVICE_LOCAL_MEM_TYPE:          CL_LOCAL
+CL_DEVICE_MEM_BASE_ADDR_ALIGN:     1024 bits
+CL_DEVICE_MAX_WORK_GROUP_SIZE:     1024
+CL_DEVICE_MAX_WORK_ITEM_DIMENSIONS:3
+CL_DEVICE_MAX_WORK_ITEM_SIZES:     1024 1024 1024 
+CL_DEVICE_HOST_UNIFIED_MEMORY:     1
+CL_DEVICE_PREFERRED_VECTOR_WIDTH_FLOAT/HALF: 1 / 1
+CL_DEVICE_SVM_CAPABILITIES:        ok 0xb
+CL_DEVICE_NON_UNIFORM_WORK_GROUP_SUPPORT: 1
+CL_DEVICE_MAX_NUM_SUB_GROUPS:      16
+CL_DEVICE_SUB_GROUP_IFP:           1
+
+=== SAXPY build ===
+clBuildProgram: err=0 (CL_SUCCESS), compile_ms=30.114
+--- build log (5 bytes) ---
+Pass
+--- end build log ---
+kernel saxpy: max_wg=1024 preferred_wg_multiple=128
+saxpy correctness: N=1048576 local=256 global=1048576 max_abs_err=4.768e-07
+saxpy timing: iters=50 wall_total_ms=21.960 wall_per_launch_us=439.20 kernel_median_us=440.06 kernel_mean_us=425.79 min_us=336.90 max_us=454.91 effective_bw_GBps=28.6
+saxpy repeats (median kernel us): 450.82 438.78 456.96
+
+=== probe done ===

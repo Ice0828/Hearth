@@ -1,0 +1,2 @@
+VALIDATE fa_nq448_nkv1500_h16 n=458752 cosine=1.000000000 l2_rel=1.054e-06 max_abs=8.568e-08 max_ref=2.763e-02 nonfinite=0 PASS
+JSON {"tag":"fa_nq448_nkv1500_h16","n":458752,"cosine":1.000000000,"l2_rel":1.053579e-06,"max_abs":8.568168e-08,"nonfinite":0,"pass":true}

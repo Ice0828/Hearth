@@ -13,6 +13,7 @@ class BenchmarkExecutionMetadataTest {
         assertEquals("vulkan", BenchmarkExecutionMetadata.actualAcceleration("Cohere Transcribe · frontend: CPU · primary compute: vulkan · utterance finals"))
         assertEquals("cpu", BenchmarkExecutionMetadata.actualAcceleration("Audar Flash · BF16 encoder: CPU · Qwen3-ASR decoder: CPU · greedy · threads: 4"))
         assertEquals("opencl", BenchmarkExecutionMetadata.actualAcceleration("OpenCL · Adreno 830 · loader assigned 12/25 layers; GPU model buffers 100.50 MiB. Adreno kernels enabled; unsupported operations may use CPU."))
+        assertEquals("npu", BenchmarkExecutionMetadata.actualAcceleration("Hexagon NPU: HTP0 (Hexagon) + CPU"))
     }
 
 

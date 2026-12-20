@@ -139,13 +139,37 @@ int main() {
         check(!engine.isInitialized());
         check(engine.initialize(model.config())); // CPU remains usable after an explicit GPU failure.
         check(engine.getRuntimeDescription() == "CPU");
+        config.whisperAcceleration = "auto";
+        check(engine.initialize(config)); // Absent optional runtimes fall back to CPU.
+        check(engine.getRuntimeDescription() == "CPU");
+        check(engine.isInitialized());
+        engine.release();
+        check(engine.initialize(config));
+        plan({0});
+        check(engine.transcribeBatchFloat(std::vector<float>(320, 0.1f).data(), 320, 16000)
+            .find("recovered text") != std::string::npos);
+        config.whisperAcceleration = "cpu";
+        setenv("HEARTH_WHISPER_ACCELERATION", "force-vulkan", 1);
+        check(!engine.initialize(config));
+        check(engine.getLastError().find("Whisper Vulkan runtime is unavailable") != std::string::npos);
+        setenv("HEARTH_WHISPER_ACCELERATION", "force-npu", 1);
+        check(!engine.initialize(config));
+        check(engine.getLastError().find("Whisper Hexagon NPU runtime is unavailable") != std::string::npos);
+        setenv("HEARTH_WHISPER_ACCELERATION", "force-cpu", 1);
+        check(engine.initialize(config));
+        check(engine.getRuntimeDescription() == "CPU");
+        unsetenv("HEARTH_WHISPER_ACCELERATION");
         stt::EngineConfig parsed;
         std::string error;
         check(stt::parseConfig("{}", parsed, &error) && parsed.whisperAcceleration == "cpu");
         check(stt::parseConfig(R"({"whisperAcceleration":"vulkan"})", parsed, &error));
         check(parsed.whisperAcceleration == "vulkan");
-        check(!stt::parseConfig(R"({"whisperAcceleration":"auto"})", parsed, &error));
-        check(parsed.whisperAcceleration == "vulkan"); // Failed parsing never partly mutates config.
+        check(stt::parseConfig(R"({"whisperAcceleration":"auto"})", parsed, &error));
+        check(parsed.whisperAcceleration == "auto");
+        check(stt::parseConfig(R"({"whisperAcceleration":"npu"})", parsed, &error));
+        check(parsed.whisperAcceleration == "npu");
+        check(!stt::parseConfig(R"({"whisperAcceleration":"bogus"})", parsed, &error));
+        check(parsed.whisperAcceleration == "npu"); // Failed parsing never partly mutates config.
         check(!stt::parseConfig(R"({"whisperAcceleration":true})", parsed, &error));
     }
     const std::vector<float> audio(320, 0.1f);

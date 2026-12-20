@@ -22,8 +22,13 @@
 #include <cstring>
 #include <cmath>
 #include <algorithm>
+#include <cctype>
+#include <cstdlib>
 #include <limits>
 #include <stdexcept>
+#if defined(__ANDROID__)
+#include <sys/system_properties.h>
+#endif
 
 // Only include whisper headers if enabled via CMake
 #if defined(WHISPER_AVAILABLE) && WHISPER_AVAILABLE
@@ -44,16 +49,85 @@ namespace stt {
         // per-thread rather than shared by an engine. It grows to the largest
         // observed streaming chunk and performs no further hot-path allocation.
         thread_local std::vector<float> t_pcmFloatScratch;
+        thread_local std::string t_lastCoreError;
 
         void resizeScratch(std::vector<float>& scratch, std::size_t size) {
             if (scratch.size() < size) scratch.resize(size);
+        }
+
+        void clearCoreError() {
+            t_lastCoreError.clear();
+        }
+
+        std::string coreErrorText() {
+            std::string text = t_lastCoreError;
+            for (char& c : text) {
+                if (c == '\n' || c == '\r' || c == '\t') c = ' ';
+            }
+            const auto first = text.find_first_not_of(' ');
+            if (first == std::string::npos) return {};
+            const auto last = text.find_last_not_of(' ');
+            text = text.substr(first, last - first + 1);
+            if (text.size() > 512) {
+                text.resize(512);
+                text += "...";
+            }
+            return text;
+        }
+
+        std::string trimAccelerationValue(const std::string& value) {
+            const auto first = value.find_first_not_of(" \t\r\n");
+            if (first == std::string::npos) return {};
+            const auto last = value.find_last_not_of(" \t\r\n");
+            std::string out = value.substr(first, last - first + 1);
+            for (char& c : out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            return out;
+        }
+
+        std::string canonicalAcceleration(const std::string& raw) {
+            const std::string value = trimAccelerationValue(raw);
+            if (value == "auto") return "auto";
+            if (value == "cpu" || value == "force-cpu") return "cpu";
+            if (value == "vulkan" || value == "force-vulkan") return "vulkan";
+            if (value == "npu" || value == "hexagon" || value == "force-npu" || value == "force-hexagon") return "npu";
+            return {};
+        }
+
+        // Test-only force switch: HEARTH_WHISPER_ACCELERATION (native/bench)
+        // or Android debug.hearth.whisper_acceleration property:
+        // auto | npu | force-npu | vulkan | force-vulkan | cpu | force-cpu.
+        std::string accelerationOverride() {
+            if (const char* env = std::getenv("HEARTH_WHISPER_ACCELERATION")) {
+                std::string value = trimAccelerationValue(env);
+                if (!value.empty()) return value;
+            }
+#if defined(__ANDROID__)
+            char property[PROP_VALUE_MAX] = {};
+            const int length = __system_property_get("debug.hearth.whisper_acceleration", property);
+            if (length > 0) {
+                std::string value = trimAccelerationValue(std::string(property, static_cast<std::size_t>(length)));
+                if (!value.empty()) return value;
+            }
+#endif
+            return {};
+        }
+
+        const char* accelerationDisplay(const std::string& id) {
+            if (id == "npu") return "Hexagon NPU";
+            if (id == "vulkan") return "Vulkan";
+            if (id == "auto") return "Auto";
+            return "CPU";
         }
     }
 
     void whisper_log_callback(enum ggml_log_level level, const char * text, void * user_data) {
         (void)user_data;
-        if (level == GGML_LOG_LEVEL_ERROR) LOG_E(TAG_WHISPER, "CORE: %s", text);
-        else if (level == GGML_LOG_LEVEL_WARN) LOG_W(TAG_WHISPER, "CORE: %s", text);
+        if (level == GGML_LOG_LEVEL_ERROR) {
+            if (text) {
+                if (t_lastCoreError.size() < 4096) t_lastCoreError.append(text);
+                LOG_E(TAG_WHISPER, "CORE: %s", text);
+            }
+        } else if (level == GGML_LOG_LEVEL_WARN) LOG_W(TAG_WHISPER, "CORE: %s", text);
 #ifdef VERBOSE_LOGGING
         else LOG_D(TAG_WHISPER, "CORE: %s", text);
 #endif
@@ -65,6 +139,13 @@ namespace stt {
         std::string runtimeDescription;
         EngineConfig config;
         std::atomic<bool> initialized{false};
+        // Acceleration mode and fallback chain. "auto" tries NPU -> Vulkan ->
+        // CPU; explicit values keep their old force semantics.
+        std::string accelerationMode;
+        std::vector<std::string> candidateChain;
+        std::size_t activeCandidate = 0;
+        std::string activeAcceleration;
+        bool backendExhausted = false;
         std::string lastError;
         // Async decode failures belong to this stream, not the worker's
         // thread-local error store. Keep them until an explicit reset so a
@@ -98,6 +179,13 @@ namespace stt {
         // transcript.
         std::vector<TranscriptSegment> streamedSegments;
         int64_t streamedBaseSamples = 0;
+        // End (in source-clock samples) of the last push the VAD marked active,
+        // and the end of the last window a promote/finalize actually decoded.
+        // Silence draining may only discard audio after every voiced sample has
+        // been decoded; otherwise a promote at utterance end could drop voiced
+        // audio still pending (or loop forever on the retained overlap).
+        int64_t voicedSamples = 0;
+        int64_t promotedThroughSamples = 0;
 
         // Chunk parameters (configurable, clamped to whisper-sane minimums)
         int chunkSamples = WHISPER_RATE * 30;  // 30 seconds default
@@ -297,11 +385,20 @@ namespace stt {
                 api->whisper_free(ctx);
                 ctx = nullptr;
             }
+            api = &WhisperRuntime::cpu();
+            runtimeDescription.clear();
+            accelerationMode.clear();
+            candidateChain.clear();
+            activeCandidate = 0;
+            activeAcceleration.clear();
+            backendExhausted = false;
             std::lock_guard<std::mutex> lock(streamMutex);
             buffer.clear();
             segments.clear();
             streamedSegments.clear();
             streamedBaseSamples = 0;
+            voicedSamples = 0;
+            promotedThroughSamples = 0;
             inferenceBuffer.clear();
             detectedLang.clear();
             initialized = false;
@@ -354,6 +451,8 @@ namespace stt {
                 buffer.clear();
                 streamedSegments.clear();
                 streamedBaseSamples = 0;
+                voicedSamples = 0;
+                promotedThroughSamples = 0;
                 totalSamples = 0;
                 silentFramesSkipped = 0;
                 lastVoiceAt = {};
@@ -426,6 +525,49 @@ namespace stt {
                   (partialMaxSamples * 1000) / WHISPER_RATE);
         }
 
+        // ---------------------------------------------------------------------
+        // Segment assembly helpers shared by promote and finalize tails.
+        // Whisper stamps a window from 0 and can overshoot the window duration
+        // (e.g. 4560 ms for a 4000 ms slice), so every window's segments are
+        // clamped to the slice they came from before being shifted onto the
+        // session timeline. Deduplication is unified across promotes and the
+        // finalize tail: drop a segment only when an already-committed segment
+        // covers more than half of its duration, so genuinely new words that
+        // merely cross a window boundary are kept.
+        // ---------------------------------------------------------------------
+        static void clampSegmentToWindow(TranscriptSegment& seg, int64_t windowMs) {
+            seg.startMs = std::max<int64_t>(0, std::min(seg.startMs, windowMs));
+            seg.endMs = std::max<int64_t>(0, std::min(seg.endMs, windowMs));
+        }
+
+        static bool isDuplicateSegment(const TranscriptSegment& candidate,
+                                       const std::vector<TranscriptSegment>& committed) {
+            const int64_t len = candidate.endMs - candidate.startMs;
+            if (len <= 0) return false;
+            for (const auto& prev : committed) {
+                const int64_t overlap =
+                    std::min(prev.endMs, candidate.endMs) -
+                    std::max(prev.startMs, candidate.startMs);
+                if (overlap > 0 && overlap * 2 > len) return true;
+            }
+            return false;
+        }
+
+        static size_t commitSegments(std::vector<TranscriptSegment>& committed,
+                                     std::vector<TranscriptSegment> captured,
+                                     int64_t baseMs, int64_t windowMs) {
+            const size_t before = committed.size();
+            for (auto& seg : captured) {
+                clampSegmentToWindow(seg, windowMs);
+                if (seg.endMs <= seg.startMs) continue;
+                seg.startMs += baseMs;
+                seg.endMs += baseMs;
+                if (isDuplicateSegment(seg, committed)) continue;
+                committed.push_back(std::move(seg));
+            }
+            return committed.size() - before;
+        }
+
         // =========================================================================
         // Background worker
         // =========================================================================
@@ -449,30 +591,36 @@ namespace stt {
                 bool doPromote = false;
                 bool doPartial = false;
                 size_t count = 0;
+                int64_t decisionBaseSamples = 0;
                 const auto now = std::chrono::steady_clock::now();
                 auto promoteDecidedAt = std::chrono::steady_clock::time_point{};
                 {
                     std::lock_guard<std::mutex> lock(streamMutex);
                     const size_t pending = buffer.size();
                     if (pending == 0) continue;
+                    decisionBaseSamples = streamedBaseSamples;
                     const bool voiceEnded =
                         now - lastVoiceAt >= std::chrono::milliseconds(silenceGraceMs);
                     // Real speech pending? Both markers default to epoch, so a
                     // fresh session starts with "no speech since last promote".
                     const bool voiceSincePromote = lastVoiceAt > lastPromoteAt;
+                    const bool voicedPending = voicedSamples > promotedThroughSamples;
                     const bool cadenceOk =
                         now - lastPartialAt >= std::chrono::milliseconds(partialIntervalMs);
                     if (voiceEnded) {
                         if (pending >= static_cast<size_t>(partialMinSamples) &&
-                            voiceSincePromote) {
+                            (voiceSincePromote || voicedPending)) {
                             doPromote = true;
                             count = std::min(pending, static_cast<size_t>(promoteSamples));
-                        } else if (!voiceSincePromote &&
+                        } else if (!voiceSincePromote && !voicedPending &&
                                    pending > static_cast<size_t>(overlapSamples)) {
                             // Only silence since the last promote: drain without
                             // inference so idle audio never costs a whisper pass.
                             const size_t drop =
                                 pending - static_cast<size_t>(overlapSamples);
+                            LOG_I(TAG_WHISPER,
+                                  "Streaming silence drain: %zu samples (keep overlap %d samples)",
+                                  drop, overlapSamples);
                             buffer.discard_front(drop);
                             streamedBaseSamples += static_cast<int64_t>(drop);
                             continue;
@@ -502,9 +650,11 @@ namespace stt {
                 // Copy the window out of the buffer before releasing the lock:
                 // partials use the TAIL, promotes use the HEAD.
                 std::vector<float>& scratch = doPartial ? partialScratch : chunkScratch;
+                size_t windowPending = 0;
                 {
                     std::lock_guard<std::mutex> lock(streamMutex);
                     const size_t pending = buffer.size();
+                    windowPending = pending;
                     count = std::min(count, pending);
                     if (count == 0) continue;
                     scratch.resize(count);
@@ -522,6 +672,14 @@ namespace stt {
                     }
                 }
 
+                const int windowMs = static_cast<int>(
+                    static_cast<int64_t>(count) * 1000 / WHISPER_RATE);
+                const int64_t baseMs =
+                    decisionBaseSamples * 1000 / WHISPER_RATE;
+                LOG_I(TAG_WHISPER, "Streaming %s: window=%dms base=%lldms pending=%zu samples",
+                      doPromote ? "promote" : "partial", windowMs,
+                      static_cast<long long>(baseMs), windowPending);
+
                 // Inference: serialized with batch/detect calls through the
                 // lifecycle operation + operation mutex. Never blocks pushes.
                 ProcessingGuard guard(this);
@@ -532,7 +690,8 @@ namespace stt {
                 const std::string text =
                     runInference(scratch.data(), static_cast<int>(scratch.size()),
                                  /*partial=*/true, &captured,
-                                 /*streamingParams=*/true);
+                                 /*streamingParams=*/true,
+                                 /*resetStreamingContext=*/doPromote);
                 // Leave the failed audio timeline intact. Poll/push/finalize
                 // surface the same error; only reset starts a fresh stream.
                 if (!getInferenceFailure().empty()) break;
@@ -543,38 +702,47 @@ namespace stt {
                     // including between the check above and this lock.
                     if (!getInferenceFailure().empty()) break;
                     if (doPromote) {
+                        const int64_t windowMs =
+                            static_cast<int64_t>(count) * 1000 / WHISPER_RATE;
                         const int64_t offsetMs =
                             streamedBaseSamples * 1000 / WHISPER_RATE;
                         const size_t overlap =
                             std::min(count, static_cast<size_t>(overlapSamples));
-                        const size_t discard = count > overlap ? count - overlap : count;
-                        for (auto& seg : captured) {
-                            seg.startMs += offsetMs;
-                            seg.endMs += offsetMs;
-                            // The retained overlap tail is re-transcribed by
-                            // the NEXT promote. Drop a re-emitted segment only
-                            // when an already-streamed segment covers most of
-                            // it (>50% time overlap): a pure "starts inside
-                            // the overlap" test also drops words the next
-                            // window fails to re-emit at all.
-                            bool duplicate = false;
-                            const int64_t len = seg.endMs - seg.startMs;
-                            if (len > 0) {
-                                for (const auto& prev : streamedSegments) {
-                                    const int64_t ov =
-                                        std::min(prev.endMs, seg.endMs) -
-                                        std::max(prev.startMs, seg.startMs);
-                                    if (ov > 0 && ov * 2 >= len) {
-                                        duplicate = true;
-                                        break;
-                                    }
-                                }
+                        size_t discard = count > overlap ? count - overlap : count;
+                        // Never drop audio the decoder did not reach. A promote
+                        // window that ends mid-utterance often stops early; the
+                        // undecoded tail stays in the ring so the next promote
+                        // re-transcribes it together with fresh audio. Keep at
+                        // least half a window of forward progress per promote
+                        // so a persistently short decode cannot stall the queue.
+                        if (discard > 0 && !captured.empty()) {
+                            int64_t coveredMs = 0;
+                            for (const auto& seg : captured) {
+                                coveredMs = std::max<int64_t>(
+                                    coveredMs, std::min(seg.endMs, windowMs));
                             }
-                            if (duplicate) continue;
-                            streamedSegments.push_back(std::move(seg));
+                            if (coveredMs > 0) {
+                                const size_t covered = std::min(count,
+                                    static_cast<size_t>((coveredMs * WHISPER_RATE + 500) / 1000));
+                                const size_t safe = covered > overlap ? covered - overlap : 0;
+                                discard = std::min(discard, std::max(safe, discard / 2));
+                            }
                         }
+                        const size_t capturedCount = captured.size();
+                        const size_t accepted = commitSegments(
+                            streamedSegments, std::move(captured),
+                            offsetMs, windowMs);
+                        promotedThroughSamples = std::max<int64_t>(
+                            promotedThroughSamples,
+                            streamedBaseSamples + static_cast<int64_t>(count));
                         buffer.discard_front(discard);
                         streamedBaseSamples += static_cast<int64_t>(discard);
+                        LOG_I(TAG_WHISPER,
+                              "Streaming promote committed: base=%lldms window=%lldms discard=%dms accepted=%zu/%zu",
+                              static_cast<long long>(offsetMs),
+                              static_cast<long long>(windowMs),
+                              static_cast<int>(discard * 1000 / WHISPER_RATE),
+                              accepted, capturedCount);
                         // Decision time, not completion time: voice that
                         // arrived while this inference ran counts as "since"
                         // this promote and must not be drained as silence.
@@ -594,7 +762,7 @@ namespace stt {
             LOG_I(TAG_WHISPER, "Streaming worker stopped");
         }
 
-        whisper_full_params makeParams(bool isStreaming) {
+        whisper_full_params makeParams(bool isStreaming, bool resetStreamingContext = false) {
             // Use GREEDY for speed on Android
             whisper_full_params p = api->whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
             p.print_realtime = false;
@@ -647,7 +815,10 @@ namespace stt {
                 p.no_speech_thold = 0.3f;  // More permissive for streaming chunks
                 p.entropy_thold = 2.8f;
                 p.temperature_inc = 0.0f;
-                p.no_context = false;  // Keep context for continuity across chunks
+                // Consecutive partials of the same tail share decoder context.
+                // A promote decodes the head of the pending window, so it must
+                // not inherit the previous tail's prompt state.
+                p.no_context = resetStreamingContext;
                 // Live partials never need token timestamps and must stay
                 // bounded in decoder time.
                 p.token_timestamps = false;
@@ -742,6 +913,130 @@ namespace stt {
             ProcessingGuard& operator=(const ProcessingGuard&) = delete;
         };
 
+        const HearthWhisperApi* openBackend(const std::string& id) {
+            if (id == "cpu") return &WhisperRuntime::cpu();
+            if (id == "vulkan") return &WhisperRuntime::vulkan();
+            if (id == "npu") return &WhisperRuntime::hexagon();
+            throw std::runtime_error("Unknown Whisper acceleration: " + id);
+        }
+
+        bool activateCandidate(std::size_t index, std::string* error) {
+            const std::string id = candidateChain[index];
+            const HearthWhisperApi* nextApi = nullptr;
+            try {
+                nextApi = openBackend(id);
+            } catch (const std::exception& e) {
+                *error = e.what();
+                return false;
+            }
+            try {
+                clearCoreError();
+                const char* rawDescription = nextApi->deviceDescription();
+                const std::string description = rawDescription ? rawDescription : "";
+                VerifiedModelFile verifiedModel;
+                if (!verifiedModel.open(config.modelPath, config.modelSha256)) {
+                    *error = std::string("Model verification failed: ") +
+                             VerifiedModelFile::errorMessage(verifiedModel.lastError());
+                    return false;
+                }
+                if (parentEngine && parentEngine->isShuttingDown()) {
+                    *error = "Engine shutdown requested after model verification";
+                    return false;
+                }
+                nextApi->whisper_log_set(whisper_log_callback, nullptr);
+                LOG_I(TAG_WHISPER, "Loading model on %s: %s",
+                      accelerationDisplay(id), config.modelPath.c_str());
+                whisper_context_params cp = nextApi->whisper_context_default_params();
+                cp.use_gpu = id != "cpu";
+                cp.flash_attn = cp.use_gpu;
+                auto start = std::chrono::steady_clock::now();
+                whisper_model_loader loader{};
+                loader.context = &verifiedModel;
+                loader.read = &VerifiedModelFile::readCallback;
+                loader.eof = &VerifiedModelFile::eofCallback;
+                loader.close = &VerifiedModelFile::closeCallback;
+                whisper_context* newContext = nullptr;
+                try {
+                    newContext = nextApi->whisper_init_with_params(&loader, cp);
+                } catch (const std::exception& e) {
+                    *error = std::string("Whisper model initialization failed: ") + e.what();
+                    return false;
+                }
+                auto end = std::chrono::steady_clock::now();
+                if (!verifiedModel.healthy()) {
+                    if (newContext) nextApi->whisper_free(newContext);
+                    *error = std::string("Verified model changed or ended during parsing: ") +
+                             VerifiedModelFile::errorMessage(verifiedModel.lastError());
+                    return false;
+                }
+                if (!newContext) {
+                    if (id == "vulkan") {
+                        *error = "Whisper Vulkan could not load the model or allocate GPU buffers. Choose CPU to retry.";
+                    } else if (id == "npu") {
+                        *error = "Whisper Hexagon NPU could not load the model or allocate HTP buffers.";
+                    } else {
+                        *error = "Failed to load model";
+                    }
+                    return false;
+                }
+                if (parentEngine && parentEngine->isShuttingDown()) {
+                    nextApi->whisper_free(newContext);
+                    *error = "Engine shutdown requested while loading model";
+                    return false;
+                }
+                if (ctx) {
+                    api->whisper_free(ctx);
+                    ctx = nullptr;
+                }
+                api = nextApi;
+                ctx = newContext;
+                runtimeDescription = description;
+                activeCandidate = index;
+                activeAcceleration = id;
+                backendExhausted = false;
+                auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count();
+                LOG_I(TAG_WHISPER, "Model loaded on %s in %lldms (%s)",
+                      accelerationDisplay(id), static_cast<long long>(ms), runtimeDescription.c_str());
+                return true;
+            } catch (const std::exception& e) {
+                *error = e.what();
+                return false;
+            }
+        }
+
+        bool fallbackToNextBackend(const std::string& reason, std::string* lastError) {
+            if (accelerationMode != "auto" || backendExhausted) return false;
+            if (activeCandidate + 1 >= candidateChain.size()) {
+                backendExhausted = true;
+                return false;
+            }
+            const std::string failedId = activeAcceleration.empty() ? candidateChain[activeCandidate] : activeAcceleration;
+            LOG_W(TAG_WHISPER, "Whisper %s unavailable or failed (%s); falling back",
+                  accelerationDisplay(failedId), reason.c_str());
+            if (ctx) {
+                api->whisper_free(ctx);
+                ctx = nullptr;
+            }
+            runtimeDescription.clear();
+            activeAcceleration.clear();
+            std::string last;
+            for (std::size_t idx = activeCandidate + 1; idx < candidateChain.size(); ++idx) {
+                std::string error;
+                if (activateCandidate(idx, &error)) {
+                    LOG_I(TAG_WHISPER, "Whisper fell back to %s (%s)",
+                          accelerationDisplay(activeAcceleration), runtimeDescription.c_str());
+                    return true;
+                }
+                last = error;
+                LOG_W(TAG_WHISPER, "Whisper %s fallback unavailable or failed: %s",
+                      accelerationDisplay(candidateChain[idx]), error.c_str());
+            }
+            backendExhausted = true;
+            initialized = false;
+            if (lastError) *lastError = last;
+            return false;
+        }
+
         /**
          * Run inference on a buffer of float samples.
          *
@@ -753,7 +1048,8 @@ namespace stt {
         std::string runInference(
             const float* samples, int count, bool partial,
             std::vector<TranscriptSegment>* streamedCapture = nullptr,
-            bool streamingParams = false
+            bool streamingParams = false,
+            bool resetStreamingContext = false
         ) {
             if (!ctx || count == 0) return "";
 
@@ -793,30 +1089,45 @@ namespace stt {
                 return R"({"cancelled": true, "text": ""})";
             }
 
-            // First pass – standard decode
-            whisper_full_params p = makeParams(streamingParams);
-            if (streamingParams) {
-                // whisper.cpp pads every mel to 30 s, but the encoder only
-                // processes audio_ctx frames of it. Sizing audio_ctx to the
-                // window being transcribed skips the zero-padding frames and
-                // cuts the dominant encoder pass by up to ~6x for the short
-                // windows live captions use. Batch transcription keeps the
-                // full 30 s context (audio_ctx = 0).
-                // audio_ctx is AFTER Whisper's stride-2 convolution: one
-                // encoder step covers 320 samples (20ms), not one 160-sample
-                // mel frame. The old count/160 encoded twice the needed span.
-                const int windowFrames = (count + 320 - 1) / 320;
-                p.audio_ctx = std::min(1500, std::max(224, windowFrames + 16));
-            }
-            int res = api->whisper_full(ctx, p, audioData, count);
-
-            if (res != 0) {
+            // First pass – standard decode. In auto mode any NPU failure
+            // re-opens the verified model on the next backend and retries the
+            // same window, so callers keep a working transcription path.
+            int res = 0;
+            for (;;) {
+                whisper_full_params p = makeParams(streamingParams, resetStreamingContext);
+                if (streamingParams) {
+                    // whisper.cpp pads every mel to 30 s, but the encoder only
+                    // processes audio_ctx frames of it. Sizing audio_ctx to the
+                    // window being transcribed skips the zero-padding frames and
+                    // cuts the dominant encoder pass by up to ~6x for the short
+                    // windows live captions use. Batch transcription keeps the
+                    // full 30 s context (audio_ctx = 0).
+                    // audio_ctx is AFTER Whisper's stride-2 convolution: one
+                    // encoder step covers 320 samples (20ms), not one 160-sample
+                    // mel frame. The old count/160 encoded twice the needed span.
+                    const int windowFrames = (count + 320 - 1) / 320;
+                    p.audio_ctx = std::min(1500, std::max(224, windowFrames + 16));
+                }
+                clearCoreError();
+                res = api->whisper_full(ctx, p, audioData, count);
+                if (res == 0) break;
                 if (checkCancelled(streamingParams)) {
                     LOG_I(TAG_WHISPER, "whisper_full aborted by cancellation");
                     progress.reportCancelled();
                     return "";
                 }
-                failInference("whisper_full (pass#1) failed: " + std::to_string(res));
+                std::string failure = "whisper_full (pass#1) failed: " + std::to_string(res);
+                const std::string coreError = coreErrorText();
+                if (!coreError.empty()) failure += " (" + coreError + ")";
+                std::string fallbackError;
+                if (fallbackToNextBackend(failure, &fallbackError)) {
+                    segments.clear();
+                    continue;
+                }
+                if (!fallbackError.empty() && accelerationMode == "auto") {
+                    failure += "; fallback failed: " + fallbackError;
+                }
+                failInference(failure);
                 return "";
             }
 
@@ -913,15 +1224,24 @@ namespace stt {
 
         impl_->config = config;
         impl_->runtimeDescription.clear();
-        if (config.whisperAcceleration != "cpu" && config.whisperAcceleration != "vulkan")
-            return failInitialization("Unknown Whisper acceleration: " + config.whisperAcceleration);
-        try {
-            impl_->api = config.whisperAcceleration == "vulkan"
-                ? &WhisperRuntime::vulkan() : &WhisperRuntime::cpu();
-            impl_->runtimeDescription = impl_->api->deviceDescription();
-        } catch (const std::exception& e) {
-            return failInitialization(e.what());
+        const std::string overrideValue = accelerationOverride();
+        const std::string requested = overrideValue.empty() ? config.whisperAcceleration : overrideValue;
+        const std::string mode = canonicalAcceleration(requested);
+        if (mode.empty()) {
+            return failInitialization("Unknown Whisper acceleration: " + requested);
         }
+        impl_->accelerationMode = mode;
+        if (mode == "auto") {
+            impl_->candidateChain = {"npu", "vulkan", "cpu"};
+        } else {
+            impl_->candidateChain = {mode};
+        }
+        impl_->activeCandidate = 0;
+        impl_->activeAcceleration.clear();
+        impl_->backendExhausted = false;
+        LOG_I(TAG_WHISPER, "Whisper acceleration requested=%s resolved=%s%s",
+              config.whisperAcceleration.c_str(), mode.c_str(),
+              overrideValue.empty() ? "" : " (test override active)");
 
         if (config.modelPath.empty()) return failInitialization("Model path empty");
         // Defense-in-depth for the vendored whisper.cpp: an unknown language
@@ -929,7 +1249,7 @@ namespace stt {
         // read. Our UI only offers valid codes, but the config JSON is a
         // public boundary — reject here with a clear error instead.
         if (!config.language.empty() && config.language != "auto" &&
-            impl_->api->whisper_lang_id(config.language.c_str()) < 0) {
+            WhisperRuntime::cpu().whisper_lang_id(config.language.c_str()) < 0) {
             return failInitialization(
                 "Unknown language code: " + config.language +
                 " (use ISO-639-1 like en, ar, zh, or auto)");
@@ -938,59 +1258,24 @@ namespace stt {
             return failInitialization("Verified model SHA-256 is required");
         }
 
-        VerifiedModelFile verifiedModel;
-        if (!verifiedModel.open(config.modelPath, config.modelSha256)) {
-            return failInitialization(
-                std::string("Model verification failed: ") +
-                VerifiedModelFile::errorMessage(verifiedModel.lastError())
-            );
+        std::string lastError;
+        for (std::size_t idx = 0; idx < impl_->candidateChain.size(); ++idx) {
+            std::string error;
+            if (impl_->activateCandidate(idx, &error)) {
+                lastError.clear();
+                break;
+            }
+            lastError = error;
+            if (mode != "auto") break;
+            if (idx + 1 < impl_->candidateChain.size()) {
+                LOG_W(TAG_WHISPER, "Whisper %s unavailable or failed: %s; falling back to %s",
+                      accelerationDisplay(impl_->candidateChain[idx]), error.c_str(),
+                      accelerationDisplay(impl_->candidateChain[idx + 1]));
+            }
         }
-        if (isShuttingDown()) {
-            return failInitialization("Engine shutdown requested after model verification");
+        if (!impl_->ctx) {
+            return failInitialization(lastError.empty() ? "Whisper initialization failed" : lastError);
         }
-
-        impl_->api->whisper_log_set(whisper_log_callback, nullptr);
-        LOG_I(TAG_WHISPER, "Loading model: %s", config.modelPath.c_str());
-
-        whisper_context_params cp = impl_->api->whisper_context_default_params();
-        cp.use_gpu = config.whisperAcceleration == "vulkan";
-        // The pinned Vulkan non-flash path dropped leading words in real
-        // tiny.en Q5/F16 fixtures (including negation). Flash attention restores
-        // CPU-equivalent text; retain the established CPU path unchanged.
-        cp.flash_attn = cp.use_gpu;
-
-        auto start = std::chrono::steady_clock::now();
-        whisper_model_loader loader{};
-        loader.context = &verifiedModel;
-        loader.read = &VerifiedModelFile::readCallback;
-        loader.eof = &VerifiedModelFile::eofCallback;
-        loader.close = &VerifiedModelFile::closeCallback;
-        whisper_context* newContext = nullptr;
-        try {
-            newContext = impl_->api->whisper_init_with_params(&loader, cp);
-        } catch (const std::exception& e) {
-            return failInitialization(std::string("Whisper model initialization failed: ") + e.what());
-        }
-        auto end = std::chrono::steady_clock::now();
-
-        if (!verifiedModel.healthy()) {
-            if (newContext) impl_->api->whisper_free(newContext);
-            return failInitialization(
-                std::string("Verified model changed or ended during parsing: ") +
-                VerifiedModelFile::errorMessage(verifiedModel.lastError())
-            );
-        }
-        if (!newContext) return failInitialization(cp.use_gpu
-            ? "Whisper Vulkan could not load the model or allocate GPU buffers. Choose CPU to retry."
-            : "Failed to load model");
-        if (isShuttingDown()) {
-            impl_->api->whisper_free(newContext);
-            return failInitialization("Engine shutdown requested while loading model");
-        }
-        impl_->ctx = newContext;
-
-        auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count();
-        LOG_I(TAG_WHISPER, "Model loaded in %lldms", static_cast<long long>(ms));
 
         // Apply streaming geometry FIRST (before pre-allocation uses it).
         impl_->applyStreamingGeometry(config.chunkDurationMs, config.contextDurationMs);
@@ -1123,6 +1408,7 @@ namespace stt {
             impl_->buffer.push_back(data, static_cast<size_t>(dataCount));
             if (active) {
                 impl_->lastVoiceAt = std::chrono::steady_clock::now();
+                impl_->voicedSamples = impl_->totalSamples + dataCount;
             }
 
             impl_->totalSamples += dataCount;
@@ -1160,11 +1446,20 @@ namespace stt {
 
         auto start = std::chrono::steady_clock::now();
 
+        // A previous batch/finalize call may have left segments behind; the
+        // tail call below clears them again, but an empty tail must never
+        // serialize stale text.
+        impl_->segments.clear();
+
         // Process remaining buffer (single inference over the tail).
+        int64_t finalizeBaseSamples = 0;
+        size_t finalizeTailSamples = 0;
         {
             std::lock_guard<std::mutex> lock(impl_->streamMutex);
+            finalizeBaseSamples = impl_->streamedBaseSamples;
             impl_->finalizeScratch.clear();
             if (impl_->buffer.size() > 0) {
+                finalizeTailSamples = impl_->buffer.size();
                 impl_->finalizeScratch.resize(impl_->buffer.size());
                 impl_->buffer.peek_front(impl_->finalizeScratch.data(), impl_->buffer.size());
                 impl_->buffer.clear();
@@ -1185,20 +1480,35 @@ namespace stt {
             if (impl_->checkCancelled()) {
                 return R"({"cancelled": true, "text": ""})";
             }
+
+            // The finalize tail is a new window starting at the ring buffer's
+            // session offset. Shift, clamp and deduplicate it exactly like a
+            // promoted window so the result is one ordered session timeline.
+            const int64_t baseMs =
+                finalizeBaseSamples * 1000 / WHISPER_RATE;
+            const int64_t windowMs =
+                static_cast<int64_t>(impl_->finalizeScratch.size()) * 1000 / WHISPER_RATE;
+            const size_t capturedCount = impl_->segments.size();
+            const size_t accepted = Impl::commitSegments(
+                impl_->streamedSegments, std::move(impl_->segments),
+                baseMs, windowMs);
+            impl_->segments.clear();
+            LOG_I(TAG_WHISPER,
+                  "Streaming finalize committed: base=%lldms window=%lldms accepted=%zu/%zu",
+                  static_cast<long long>(baseMs),
+                  static_cast<long long>(windowMs), accepted, capturedCount);
+        }
+        if (finalizeTailSamples > 0) {
+            std::lock_guard<std::mutex> lock(impl_->streamMutex);
+            impl_->promotedThroughSamples = std::max<int64_t>(
+                impl_->promotedThroughSamples,
+                finalizeBaseSamples + static_cast<int64_t>(finalizeTailSamples));
+            impl_->streamedBaseSamples += static_cast<int64_t>(finalizeTailSamples);
         }
 
-        // Build result text: streamed chunks first (chronological), then the
-        // finalize tail segments.
-        std::vector<TranscriptSegment> allSegments;
-        allSegments.reserve(
-            impl_->streamedSegments.size() + impl_->segments.size());
-        allSegments.insert(
-            allSegments.end(),
-            impl_->streamedSegments.begin(), impl_->streamedSegments.end());
-        allSegments.insert(
-            allSegments.end(),
-            impl_->segments.begin(), impl_->segments.end());
-
+        // The committed stream now includes every promoted window and the
+        // finalize tail; a later push continues on the same timeline.
+        const auto& allSegments = impl_->streamedSegments;
         std::string text;
         for (const auto& s : allSegments) {
             if (!text.empty()) text += " ";
@@ -1365,24 +1675,33 @@ std::string WhisperEngine::detectLanguageOnly(const int16_t* samples, int count,
         return "";
     }
 
-    // Run mel spectrogram
-    // NOTE: This modifies ctx internal state - must be serialized with other whisper_* calls
-    if (impl_->api->whisper_pcm_to_mel(impl_->ctx, audioData, audioCount, impl_->config.numThreads) != 0) {
-        impl_->setError("Failed to compute mel spectrogram");
-        return "";
-    }
-
-    // Check cancellation
-    if (impl_->checkCancelled()) {
-        return "";
-    }
-
-    // Use whisper_lang_auto_detect for LID-only (no full transcription)
-    std::vector<float> langProbs(impl_->api->whisper_lang_max_id() + 1, 0.0f);
-    int langId = impl_->api->whisper_lang_auto_detect(impl_->ctx, 0, impl_->config.numThreads, langProbs.data());
-
-    if (langId < 0) {
-        impl_->setError("Language detection failed");
+    // Run mel spectrogram, then LID-only detection. In auto mode a failed
+    // backend re-opens the verified model on the next backend and retries.
+    int langId = -1;
+    for (;;) {
+        clearCoreError();
+        if (impl_->api->whisper_pcm_to_mel(impl_->ctx, audioData, audioCount, impl_->config.numThreads) != 0) {
+            if (impl_->checkCancelled()) return "";
+            const std::string coreError = coreErrorText();
+            std::string failure = "Failed to compute mel spectrogram";
+            if (!coreError.empty()) failure += " (" + coreError + ")";
+            std::string fallbackError;
+            if (impl_->fallbackToNextBackend(failure, &fallbackError)) continue;
+            impl_->setError(failure);
+            return "";
+        }
+        if (impl_->checkCancelled()) return "";
+        std::vector<float> langProbs(impl_->api->whisper_lang_max_id() + 1, 0.0f);
+        clearCoreError();
+        langId = impl_->api->whisper_lang_auto_detect(impl_->ctx, 0, impl_->config.numThreads, langProbs.data());
+        if (langId >= 0) break;
+        if (impl_->checkCancelled()) return "";
+        const std::string coreError = coreErrorText();
+        std::string failure = "Language detection failed";
+        if (!coreError.empty()) failure += " (" + coreError + ")";
+        std::string fallbackError;
+        if (impl_->fallbackToNextBackend(failure, &fallbackError)) continue;
+        impl_->setError(failure);
         return "";
     }
 

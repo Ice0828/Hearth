@@ -1,0 +1,419 @@
+--- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -1,5 +1,6 @@
+ #include "ggml-vulkan.h"
+ #include <vulkan/vulkan_core.h>
++#include <chrono>
+ #if defined(GGML_VULKAN_RUN_TESTS) || defined(GGML_VULKAN_CHECK_RESULTS)
+ #include <chrono>
+ #include "ggml-cpu.h"
+@@ -851,6 +852,8 @@
+ #define MAT_VEC_FUSION_FLAGS_BIAS1 0x2
+ #define MAT_VEC_FUSION_FLAGS_SCALE0 0x4
+ #define MAT_VEC_FUSION_FLAGS_SCALE1 0x8
++#define MAT_VEC_FUSION_FLAGS_SCALAR 0x10
++#define MAT_VEC_FUSION_FLAGS_GELU 0x20
+ 
+ struct vk_mat_vec_push_constants {
+     uint32_t ncols;
+@@ -865,6 +868,7 @@
+     uint32_t ne12;
+     uint32_t broadcast2;
+     uint32_t broadcast3;
++    float scalar;
+ };
+ 
+ struct vk_mat_vec_p021_push_constants {
+@@ -911,6 +915,7 @@
+     uint32_t fusion_flags;
+     uint32_t nei0;
+     uint32_t ne11;
++    float scalar;
+ };
+ 
+ struct vk_flash_attn_push_constants {
+@@ -1680,6 +1685,10 @@
+     // Bit 'i' means nodes[start_of_fusion + i] writes to memory.
+     // If there's no fusion, bit 0 is still set.
+     int fused_ops_write_mask {};
++    // Hearth: extra epilogue state for fused whisper decode matvecs.
++    bool hearth_fused_scalar {};
++    float hearth_fused_scalar_value { 1.0f };
++    bool hearth_fused_gelu {};
+ };
+ 
+ static void * const vk_ptr_base = (void *)(uintptr_t) 0x1000;  // NOLINT
+@@ -7130,7 +7139,7 @@
+     uint32_t fusion_flags = 0;
+ 
+     vk_subbuffer d_F0 = d_D;
+-    if (ctx->num_additional_fused_ops > 0) {
++    if (ctx->num_additional_fused_ops > 0 && cgraph->nodes[node_idx + 1]->op == GGML_OP_ADD) {
+         const ggml_tensor * add = cgraph->nodes[node_idx + 1];
+         const ggml_tensor * bias = add->src[0] == dst ? add->src[1] : add->src[0];
+ 
+@@ -7139,7 +7148,9 @@
+     }
+ 
+     vk_subbuffer d_F1 = d_D;
+-    if (ctx->num_additional_fused_ops == 2) {
++    if (ctx->num_additional_fused_ops > 1 &&
++        cgraph->nodes[node_idx + 1]->op == GGML_OP_ADD &&
++        cgraph->nodes[node_idx + 2]->op == GGML_OP_ADD) {
+         const ggml_tensor * add = cgraph->nodes[node_idx + 2];
+         const ggml_tensor * bias = add->src[0] == cgraph->nodes[node_idx + 1] ? add->src[1] : add->src[0];
+ 
+@@ -7147,12 +7158,20 @@
+         fusion_flags |= MAT_VEC_FUSION_FLAGS_BIAS1;
+     }
+ 
++    if (ctx->hearth_fused_scalar) {
++        fusion_flags |= MAT_VEC_FUSION_FLAGS_SCALAR;
++    }
++    if (ctx->hearth_fused_gelu) {
++        fusion_flags |= MAT_VEC_FUSION_FLAGS_GELU;
++    }
++
+     // compute
+     const vk_mat_vec_push_constants pc = {
+         (uint32_t)ne00, (uint32_t)ne10, (uint32_t)ne10, (uint32_t)ne01,
+         stride_batch_x, stride_batch_y, stride_batch_d,
+         fusion_flags,
+         (uint32_t)ne02, (uint32_t)ne12, (uint32_t)r2, (uint32_t)r3,
++        ctx->hearth_fused_scalar ? ctx->hearth_fused_scalar_value : 1.0f,
+     };
+     ggml_vk_dispatch_pipeline(ctx, subctx, dmmv,
+                               {
+@@ -7846,6 +7865,7 @@
+         (uint32_t)(ne00 * ne01), stride_batch_y, (uint32_t)(ne20 * ne21),
+         fusion_flags,
+         (uint32_t)nei0, (uint32_t)ne11,
++        1.0f,
+     };
+     ggml_vk_dispatch_pipeline(ctx, subctx, dmmv,
+         {
+@@ -12762,6 +12782,157 @@
+     return ggml_is_empty(node) || node->op == GGML_OP_NONE || node->op == GGML_OP_RESHAPE || node->op == GGML_OP_TRANSPOSE || node->op == GGML_OP_VIEW || node->op == GGML_OP_PERMUTE;
+ }
+ 
++// Hearth: classify graphs whose ops are all small-row decode ops (whisper
++// decoder). Such graphs are batched into a few submits on Vulkan 1.1 and kept
++// in graph order so NORM/MUL/ADD and MUL_MAT/ADD/ADD fusions remain intact.
++static bool hearth_vk_small_ops_graph(const ggml_backend_vk_context * ctx, const ggml_cgraph * cgraph) {
++    if (ctx->device->properties.apiVersion >= VK_API_VERSION_1_2) {
++        return false;
++    }
++    for (int i = 0; i < cgraph->n_nodes; i++) {
++        ggml_tensor * n = cgraph->nodes[i];
++        if (ggml_vk_is_empty(n)) {
++            continue;
++        }
++        if (n->op == GGML_OP_FLASH_ATTN_EXT) {
++            if (n->src[0] && n->src[0]->ne[1] > 8) {
++                return false;
++            }
++        } else if (n->op == GGML_OP_MUL_MAT || n->op == GGML_OP_MUL_MAT_ID) {
++            if (ggml_nrows(n) > 8) {
++                return false;
++            }
++        } else if (ggml_nelements(n) > 262144) {
++            return false;
++        }
++    }
++    return true;
++}
++
++// Hearth: fuse whisper decoder epilogues directly into the q5/f16 matvec kernel:
++//   Q: MUL_MAT + ADD + SCALE
++//   K: MUL_MAT + SCALE + VIEW + CPY (kv cache write)
++//   V: MUL_MAT + ADD + VIEW + CPY (kv cache write)
++//   FFN: MUL_MAT + ADD + UNARY(GELU)
++// Only steady single-token f32 matvecs on the ggml_vk_mul_mat_vec_q_f16 path are
++// eligible. The last node's tensor (or the CPY destination view) receives the
++// transformed result directly, so every skipped intermediate has a single use.
++static bool hearth_vk_try_fuse_decode_matvec(ggml_backend_vk_context * ctx, const ggml_cgraph * cgraph, int node_idx) {
++    if (!ctx || !cgraph || node_idx < 0 || node_idx + 1 >= cgraph->n_nodes) {
++        return false;
++    }
++    const ggml_tensor * mul = cgraph->nodes[node_idx];
++    if (mul->op != GGML_OP_MUL_MAT) {
++        return false;
++    }
++    if (ggml_nrows(mul) != 1 || mul->type != GGML_TYPE_F32) {
++        return false;
++    }
++    const ggml_tensor * src0 = mul->src[0];
++    const ggml_tensor * src1 = mul->src[1];
++    if (!src0 || !src1 || src1->type != GGML_TYPE_F32) {
++        return false;
++    }
++    if (src0->type != GGML_TYPE_F32 && src0->type != GGML_TYPE_F16 &&
++        src0->type != GGML_TYPE_BF16 && !ggml_is_quantized(src0->type)) {
++        return false;
++    }
++    if (ggml_is_permuted(src0) || ggml_is_permuted(src1) ||
++        !ggml_vk_dim01_contiguous(src0) || !ggml_vk_dim01_contiguous(src1)) {
++        return false;
++    }
++    if (get_misalign_bytes(ctx, src0) != 0 || get_misalign_bytes(ctx, src1) != 0 ||
++        get_misalign_bytes(ctx, mul) != 0) {
++        return false;
++    }
++
++    auto same_f32 = [&](const ggml_tensor * t) {
++        return t && t->type == GGML_TYPE_F32 && ggml_are_same_shape(t, mul) &&
++               ggml_are_same_stride(t, mul) && get_misalign_bytes(ctx, t) == 0 &&
++               !(t->flags & GGML_TENSOR_FLAG_OUTPUT);
++    };
++    auto used_once = [&](int idx) {
++        const ggml_tensor * t = cgraph->nodes[idx];
++        return !(t->flags & GGML_TENSOR_FLAG_OUTPUT) && ggml_node_get_use_count(cgraph, idx) == 1;
++    };
++    auto add_ok = [&](int add_idx, const ggml_tensor * prev) {
++        const ggml_tensor * add = cgraph->nodes[add_idx];
++        if (add->op != GGML_OP_ADD || (add->src[0] != prev && add->src[1] != prev)) {
++            return false;
++        }
++        const ggml_tensor * bias = add->src[0] == prev ? add->src[1] : add->src[0];
++        if (!bias || bias->type != GGML_TYPE_F32 ||
++            !ggml_are_same_shape(add, bias) || !ggml_are_same_stride(add, bias) ||
++            get_misalign_bytes(ctx, bias) != 0) {
++            return false;
++        }
++        return same_f32(add) && used_once(add_idx);
++    };
++    auto scale_ok = [&](int scale_idx, const ggml_tensor * prev, float * out_scale) {
++        const ggml_tensor * sc = cgraph->nodes[scale_idx];
++        if (sc->op != GGML_OP_SCALE || sc->src[0] != prev || !same_f32(sc)) {
++            return false;
++        }
++        const float * params = (const float *) sc->op_params;
++        if (params[1] != 0.0f) {
++            return false;
++        }
++        *out_scale = params[0];
++        return true;
++    };
++    auto cpy_view_ok = [&](int view_idx, int cpy_idx, const ggml_tensor * prev) {
++        const ggml_tensor * view = cgraph->nodes[view_idx];
++        const ggml_tensor * cpy  = cgraph->nodes[cpy_idx];
++        if (view->op != GGML_OP_VIEW || cpy->op != GGML_OP_CPY ||
++            cpy->src[0] != prev || cpy->src[1] != view ||
++            cpy->view_src != view->view_src || cpy->view_offs != view->view_offs ||
++            cpy->data != view->data || cpy->type != GGML_TYPE_F32 ||
++            !ggml_is_contiguous(cpy) || ggml_nelements(cpy) != ggml_nelements(mul) ||
++            get_misalign_bytes(ctx, cpy) != 0 ||
++            (cpy->flags & GGML_TENSOR_FLAG_OUTPUT) || !used_once(view_idx)) {
++            return false;
++        }
++        return true;
++    };
++
++    const int n = cgraph->n_nodes;
++    float scale = 1.0f;
++    // V projection: MUL_MAT + ADD + VIEW + CPY
++    if (node_idx + 3 < n && add_ok(node_idx + 1, mul) &&
++        cpy_view_ok(node_idx + 2, node_idx + 3, cgraph->nodes[node_idx + 1])) {
++        ctx->num_additional_fused_ops = 3;
++        return true;
++    }
++    // K projection: MUL_MAT + SCALE + VIEW + CPY
++    if (node_idx + 3 < n && scale_ok(node_idx + 1, mul, &scale) &&
++        used_once(node_idx + 1) &&
++        cpy_view_ok(node_idx + 2, node_idx + 3, cgraph->nodes[node_idx + 1])) {
++        ctx->num_additional_fused_ops = 3;
++        ctx->hearth_fused_scalar = true;
++        ctx->hearth_fused_scalar_value = scale;
++        return true;
++    }
++    // Q projection: MUL_MAT + ADD + SCALE
++    if (node_idx + 2 < n && add_ok(node_idx + 1, mul) &&
++        scale_ok(node_idx + 2, cgraph->nodes[node_idx + 1], &scale)) {
++        ctx->num_additional_fused_ops = 2;
++        ctx->hearth_fused_scalar = true;
++        ctx->hearth_fused_scalar_value = scale;
++        return true;
++    }
++    // FFN: MUL_MAT + ADD + GELU
++    if (node_idx + 2 < n && add_ok(node_idx + 1, mul)) {
++        const ggml_tensor * un = cgraph->nodes[node_idx + 2];
++        if (un->op == GGML_OP_UNARY && un->src[0] == cgraph->nodes[node_idx + 1] &&
++            ggml_get_unary_op(un) == GGML_UNARY_OP_GELU && same_f32(un)) {
++            ctx->num_additional_fused_ops = 2;
++            ctx->hearth_fused_gelu = true;
++            return true;
++        }
++    }
++    return false;
++}
++
+ static bool ggml_vk_can_fuse(const ggml_backend_vk_context * ctx, const struct ggml_cgraph * cgraph, int node_idx, std::initializer_list<enum ggml_op> ops) {
+     if (!ggml_can_fuse(cgraph, node_idx, ops)) {
+         return false;
+@@ -13253,7 +13424,21 @@
+     int submit_count = 0;
+     uint64_t mul_mat_bytes = 0;
+     uint64_t total_mul_mat_bytes = 0;
+-    uint64_t mul_mat_bytes_per_submit = std::min(uint64_t(100*1000*1000), ctx->last_total_mul_mat_bytes / 40u);
++    // Hearth: on Vulkan 1.1 keep per-node submit for graphs with large ops
++    // (encoder/cross: Adreno fallback matmul is slow and must stay below the
++    // KGSL watchdog), but batch small-op graphs (decoder, nrows <= 8) so the
++    // 438-node graph does not issue 438 vkQueueSubmit calls.
++    const bool hearth_vk11 = ctx->device->properties.apiVersion < VK_API_VERSION_1_2;
++    const bool hearth_vk11_small_ops = hearth_vk_small_ops_graph(ctx, cgraph);
++    if (hearth_vk11_small_ops) {
++        nodes_per_submit = 128;
++    }
++    const bool hearth_vk_stats = std::getenv("HEARTH_VK_STATS") != nullptr;
++    const auto hearth_t0 = std::chrono::steady_clock::now();
++    int hearth_dispatched = 0;
++    int hearth_submits = 0;
++    std::map<int, int> hearth_op_counts;
++    uint64_t mul_mat_bytes_per_submit = hearth_vk11_small_ops ? 0 : std::min(uint64_t(100*1000*1000), ctx->last_total_mul_mat_bytes / 40u);
+     for (int i = 0; i < cgraph->n_nodes; i++) {
+         if (first_node_in_batch) {
+             submit_node_idx = i;
+@@ -13269,6 +13454,8 @@
+             uint32_t num_adds = ggml_vk_fuse_multi_add(ctx, cgraph, i);
+             if (num_adds) {
+                 ctx->num_additional_fused_ops = num_adds - 1;
++            } else if (hearth_vk11_small_ops && hearth_vk_try_fuse_decode_matvec(ctx, cgraph, i)) {
++                // fused epilogue set by helper
+             } else if (ggml_vk_can_fuse(ctx, cgraph, i, { GGML_OP_MUL_MAT, GGML_OP_ADD, GGML_OP_ADD })) {
+                 ctx->num_additional_fused_ops = 2;
+             } else if (ggml_vk_can_fuse(ctx, cgraph, i, { GGML_OP_MUL_MAT, GGML_OP_ADD })) {
+@@ -13322,7 +13509,7 @@
+         // Hearth: the vk11 fallback matmul path is much slower than the native
+         // Vulkan 1.2 path. Submit one graph node per batch on Vulkan 1.1 so a
+         // multi-matmul submission cannot exceed the KGSL GPU watchdog timeout.
+-        bool submit = ctx->device->properties.apiVersion < VK_API_VERSION_1_2 ||
++        bool submit = (hearth_vk11 && !hearth_vk11_small_ops) ||
+                       (submitted_nodes >= nodes_per_submit) ||
+                       (mul_mat_bytes_per_submit != 0 && mul_mat_bytes >= mul_mat_bytes_per_submit) ||
+                       (i + ctx->num_additional_fused_ops >= last_node) ||
+@@ -13346,6 +13533,11 @@
+ 
+         if (enqueued) {
+             ++submitted_nodes;
++            ++hearth_dispatched;
++            if (hearth_vk_stats) {
++                // count dispatched top-level op (first node of a fused chain)
++                hearth_op_counts[(int)cgraph->nodes[i]->op]++;
++            }
+ 
+ #ifndef GGML_VULKAN_CHECK_RESULTS
+             if (first_node_in_batch) {
+@@ -13355,6 +13547,7 @@
+         }
+ 
+         if (submit && enqueued) {
++            ++hearth_submits;
+             first_node_in_batch = true;
+             submitted_nodes = 0;
+             mul_mat_bytes = 0;
+@@ -13366,6 +13559,9 @@
+         i += ctx->num_additional_fused_ops;
+         ctx->num_additional_fused_ops = 0;
+         ctx->fused_ops_write_mask = 0;
++        ctx->hearth_fused_scalar = false;
++        ctx->hearth_fused_scalar_value = 1.0f;
++        ctx->hearth_fused_gelu = false;
+     }
+ 
+     ctx->prealloc_size_add_rms_partials = std::max(ctx->prealloc_size_add_rms_partials, ctx->prealloc_size_add_rms_partials_offset);
+@@ -13393,6 +13589,16 @@
+         ctx->device->perf_logger->print_timings();
+     }
+ 
++    if (hearth_vk_stats) {
++        const double wall_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - hearth_t0).count();
++        std::fprintf(stderr, "HEARTH_VK_GRAPH nodes=%d dispatched=%d submits=%d small=%d wall_ms=%.3f ops=",
++                     cgraph->n_nodes, hearth_dispatched, hearth_submits, hearth_vk11_small_ops ? 1 : 0, wall_ms);
++        for (auto & kv : hearth_op_counts) {
++            std::fprintf(stderr, "%s:%d,", ggml_op_name((enum ggml_op)kv.first), kv.second);
++        }
++        std::fprintf(stderr, "\n");
++    }
++
+     return GGML_STATUS_SUCCESS;
+ 
+     UNUSED(backend);
+@@ -13407,6 +13613,9 @@
+     if (ctx->device->disable_graph_optimize) {
+         return;
+     }
++    if (hearth_vk_small_ops_graph(ctx, graph)) {
++        return;
++    }
+ 
+     auto const &is_empty = [](ggml_tensor * node) -> bool {
+         return node->op == GGML_OP_NONE || node->op == GGML_OP_RESHAPE || node->op == GGML_OP_TRANSPOSE || node->op == GGML_OP_VIEW || node->op == GGML_OP_PERMUTE;
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_iface.glsl
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_iface.glsl
+@@ -4,6 +4,8 @@
+ #define MAT_VEC_FUSION_FLAGS_BIAS1 0x2
+ #define MAT_VEC_FUSION_FLAGS_SCALE0 0x4
+ #define MAT_VEC_FUSION_FLAGS_SCALE1 0x8
++#define MAT_VEC_FUSION_FLAGS_SCALAR 0x10
++#define MAT_VEC_FUSION_FLAGS_GELU 0x20
+ 
+ #ifndef MMQ
+ layout (binding = 0) readonly buffer A {A_TYPE data_a[];};
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_base.glsl
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_base.glsl
+@@ -37,6 +37,7 @@
+     uint broadcast2;
+     uint broadcast3;
+ #endif
++    float scalar;
+ } p;
+ 
+ #ifdef MUL_MAT_ID
+@@ -85,6 +86,20 @@
+ #endif
+ }
+ 
++FLOAT_TYPE apply_fusion_epilogue(FLOAT_TYPE x) {
++    if ((p.fusion_flags & MAT_VEC_FUSION_FLAGS_SCALAR) != 0) {
++        x *= FLOAT_TYPE(p.scalar);
++    }
++    if ((p.fusion_flags & MAT_VEC_FUSION_FLAGS_GELU) != 0) {
++        const float xi = float(x);
++        const float GELU_COEF_A = 0.044715f;
++        const float SQRT_2_OVER_PI = 0.79788456080286535587989211986876f;
++        const float val = SQRT_2_OVER_PI*xi*(1.0f + GELU_COEF_A*xi*xi);
++        x = FLOAT_TYPE(0.5f*xi*(2.0f - 2.0f / (exp(2.0f * val) + 1.0f)));
++    }
++    return x;
++}
++
+ layout (constant_id = 0) const uint BLOCK_SIZE = 32;
+ layout (constant_id = 1) const uint NUM_ROWS = 1;
+ layout (constant_id = 2) const uint NUM_COLS = 1;
+@@ -120,7 +135,7 @@
+                     temp[j][n] += FLOAT_TYPE(data_fuse1[j*p.batch_stride_d + d_offset + first_row + n]);
+                 }
+ #endif
+-                data_d[j*p.batch_stride_d + d_offset + first_row + n] = D_TYPE(temp[j][n]);
++                data_d[j*p.batch_stride_d + d_offset + first_row + n] = D_TYPE(apply_fusion_epilogue(temp[j][n]));
+             }
+         }
+     }
+@@ -175,7 +190,7 @@
+                     temp[j][n] += FLOAT_TYPE(data_fuse1[j*p.batch_stride_d + d_offset + first_row + n]);
+                 }
+ #endif
+-                data_d[j*p.batch_stride_d + d_offset + first_row + n] = D_TYPE(temp[j][n]);
++                data_d[j*p.batch_stride_d + d_offset + first_row + n] = D_TYPE(apply_fusion_epilogue(temp[j][n]));
+             }
+         }
+     }
+@@ -220,7 +235,7 @@
+                     tmpsh[j][n][0] += FLOAT_TYPE(data_fuse1[j*p.batch_stride_d + d_offset + first_row + n]);
+                 }
+ #endif
+-                data_d[j*p.batch_stride_d + d_offset + first_row + n] = D_TYPE(tmpsh[j][n][0]);
++                data_d[j*p.batch_stride_d + d_offset + first_row + n] = D_TYPE(apply_fusion_epilogue(tmpsh[j][n][0]));
+             }
+         }
+     }

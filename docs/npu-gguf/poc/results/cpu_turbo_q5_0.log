@@ -1,0 +1,13 @@
+ggml-hex: Loading driver libcdsprpc.so
+ggml-hex: forcing ndev to 1 for SoCs archs lower than v75.
+ggml-hex: v69 uses FP16 HMX matmul/GDN/FA (capping MM_SELECT=2, FA_SELECT=2, LI_SELECT=1)
+ggml-hex: Hexagon backend (experimental) : allocating new registry : ndev 1
+ggml-hex: Hexagon Arch version v69, DMA64 disabled
+ggml-hex: device 0: HTP0 (phys=0, virt=0, domain=cdsp:3)
+model: models/whisper-large-v3-turbo-q5_0.gguf | vocab=51866 (file 50257) audio=32L/20H/1280 mels=128 text=4L/20H n_ctx_self=512 | weights=45.6 MB loaded=573 MB tensors=587
+model loaded in 368.2 ms
+run 1: total=37338.5 ms | mel=56.2 | conv=559.0 encoder=35079.7 cross=602.1 enc_total=36240.8 | decoder_prefill=54.1 decoder=964.2 (31 tok, 31.10 ms/tok) dec_total=1018.2 | rtf=2.653 | tokens=31 | mean_logprob=-0.041
+text: "Some call me nature. Others call me Mother Nature. I've been here for over 4.5 billion years, 22,500 times longer than you."
+BEST: total=37338.5 ms | mel=56.2 | conv=559.0 encoder=35079.7 cross=602.1 enc_total=36240.8 | decoder_prefill=54.1 decoder=964.2 (31 tok, 31.10 ms/tok) dec_total=1018.2 | audio=14.072 s rtf=2.653
+FINAL_TEXT: Some call me nature. Others call me Mother Nature. I've been here for over 4.5 billion years, 22,500 times longer than you.
+TOKEN_IDS: 2188 818 385 3687 13 20277 818 385 8931 20159 13 286 600 668 510 337 670 1017 13 20 5218 924 11 5853 11 7526 1413 2854 813 291 13

@@ -1,0 +1,40 @@
+ggml-hex: Loading driver libcdsprpc.so
+ggml-hex: forcing ndev to 1 for SoCs archs lower than v75.
+ggml-hex: v69 uses FP16 HMX matmul/GDN/FA (capping MM_SELECT=2, FA_SELECT=2, LI_SELECT=1)
+ggml-hex: Hexagon backend (experimental) : allocating new registry : ndev 1
+ggml-hex: Hexagon Arch version v69, DMA64 disabled
+ggml-hex: device 0: HTP0 (phys=0, virt=0, domain=cdsp:3)
+ggml-hex: HTP0 allocating new session : domain 3 phys-idx 0 virt-idx 0
+ggml-hex: HTP0 FASTRPC_GET_EFFECTIVE_DOMAIN_ID returned 0x14, using domain_id 3
+ggml-hex: HTP0 hwinfo: threads 6, hvx 4, hmx 1, vtcm 8 MB
+ggml-hex: HTP0 new session : session-id 0 domain-id 3 uri file:////data/local/tmp/hearth-r5-npu-poc/lib/libggml-htp-v69.so?htp_iface_skel_handle_invoke&_modver=1.0&_dom=cdsp&_session=0 handle 0xb400006f6b292690
+ggml-hex: rpcmem_alloc2 not found, falling back to rpcmem_alloc
+ggml-hex: HTP0 op batching: n-bufs 64 n-tensors 8206 n-ops 2048 vmem 3137380352
+ggml-hex: HTP0 power mode: burst
+ggml-hex: rpcmem_alloc2 not found, falling back to rpcmem_alloc
+ggml-hex: rpcmem_alloc2 not found, falling back to rpcmem_alloc
+ggml-hex: rpcmem_alloc2 not found, falling back to rpcmem_alloc
+ggml-hex: rpcmem_alloc2 not found, falling back to rpcmem_alloc
+model: models/whisper-large-v3-turbo-q5_0.gguf | vocab=51866 (file 50257) audio=32L/20H/1280 mels=128 text=4L/20H n_ctx_self=512 | weights=45.6 MB loaded=573 MB tensors=587
+model loaded in 232.3 ms
+ggml-hex: rpcmem_alloc2 not found, falling back to rpcmem_alloc
+ggml-hex: rpcmem_alloc2 not found, falling back to rpcmem_alloc
+ggml-hex: rpcmem_alloc2 not found, falling back to rpcmem_alloc
+ggml-hex: rpcmem_alloc2 not found, falling back to rpcmem_alloc
+ggml-hex: rpcmem_alloc2 not found, falling back to rpcmem_alloc
+sched conv      : HTP0=33.0 MB CPU=0.0 MB
+sched encoder   : HTP0=53.8 MB CPU=0.0 MB
+sched cross     : HTP0=61.4 MB CPU=0.0 MB
+sched dec_prompt: HTP0=0.9 MB CPU=0.0 MB
+sched dec_step  : HTP0=0.2 MB CPU=0.0 MB
+warmup 1: total=1570.1 ms (mel=49.8 conv=20.2 enc=1219.1 cross=15.6 prefill=19.4 dec=229.9/31) text="Some call me nature. Others call me Mother Nature. I've been here for over 4.5 billion years, 22,500 times longer than you."
+warmup 2: total=1535.8 ms (mel=28.3 conv=14.1 enc=1218.9 cross=12.4 prefill=16.7 dec=229.7/31) text="Some call me nature. Others call me Mother Nature. I've been here for over 4.5 billion years, 22,500 times longer than you."
+run 1: total=1531.6 ms | mel=27.8 | conv=14.1 encoder=1216.6 cross=12.3 enc_total=1243.1 | decoder_prefill=16.9 decoder=228.8 (31 tok, 7.38 ms/tok) dec_total=245.7 | rtf=0.109 | tokens=31 | mean_logprob=-0.040
+text: "Some call me nature. Others call me Mother Nature. I've been here for over 4.5 billion years, 22,500 times longer than you."
+run 2: total=1525.6 ms | mel=21.7 | conv=14.2 encoder=1216.6 cross=12.3 enc_total=1243.1 | decoder_prefill=16.8 decoder=229.0 (31 tok, 7.39 ms/tok) dec_total=245.9 | rtf=0.108 | tokens=31 | mean_logprob=-0.040
+text: "Some call me nature. Others call me Mother Nature. I've been here for over 4.5 billion years, 22,500 times longer than you."
+run 3: total=1530.9 ms | mel=27.2 | conv=14.1 encoder=1217.2 cross=12.4 enc_total=1243.7 | decoder_prefill=16.7 decoder=228.6 (31 tok, 7.37 ms/tok) dec_total=245.3 | rtf=0.109 | tokens=31 | mean_logprob=-0.040
+text: "Some call me nature. Others call me Mother Nature. I've been here for over 4.5 billion years, 22,500 times longer than you."
+BEST: total=1525.6 ms | mel=21.7 | conv=14.2 encoder=1216.6 cross=12.3 enc_total=1243.1 | decoder_prefill=16.8 decoder=229.0 (31 tok, 7.39 ms/tok) dec_total=245.9 | audio=14.072 s rtf=0.108
+FINAL_TEXT: Some call me nature. Others call me Mother Nature. I've been here for over 4.5 billion years, 22,500 times longer than you.
+TOKEN_IDS: 2188 818 385 3687 13 20277 818 385 8931 20159 13 286 600 668 510 337 670 1017 13 20 5218 924 11 5853 11 7526 1413 2854 813 291 13

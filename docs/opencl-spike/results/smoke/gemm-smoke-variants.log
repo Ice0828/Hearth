@@ -1,0 +1,12 @@
+compile: file=gemm_q5_0.cl kernel=gemm_q5_0_v2 opts="-cl-std=CL2.0 -cl-mad-enable -D KERNEL_NAME=gemm_q5_0_v2 -D TM=4 -D TN=8 -D HALF_LOCAL=1 -D ACC_HALF=0" err=0 (CL_SUCCESS) compile_ms=90.4
+kernel info: max_wg=384 local_mem=8192 pref_wg_multiple=64
+RESULT {"kernel":"gemm","variant":"v2","m":1024,"n":1500,"k":1024,"iters":2,"median_ms":54.6191,"min_ms":54.3421,"max_ms":54.6191,"wall_ms":111.7741,"gflops":57.594,"compile_ms":90.4,"wg":128,"max_wg":384,"local_mem":8192,"checksum":3620.271209,"maxabs":14.748079,"flops":3145728000}
+compile: file=gemm_q5_0.cl kernel=gemm_q5_0_v3 opts="-cl-std=CL2.0 -cl-mad-enable -D KERNEL_NAME=gemm_q5_0_v3 -D TM=4 -D TN=8 -D HALF_LOCAL=1 -D ACC_HALF=1" err=0 (CL_SUCCESS) compile_ms=137.7
+kernel info: max_wg=384 local_mem=8192 pref_wg_multiple=64
+RESULT {"kernel":"gemm","variant":"v3","m":1024,"n":1500,"k":1024,"iters":2,"median_ms":55.4560,"min_ms":55.2809,"max_ms":55.4560,"wall_ms":115.8762,"gflops":56.725,"compile_ms":137.7,"wg":128,"max_wg":384,"local_mem":8192,"checksum":3621.043979,"maxabs":14.749634,"flops":3145728000}
+compile: file=gemm_q5_0.cl kernel=gemm_q5_0_v4 opts="-cl-std=CL2.0 -cl-mad-enable -D KERNEL_NAME=gemm_q5_0_v4 -D TM=4 -D TN=4 -D HALF_LOCAL=0 -D ACC_HALF=0" err=0 (CL_SUCCESS) compile_ms=69.8
+kernel info: max_wg=512 local_mem=16384 pref_wg_multiple=64
+RESULT {"kernel":"gemm","variant":"v4","m":1024,"n":1500,"k":1024,"iters":2,"median_ms":666.4300,"min_ms":662.6061,"max_ms":666.4300,"wall_ms":1332.6559,"gflops":4.720,"compile_ms":69.8,"wg":256,"max_wg":512,"local_mem":16384,"checksum":3620.211688,"maxabs":14.748071,"flops":3145728000}
+compile: file=gemm_q5_0.cl kernel=gemm_q5_0_v5 opts="-cl-std=CL2.0 -cl-mad-enable -D KERNEL_NAME=gemm_q5_0_v5 -D TM=4 -D TN=4 -D HALF_LOCAL=1 -D ACC_HALF=0" err=0 (CL_SUCCESS) compile_ms=72.8
+kernel info: max_wg=512 local_mem=8192 pref_wg_multiple=64
+RESULT {"kernel":"gemm","variant":"v5","m":1024,"n":1500,"k":1024,"iters":2,"median_ms":38.7960,"min_ms":38.6381,"max_ms":38.7960,"wall_ms":80.1912,"gflops":81.084,"compile_ms":72.8,"wg":256,"max_wg":512,"local_mem":8192,"checksum":3620.271209,"maxabs":14.748079,"flops":3145728000}

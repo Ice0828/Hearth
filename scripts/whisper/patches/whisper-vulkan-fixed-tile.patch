@@ -1,0 +1,302 @@
+--- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -3271,8 +3271,36 @@
+ 
+         CREATE_MM2(GGML_TYPE_Q4_0, pipeline_dequant_mul_mat_mat[GGML_TYPE_Q4_0], matmul_q4_0_f32, mmq_wg_denoms, warptile_mmq, vk_mat_mat_push_constants, 3, , 0);
+         CREATE_MM2(GGML_TYPE_Q4_1, pipeline_dequant_mul_mat_mat[GGML_TYPE_Q4_1], matmul_q4_1_f32, mmq_wg_denoms, warptile_mmq, vk_mat_mat_push_constants, 3, , 0);
+-        CREATE_MM2(GGML_TYPE_Q5_0, pipeline_dequant_mul_mat_mat[GGML_TYPE_Q5_0], matmul_q5_0_f32, mmq_wg_denoms, warptile_mmq, vk_mat_mat_push_constants, 3, , 0);
+-        CREATE_MM2(GGML_TYPE_Q5_1, pipeline_dequant_mul_mat_mat[GGML_TYPE_Q5_1], matmul_q5_1_f32, mmq_wg_denoms, warptile_mmq, vk_mat_mat_push_constants, 3, , 0);
++        // Fixed-tile Q5_0 f16acc kernels: keep unaligned and large aligned variants as-is,
++        // and use fixed 64x64 / 64x32 aligned kernels for the medium and small tiles.
++        if (device->mul_mat_l[GGML_TYPE_Q5_0]) {
++            ggml_vk_create_pipeline(device, device->pipeline_dequant_mul_mat_mat[GGML_TYPE_Q5_0].f16acc->l, "matmul_q5_0_f32_f16acc_l", matmul_q5_0_f32_f16acc_len, matmul_q5_0_f32_f16acc_data, "main", 3, sizeof(vk_mat_mat_push_constants), l_mmq_wg_denoms, l_warptile_mmq, 1, false, false, 0);
++            ggml_vk_create_pipeline(device, device->pipeline_dequant_mul_mat_mat[GGML_TYPE_Q5_0].f16acc->a_l, "matmul_q5_0_f32_aligned_f16acc_l", matmul_q5_0_f32_aligned_f16acc_len, matmul_q5_0_f32_aligned_f16acc_data, "main", 3, sizeof(vk_mat_mat_push_constants), l_mmq_wg_denoms, l_warptile_mmq, l_align, false, false, 0);
++        }
++        if (device->mul_mat_m[GGML_TYPE_Q5_0]) {
++            ggml_vk_create_pipeline(device, device->pipeline_dequant_mul_mat_mat[GGML_TYPE_Q5_0].f16acc->m, "matmul_q5_0_f32_f16acc_m", matmul_q5_0_f32_f16acc_len, matmul_q5_0_f32_f16acc_data, "main", 3, sizeof(vk_mat_mat_push_constants), m_mmq_wg_denoms, m_warptile_mmq, 1, false, false, 0);
++            ggml_vk_create_pipeline(device, device->pipeline_dequant_mul_mat_mat[GGML_TYPE_Q5_0].f16acc->a_m, "matmul_q5_0_f32_f16acc_fixed_m", matmul_q5_0_f32_f16acc_fixed_m_len, matmul_q5_0_f32_f16acc_fixed_m_data, "main", 3, sizeof(vk_mat_mat_push_constants), m_mmq_wg_denoms, std::vector<uint32_t>(), m_align, false, false, 0);
++        }
++        if (device->mul_mat_s[GGML_TYPE_Q5_0]) {
++            ggml_vk_create_pipeline(device, device->pipeline_dequant_mul_mat_mat[GGML_TYPE_Q5_0].f16acc->s, "matmul_q5_0_f32_f16acc_s", matmul_q5_0_f32_f16acc_len, matmul_q5_0_f32_f16acc_data, "main", 3, sizeof(vk_mat_mat_push_constants), s_mmq_wg_denoms, s_warptile_mmq, 1, false, false, 0);
++            ggml_vk_create_pipeline(device, device->pipeline_dequant_mul_mat_mat[GGML_TYPE_Q5_0].f16acc->a_s, "matmul_q5_0_f32_f16acc_fixed_s", matmul_q5_0_f32_f16acc_fixed_s_len, matmul_q5_0_f32_f16acc_fixed_s_data, "main", 3, sizeof(vk_mat_mat_push_constants), s_mmq_wg_denoms, std::vector<uint32_t>(), s_align, false, false, 0);
++        }
++        CREATE_MM(GGML_TYPE_Q5_0, pipeline_dequant_mul_mat_mat[GGML_TYPE_Q5_0].f32acc, matmul_q5_0_f32, , mmq_wg_denoms, warptile_mmq, vk_mat_mat_push_constants, 3, , 0);
++        // Fixed-tile Q5_1 f16acc kernels: same tile geometry as Q5_0; the Q5_1
++        // dequant also adds the per-block min (m) so the f16acc path stays exact.
++        if (device->mul_mat_l[GGML_TYPE_Q5_1]) {
++            ggml_vk_create_pipeline(device, device->pipeline_dequant_mul_mat_mat[GGML_TYPE_Q5_1].f16acc->l, "matmul_q5_1_f32_f16acc_l", matmul_q5_1_f32_f16acc_len, matmul_q5_1_f32_f16acc_data, "main", 3, sizeof(vk_mat_mat_push_constants), l_mmq_wg_denoms, l_warptile_mmq, 1, false, false, 0);
++            ggml_vk_create_pipeline(device, device->pipeline_dequant_mul_mat_mat[GGML_TYPE_Q5_1].f16acc->a_l, "matmul_q5_1_f32_aligned_f16acc_l", matmul_q5_1_f32_aligned_f16acc_len, matmul_q5_1_f32_aligned_f16acc_data, "main", 3, sizeof(vk_mat_mat_push_constants), l_mmq_wg_denoms, l_warptile_mmq, l_align, false, false, 0);
++        }
++        if (device->mul_mat_m[GGML_TYPE_Q5_1]) {
++            ggml_vk_create_pipeline(device, device->pipeline_dequant_mul_mat_mat[GGML_TYPE_Q5_1].f16acc->m, "matmul_q5_1_f32_f16acc_m", matmul_q5_1_f32_f16acc_len, matmul_q5_1_f32_f16acc_data, "main", 3, sizeof(vk_mat_mat_push_constants), m_mmq_wg_denoms, m_warptile_mmq, 1, false, false, 0);
++            ggml_vk_create_pipeline(device, device->pipeline_dequant_mul_mat_mat[GGML_TYPE_Q5_1].f16acc->a_m, "matmul_q5_1_f32_f16acc_fixed_m", matmul_q5_1_f32_f16acc_fixed_m_len, matmul_q5_1_f32_f16acc_fixed_m_data, "main", 3, sizeof(vk_mat_mat_push_constants), m_mmq_wg_denoms, std::vector<uint32_t>(), m_align, false, false, 0);
++        }
++        if (device->mul_mat_s[GGML_TYPE_Q5_1]) {
++            ggml_vk_create_pipeline(device, device->pipeline_dequant_mul_mat_mat[GGML_TYPE_Q5_1].f16acc->s, "matmul_q5_1_f32_f16acc_s", matmul_q5_1_f32_f16acc_len, matmul_q5_1_f32_f16acc_data, "main", 3, sizeof(vk_mat_mat_push_constants), s_mmq_wg_denoms, s_warptile_mmq, 1, false, false, 0);
++            ggml_vk_create_pipeline(device, device->pipeline_dequant_mul_mat_mat[GGML_TYPE_Q5_1].f16acc->a_s, "matmul_q5_1_f32_f16acc_fixed_s", matmul_q5_1_f32_f16acc_fixed_s_len, matmul_q5_1_f32_f16acc_fixed_s_data, "main", 3, sizeof(vk_mat_mat_push_constants), s_mmq_wg_denoms, std::vector<uint32_t>(), s_align, false, false, 0);
++        }
++        CREATE_MM(GGML_TYPE_Q5_1, pipeline_dequant_mul_mat_mat[GGML_TYPE_Q5_1].f32acc, matmul_q5_1_f32, , mmq_wg_denoms, warptile_mmq, vk_mat_mat_push_constants, 3, , 0);
+         CREATE_MM2(GGML_TYPE_Q8_0, pipeline_dequant_mul_mat_mat[GGML_TYPE_Q8_0], matmul_q8_0_f32, mmq_wg_denoms, warptile_mmq, vk_mat_mat_push_constants, 3, , 0);
+ 
+         CREATE_MM2(GGML_TYPE_Q2_K, pipeline_dequant_mul_mat_mat[GGML_TYPE_Q2_K], matmul_q2_k_f32, mmq_wg_denoms, warptile_mmq, vk_mat_mat_push_constants, 3, , 0);
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mm.comp
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mm.comp
+@@ -53,7 +53,11 @@
+ #define TO_FLOAT_TYPE FLOAT_TYPE
+ #endif
+ 
++#ifdef MULMAT_FIXED_TILES
++layout(local_size_x = FIXED_BLOCK_SIZE, local_size_y = 1, local_size_z = 1) in;
++#else
+ layout(local_size_x_id = 0, local_size_y = 1, local_size_z = 1) in;
++#endif
+ 
+ layout (binding = 0) readonly buffer A {A_TYPE data_a[];};
+ #if defined(A_TYPE_PACKED16)
+@@ -97,6 +101,21 @@
+ #endif
+ } p;
+ 
++#ifdef MULMAT_FIXED_TILES
++const uint BLOCK_SIZE = FIXED_BLOCK_SIZE;
++const uint BM = FIXED_BM;
++const uint BN = FIXED_BN;
++const uint BK = FIXED_BK;
++const uint WM = FIXED_WM;
++const uint WN = FIXED_WN;
++const uint WMITER = FIXED_WMITER;
++const uint TM = FIXED_TM;
++const uint TN = FIXED_TN;
++const uint TK = FIXED_TK;
++const uint WARP = FIXED_WARP;
++
++#define BK_STEP 2
++#else
+ layout (constant_id = 0) const uint BLOCK_SIZE = 64;
+ layout (constant_id = 1) const uint BM = 64;
+ layout (constant_id = 2) const uint BN = 64;
+@@ -115,6 +134,7 @@
+ layout (constant_id = 3) const uint BK = 16;  // Assumed to be 32 if working with a quant
+ #define BK_STEP 2
+ #endif
++#endif
+ 
+ #ifdef COOPMAT
+ #define SHMEM_STRIDE (BK / 2 + 4)
+@@ -122,8 +142,17 @@
+ #define SHMEM_STRIDE (BK / 2 + 1)
+ #endif
+ 
++#ifdef MULMAT_FIXED_TILES
++shared FLOAT_TYPE_VEC2 buf_a[BM * SHMEM_STRIDE];
++#if FIXED_TN == 4
++shared FLOAT_TYPE_VEC4 buf_bv[BK * (BN / 4)];
++#else
++shared FLOAT_TYPE_VEC2 buf_bv[BK * (BN / 2)];
++#endif
++#else
+ shared FLOAT_TYPE_VEC2 buf_a[BM * SHMEM_STRIDE];
+ shared FLOAT_TYPE_VEC2 buf_b[BN * SHMEM_STRIDE];
++#endif
+ 
+ #define NUM_WARPS (BLOCK_SIZE / WARP)
+ 
+@@ -133,6 +162,13 @@
+ 
+ #include "mul_mm_id_funcs.glsl"
+ #include "mul_mm_funcs.glsl"
++
++#ifdef MULMAT_FIXED_TILES
++ACC_TYPE_VEC2 dot_product_v2_bcast2(FLOAT_TYPE_VEC2 a0, FLOAT_TYPE_VEC2 a1, FLOAT_TYPE_VEC2 b1, FLOAT_TYPE_VEC2 b0, ACC_TYPE_VEC2 acc) {
++    acc = fma(ACC_TYPE_VEC2(a0.y, a1.y), ACC_TYPE_VEC2(b1), acc);
++    return fma(ACC_TYPE_VEC2(a0.x, a1.x), ACC_TYPE_VEC2(b0), acc);
++}
++#endif
+ 
+ void main() {
+ #ifdef NEEDS_INIT_IQ_SHMEM
+@@ -178,8 +214,15 @@
+ 
+     const uint tiw = gl_LocalInvocationID.x % WARP;
+ 
++#ifdef MULMAT_FIXED_TILES
++    const uint fixed_lane16 = tiw & 15u;
++    const uint fixed_phase = tiw >> 4;
++    const uint tiwr = ((fixed_phase & 1u) << 2) | (fixed_lane16 & 3u);
++    const uint tiwc = ((fixed_phase >> 1) << 2) | (fixed_lane16 >> 2);
++#else
+     const uint tiwr = tiw % (WSUBM / TM);
+     const uint tiwc = tiw / (WSUBM / TM);
++#endif
+ #endif
+ 
+     const uint warp_r = warp_i % (BM / WM);
+@@ -264,10 +307,62 @@
+     }
+ #endif
+ 
++#if defined(MULMAT_FIXED_TILES) && !defined(COOPMAT)
++    uint fixed_a_base[WMITER * TM];
++    [[unroll]] for (uint wsir = 0; wsir < WMITER; wsir++) {
++        [[unroll]] for (uint j = 0; j < TM; j++) {
++            fixed_a_base[wsir * TM + j] = (warp_r * WM + wsir * WSUBM + tiwr * TM + j) * SHMEM_STRIDE;
++        }
++    }
++    uint fixed_b_col[WNITER];
++    [[unroll]] for (uint wsic = 0; wsic < WNITER; wsic++) {
++#if FIXED_TN == 4
++        fixed_b_col[wsic] = (warp_c * WN + wsic * WSUBN + tiwc * TN) / 4;
++#else
++        fixed_b_col[wsic] = (warp_c * WN + wsic * WSUBN + tiwc * TN) / 2;
++#endif
++    }
++#endif
++
+     for (uint block = start_k; block < end_k; block += BK) {
+         [[unroll]] for (uint l = 0; l < BM; l += loadstride_a) {
+             load_a_to_shmem(pos_a, loadr_a, loadc_a + l, ir * BM + loadc_a + l, block, end_k);
+         }
++#ifdef MULMAT_FIXED_TILES
++        {
++            const uint b_k = gl_LocalInvocationID.x % BK;
++            const uint b_col_off = gl_LocalInvocationID.x / BK;
++            const uint b_base = pos_b * LOAD_VEC_B + b_k;
++            const bool b_k_valid = (block + b_k) < end_k;
++#if FIXED_TN == 4
++            [[unroll]] for (uint l = 0; l < BN / 4; l += BLOCK_SIZE / BK) {
++                const uint col4 = b_col_off + l;
++                const uint n_base = ic * BN + col4 * 4;
++                const uint base = b_base + col4 * 4 * p.stride_b;
++                FLOAT_TYPE_VEC4 bv = FLOAT_TYPE_VEC4(0.0f);
++                if (b_k_valid) {
++                    if (n_base + 0 < p.N) bv.x = TO_FLOAT_TYPE(data_b[base]);
++                    if (n_base + 1 < p.N) bv.y = TO_FLOAT_TYPE(data_b[base + p.stride_b]);
++                    if (n_base + 2 < p.N) bv.z = TO_FLOAT_TYPE(data_b[base + 2 * p.stride_b]);
++                    if (n_base + 3 < p.N) bv.w = TO_FLOAT_TYPE(data_b[base + 3 * p.stride_b]);
++                }
++                buf_bv[b_k * (BN / 4) + col4] = bv;
++            }
++#else
++            [[unroll]] for (uint l = 0; l < BN / 2; l += BLOCK_SIZE / BK) {
++                const uint col2 = b_col_off + l;
++                const uint n_base = ic * BN + col2 * 2;
++                const uint base = b_base + col2 * 2 * p.stride_b;
++                FLOAT_TYPE_VEC2 bv = FLOAT_TYPE_VEC2(0.0f);
++                if (b_k_valid) {
++                    if (n_base + 0 < p.N) bv.x = TO_FLOAT_TYPE(data_b[base]);
++                    if (n_base + 1 < p.N) bv.y = TO_FLOAT_TYPE(data_b[base + p.stride_b]);
++                }
++                buf_bv[b_k * (BN / 2) + col2] = bv;
++            }
++#endif
++        }
++#else
+         [[unroll]] for (uint l = 0; l < BN; l += loadstride_b) {
+ #if !defined(MUL_MAT_ID)
+             load_b_to_shmem(pos_b, loadr_b, loadc_b + l, ic * BN + loadc_b + l, block, end_k);
+@@ -275,6 +370,7 @@
+             load_b_to_shmem(pos_b, loadr_b, loadc_b + l, ic, _ne1, block, end_k);
+ #endif
+         }
++#endif
+ 
+         barrier();
+ 
+@@ -291,6 +387,50 @@
+                     coopMatLoad(cache_b, buf_b, (warp_c * WN + cm_col * TN) * SHMEM_STRIDE + i / 2, SHMEM_STRIDE, gl_CooperativeMatrixLayoutColumnMajor);
+ 
+                     sums[cm_col * cms_per_row + cm_row] = coopMatMulAdd(cache_a, cache_b, sums[cm_col * cms_per_row + cm_row]);
++                }
++            }
++        }
++#elif defined(MULMAT_FIXED_TILES)
++        const uint fixed_k_steps = BK / BK_STEP + ((p.k_split == 0u) ? 1u : 0u);
++        for (uint i = 0; i < fixed_k_steps; i++) {
++            [[unroll]] for (uint wsir = 0; wsir < WMITER; wsir++) {
++                [[unroll]] for (uint j = 0; j < TM; j++) {
++                    cache_a[wsir * TM + j] = buf_a[fixed_a_base[wsir * TM + j] + i];
++                }
++            }
++            [[unroll]] for (uint wsic = 0; wsic < WNITER; wsic++) {
++#if FIXED_TN == 4
++                const uint b_col4 = fixed_b_col[wsic];
++                const FLOAT_TYPE_VEC4 b4_0 = buf_bv[(2 * i) * (BN / 4) + b_col4];
++                const FLOAT_TYPE_VEC4 b4_1 = buf_bv[(2 * i + 1) * (BN / 4) + b_col4];
++                FLOAT_TYPE_VEC2 bb0[TN];
++                FLOAT_TYPE_VEC2 bb1[TN];
++                bb0[0] = b4_0.xx;
++                bb0[1] = b4_0.yy;
++                bb0[2] = b4_0.zz;
++                bb0[3] = b4_0.ww;
++                bb1[0] = b4_1.xx;
++                bb1[1] = b4_1.yy;
++                bb1[2] = b4_1.zz;
++                bb1[3] = b4_1.ww;
++#else
++                const uint b_col2 = fixed_b_col[wsic];
++                const FLOAT_TYPE_VEC2 b2_0 = buf_bv[(2 * i) * (BN / 2) + b_col2];
++                const FLOAT_TYPE_VEC2 b2_1 = buf_bv[(2 * i + 1) * (BN / 2) + b_col2];
++                FLOAT_TYPE_VEC2 bb0[TN];
++                FLOAT_TYPE_VEC2 bb1[TN];
++                bb0[0] = b2_0.xx;
++                bb0[1] = b2_0.yy;
++                bb1[0] = b2_1.xx;
++                bb1[1] = b2_1.yy;
++#endif
++                [[unroll]] for (uint cc = 0; cc < TN; cc++) {
++                    [[unroll]] for (uint wsir = 0; wsir < WMITER; wsir++) {
++                        [[unroll]] for (uint cr = 0; cr < TM / 2; cr++) {
++                            const uint sums_idx = (wsic * TN + cc) * WMITER * (TM / 2) + wsir * (TM / 2) + cr;
++                            sums[sums_idx] = dot_product_v2_bcast2(cache_a[wsir * TM + 2 * cr], cache_a[wsir * TM + 2 * cr + 1], bb1[cc], bb0[cc], sums[sums_idx]);
++                        }
++                    }
+                 }
+             }
+         }
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/mul_mm_funcs.glsl
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/mul_mm_funcs.glsl
+@@ -479,6 +479,7 @@
+ #endif
+ }
+ 
++#ifndef MULMAT_FIXED_TILES
+ #if !defined(MUL_MAT_ID)
+ void load_b_to_shmem(const uint pos_b, const uint row, const uint col, const uint idx_n, const uint block, const uint end_k) {
+ #if LOAD_VEC_B == 8
+@@ -554,3 +555,4 @@
+ #endif
+ }
+ #endif
++#endif // MULMAT_FIXED_TILES
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
+@@ -596,6 +596,29 @@
+         if (tname != "f16" && tname != "f32") {
+             string_to_spv(shader_name + "_" + tname + "_f16",         source_name,  merge_maps(merge_maps(base_dict, float_type_dict), {{data_a_key, "1"}, {"LOAD_VEC_A", load_vec_a_unaligned},                           {"B_TYPE", "float16_t"},        {"D_TYPE", "float"}}), fp16, coopmat, coopmat2, f16acc);
+             string_to_spv(shader_name + "_" + tname + "_f16_aligned", source_name,  merge_maps(merge_maps(base_dict, float_type_dict), {{data_a_key, "1"}, {"LOAD_VEC_A", load_vec_a},           {"LOAD_VEC_B", load_vec}, {"B_TYPE", aligned_b_type_f16}, {"D_TYPE", "float"}, {"ALIGNED", "1"}}), fp16, coopmat, coopmat2, f16acc);
++        }
++
++        if (fp16 && f16acc && !coopmat && !coopmat2 && matmul_id_type == MatMulIdType::NONE && (tname == "q5_0" || tname == "q5_1")) {
++            const std::map<std::string, std::string> fixed_defs = merge_maps(merge_maps(base_dict, float_type_dict), {
++                {data_a_key, "1"}, {"LOAD_VEC_A", "4"}, {"LOAD_VEC_B", "1"},
++                {"B_TYPE", "float"}, {"D_TYPE", "float"}, {"ALIGNED", "1"}, {"MULMAT_FIXED_TILES", "1"}
++            });
++            {
++                std::map<std::string, std::string> defs = merge_maps(fixed_defs, {
++                    {"FIXED_BLOCK_SIZE", "64"}, {"FIXED_BM", "32"}, {"FIXED_BN", "32"}, {"FIXED_BK", "32"},
++                    {"FIXED_WM", "32"}, {"FIXED_WN", "32"}, {"FIXED_WMITER", "2"},
++                    {"FIXED_TM", "2"}, {"FIXED_TN", "2"}, {"FIXED_TK", "1"}, {"FIXED_WARP", "64"}
++                });
++                string_to_spv(shader_name + "_" + tname + "_f32_f16acc_fixed_s", source_name, defs, fp16, false, false, false);
++            }
++            {
++                std::map<std::string, std::string> defs = merge_maps(fixed_defs, {
++                    {"FIXED_BLOCK_SIZE", "64"}, {"FIXED_BM", "64"}, {"FIXED_BN", "64"}, {"FIXED_BK", "32"},
++                    {"FIXED_WM", "64"}, {"FIXED_WN", "64"}, {"FIXED_WMITER", "2"},
++                    {"FIXED_TM", "4"}, {"FIXED_TN", "4"}, {"FIXED_TK", "1"}, {"FIXED_WARP", "64"}
++                });
++                string_to_spv(shader_name + "_" + tname + "_f32_f16acc_fixed_m", source_name, defs, fp16, false, false, false);
++            }
+         }
+ 
+ #if defined(GGML_VULKAN_INTEGER_DOT_GLSLC_SUPPORT)

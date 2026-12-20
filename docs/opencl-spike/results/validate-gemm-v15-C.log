@@ -1,0 +1,2 @@
+VALIDATE gemm_m4096_n1500_k1024 n=6144000 cosine=0.999999967 l2_rel=2.587e-04 max_abs=1.665e-02 max_ref=1.475e+01 nonfinite=0 PASS
+JSON {"tag":"gemm_m4096_n1500_k1024","n":6144000,"cosine":0.999999967,"l2_rel":2.586832e-04,"max_abs":1.664692e-02,"nonfinite":0,"pass":true}

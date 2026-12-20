@@ -1,0 +1,27 @@
+# Numeric consistency (float32 dumps from whisper-poc --dump), device b01b1c26
+# files: host-cpu (x86_64 8 threads), dev-cpu (arm64 4 threads), htp (Hexagon v69 FP16 HMX/HVX)
+
+python3 compare_dumps.py /tmp/poc-dumps/host-cpu-med /tmp/poc-dumps/dev-cpu-med /tmp/poc-dumps/htp-med
+/tmp/poc-dumps/host-cpu-med  vs /tmp/poc-dumps/dev-cpu-med   embd_enc n=1536000 cos=0.999881 relL2=0.01545 maxabs=8.3482 rms=1.5344/1.5345 argmax=303390/303390 match=True
+/tmp/poc-dumps/host-cpu-med  vs /tmp/poc-dumps/dev-cpu-med   logits0  n=51865 cos=0.999990 relL2=0.00951 maxabs=0.1444 rms=4.7018/4.6621 argmax=2188/2188 match=True
+/tmp/poc-dumps/host-cpu-med  vs /tmp/poc-dumps/htp-med       embd_enc n=1536000 cos=0.998970 relL2=0.04537 maxabs=15.2846 rms=1.5344/1.5327 argmax=303390/303390 match=True
+/tmp/poc-dumps/host-cpu-med  vs /tmp/poc-dumps/htp-med       logits0  n=51865 cos=0.999499 relL2=0.09878 maxabs=0.5898 rms=4.7018/4.2595 argmax=2188/2188 match=True
+
+python3 compare_dumps.py /tmp/poc-dumps/host-cpu-turbo /tmp/poc-dumps/dev-cpu-turbo /tmp/poc-dumps/htp-turbo
+/tmp/poc-dumps/host-cpu-turbo vs /tmp/poc-dumps/dev-cpu-turbo embd_enc n=1920000 cos=0.996207 relL2=0.08711 maxabs=2.8010 rms=0.4409/0.4410 argmax=1069435/1069435 match=True
+/tmp/poc-dumps/host-cpu-turbo vs /tmp/poc-dumps/dev-cpu-turbo logits0  n=51866 cos=0.999973 relL2=0.00812 maxabs=0.1582 rms=3.8464/3.8335 argmax=2188/2188 match=True
+/tmp/poc-dumps/host-cpu-turbo vs /tmp/poc-dumps/htp-turbo     embd_enc n=1920000 cos=0.976226 relL2=0.21808 maxabs=7.1082 rms=0.4409/0.4410 argmax=1069435/1069435 match=True
+/tmp/poc-dumps/host-cpu-turbo vs /tmp/poc-dumps/htp-turbo     logits0  n=51866 cos=0.999891 relL2=0.02069 maxabs=0.3863 rms=3.8464/3.9017 argmax=2188/2188 match=True
+
+python3 compare_dumps.py /tmp/poc-dumps/dev-cpu-med /tmp/poc-dumps/htp-med
+/tmp/poc-dumps/dev-cpu-med   vs /tmp/poc-dumps/htp-med       embd_enc n=1536000 cos=0.999015 relL2=0.04437 maxabs=12.8796 rms=1.5345/1.5327 argmax=303390/303390 match=True
+/tmp/poc-dumps/dev-cpu-med   vs /tmp/poc-dumps/htp-med       logits0  n=51865 cos=0.999524 relL2=0.09126 maxabs=0.5321 rms=4.6621/4.2595 argmax=2188/2188 match=True
+
+python3 compare_dumps.py /tmp/poc-dumps/dev-cpu-turbo /tmp/poc-dumps/htp-turbo
+/tmp/poc-dumps/dev-cpu-turbo vs /tmp/poc-dumps/htp-turbo     embd_enc n=1920000 cos=0.976130 relL2=0.21850 maxabs=7.2333 rms=0.4410/0.4410 argmax=1069435/1069435 match=True
+/tmp/poc-dumps/dev-cpu-turbo vs /tmp/poc-dumps/htp-turbo     logits0  n=51866 cos=0.999879 relL2=0.02373 maxabs=0.3701 rms=3.8335/3.9017 argmax=2188/2188 match=True
+
+# Greedy token sequences (31 tokens, identical for host CPU / device CPU / HTP default / HTP M1-HVX):
+TOKEN_IDS: 2188 818 385 3687 13 20277 818 385 8931 20159 13 286 600 668 510 337 670 1017 13 20 5218 924 11 5853 11 7526 1413 2854 813 291 13
+# Expected text (exact match on all runs, both models):
+Some call me nature. Others call me Mother Nature. I've been here for over 4.5 billion years, 22,500 times longer than you.
