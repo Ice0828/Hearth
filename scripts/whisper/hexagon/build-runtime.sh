@@ -71,6 +71,13 @@ fi
 HX="${HEXAGON_SDK_ROOT:-/opt/hexagon/6.7.0.0}"
 HT="${HEXAGON_TOOLS_ROOT:-$HX/tools/HEXAGON_Tools/21.0.04}"
 CFLAGS="-march=armv8.7a+fp16+dotprod+i8mm -fvectorize -ffp-model=fast -fno-finite-math-only -flto -D_GNU_SOURCE"
+# These are shipped binaries: map the source root so __FILE__ in ggml's
+# assertions does not leak the builder's home directory into .rodata. The map
+# target is relative, so the bytes do not depend on where the checkout lives.
+CFLAGS="$CFLAGS -ffile-prefix-map=$LLAMA_SRC=llama.cpp"
+# The HTP interface stub is generated into the build tree by the Hexagon SDK's
+# build_idl(), so __FILE__ would otherwise carry the absolute build directory.
+CFLAGS="$CFLAGS -ffile-prefix-map=$BUILD/ggml/src/ggml-hexagon=ggml/src/ggml-hexagon"
 mkdir -p "$BUILD" "$OUT/lib"
 run_build() {
   local FLAGS="$1"

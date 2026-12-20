@@ -280,6 +280,13 @@ hexagon_expected = {
 verify_optional_snapshot(whisper_hexagon, 'sources', hexagon_expected)
 assert whisper_hexagon['dspSkeleton']['sha256'] == hashlib.sha256(
     (libroot/'arm64-v8a/libggml-htp-v69.so').read_bytes()).hexdigest()
+# The DSP skeleton is built by an ExternalProject sub-build, which does not
+# inherit the parent -ffile-prefix-map. Guard the shipped binary against a
+# builder-absolute path leaking back into .rodata via __FILE__.
+for name in ('libggml-htp-v69.so', 'libggml-hexagon.so', 'libggml.so', 'libggml-base.so',
+             'libggml-cpu.so', 'libhearth_whisper_hexagon.so'):
+    blob = (libroot/'arm64-v8a'/name).read_bytes()
+    assert b'/home/' not in blob and b'/tmp/' not in blob, f'{name} embeds a builder-absolute path'
 
 speech = json.loads((root/'common-jni/src/main/assets/licenses/speech/runtime-build.json').read_text())
 for name, digest in speech['adapterSources'].items():
