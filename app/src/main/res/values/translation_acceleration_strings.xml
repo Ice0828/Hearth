@@ -3,6 +3,7 @@
     <string name="translation_acceleration_title">GGUF translation acceleration</string>
     <string name="translation_acceleration_cpu">CPU</string>
     <string name="translation_acceleration_vulkan">Vulkan GPU · experimental</string>
+    <string name="translation_acceleration_npu">Hexagon NPU · experimental</string>
     <string name="translation_acceleration_cpu_note">CPU is the default. Compare CPU, Vulkan or Adreno OpenCL results in Benchmarks on your phone.</string>
     <string name="translation_acceleration_gpu_note">Requests GPU offload on a compatible driver. Some operations can remain on CPU. Memory use and heat can increase; speed depends on the model and phone. Errors stay visible; CPU requires an explicit switch.</string>
     <string name="translation_acceleration_arm64_only">Optional GPU runtimes are available in the ARM64 build. Choose CPU on this device.</string>

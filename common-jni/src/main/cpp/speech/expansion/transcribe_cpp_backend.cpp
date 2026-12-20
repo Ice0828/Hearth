@@ -39,6 +39,9 @@ void initialize() {
         transcribe_backend_init_params_init(&params);
         params.allowed_backends = TRANSCRIBE_BACKEND_MASK_CPU;
         if (std::string(HEARTH_TRANSCRIBE_ACCELERATION) == "vulkan") params.allowed_backends |= TRANSCRIBE_BACKEND_MASK_VULKAN;
+        // ggml module names not owned by a dedicated mask bit (hexagon) map
+        // to OTHER in transcribe.cpp's backend registration filter.
+        if (std::string(HEARTH_TRANSCRIBE_ACCELERATION) == "npu") params.allowed_backends |= TRANSCRIBE_BACKEND_MASK_OTHER;
         check(transcribe_init_backends_ex(&params));
     });
 }
@@ -62,6 +65,12 @@ struct Recognizer {
     std::unique_ptr<SpeakerTurns> speakers;
     UtteranceSegmenter segmenter;
     std::string language, execution;
+    std::string modelPath, encoderPath;
+    int threads = 1;
+    bool npuFallback = false;
+    std::string fallbackReason;
+    mutable std::mutex executionMutex;
+    mutable std::mutex backendMutex;
     // Backs HearthSpeechBacklogStats::last_error until the next stats call.
     std::string lastErrorSnapshot;
     struct Text { std::string text, language; bool final; int64_t end; };
@@ -78,6 +87,7 @@ struct Recognizer {
     size_t frameCount = 0, windowSamples = 0, quiet = 0;
     int64_t position = 0;
     size_t maximum, silence;
+    bool fileMode = false;
     bool active = false;
     // Declared last: its destructor joins the worker before the session above
     // is freed. Voxtral keeps its synchronous streaming lane (null decoder).
@@ -86,10 +96,10 @@ struct Recognizer {
         AudioGateConfig c; c.rmsThresholdDb = db; c.minActiveSamples = c.minSilenceSamples = 320;
         c.smoothingAlpha = c.attackAlpha = 1; c.zeroCrossingMax = 1; return c;
     }
-    Recognizer(Kind selected, const HearthSpeechConfig& c, bool fileMode) : kind(selected), spec(specification(selected)),
+    Recognizer(Kind selected, const HearthSpeechConfig& c, bool mode) : kind(selected), spec(specification(selected)),
         segmenter(c.max_utterance_ms, c.silence_ms, c.silence_threshold_db), language(c.language ? c.language : ""),
         gate(gateConfig(c.silence_threshold_db)), maximum(static_cast<size_t>(c.max_utterance_ms) * 16),
-        silence(static_cast<size_t>(c.silence_ms) * 16) {
+        silence(static_cast<size_t>(c.silence_ms) * 16), fileMode(mode) {
         requireConfig(&c);
         if (!c.model || !*c.model || !c.language || !c.acceleration || std::string(c.acceleration) != HEARTH_TRANSCRIBE_ACCELERATION)
             throw std::invalid_argument("transcribe.cpp model, language or acceleration mismatch");
@@ -105,15 +115,61 @@ struct Recognizer {
             if (supported.find(" " + language + " ") == std::string::npos) throw std::invalid_argument("Unsupported Voxtral source declaration");
         }
         if (c.num_threads < 1 || c.num_threads > 8) throw std::invalid_argument("Speech thread budget must be 1..8");
+        modelPath = c.model;
+        encoderPath = c.encoder ? c.encoder : "";
+        threads = c.num_threads;
         initialize();
+        if (std::string(HEARTH_TRANSCRIBE_ACCELERATION) == "npu") {
+            try {
+                openBackend(false);
+            } catch (const std::exception& first) {
+                resetBackend();
+                npuFallback = true;
+                fallbackReason = first.what();
+                try {
+                    openBackend(true);
+                } catch (const std::exception& second) {
+                    throw std::runtime_error(std::string(first.what()) + " ; CPU fallback failed: " + second.what());
+                }
+            }
+        } else {
+            openBackend(false);
+        }
+        if (kind != Kind::Voxtral) {
+            // Utterance backends: capture only enqueues; this worker is the
+            // sole caller of transcribe_run (sessions are not thread-safe).
+            decoder = std::make_unique<UtteranceDecodeQueue>(kUtteranceBacklogSamples,
+                [this](const DecodeJob& job) { decode(job); });
+        }
+    }
+    void resetBackend() {
+        speakers.reset();
+        session.reset();
+        model.reset();
+    }
+    std::string resolvedBackend() const {
+        const char* backend = transcribe_model_backend(model.get());
+        std::string resolved = backend ? backend : "";
+        std::transform(resolved.begin(), resolved.end(), resolved.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return resolved;
+    }
+    bool npuResolved() const {
+        const std::string resolved = resolvedBackend();
+        return resolved.rfind("htp", 0) == 0 || resolved.rfind("hexagon", 0) == 0;
+    }
+    void openBackend(bool cpuForced) {
         transcribe_model_load_params load; transcribe_model_load_params_init(&load);
-        load.backend = std::string(c.acceleration) == "vulkan" ? TRANSCRIBE_BACKEND_VULKAN : TRANSCRIBE_BACKEND_CPU;
+        const std::string acceleration = HEARTH_TRANSCRIBE_ACCELERATION;
+        const bool tryNpu = acceleration == "npu" && !cpuForced;
+        if (acceleration == "vulkan") load.backend = TRANSCRIBE_BACKEND_VULKAN;
+        else if (tryNpu) load.backend = TRANSCRIBE_BACKEND_AUTO; // picks the allowed GPU-class device (HTP0)
+        else load.backend = TRANSCRIBE_BACKEND_CPU;
         transcribe_model* createdModel = nullptr;
-        const auto loaded = transcribe_model_load_file(c.model, &load, &createdModel);
+        const auto loaded = transcribe_model_load_file(modelPath.c_str(), &load, &createdModel);
         model.reset(createdModel); check(loaded);
         if (!model) throw std::runtime_error("transcribe.cpp returned no model");
         const auto arch = transcribe_model_arch_string(model.get()), variant = transcribe_model_variant_string(model.get());
-        if (kind == Kind::CohereV2 && variant && std::string(variant) == "cohere-transcribe-2.0" && !(c.encoder && *c.encoder)) {
+        if (kind == Kind::CohereV2 && variant && std::string(variant) == "cohere-transcribe-2.0" && encoderPath.empty()) {
             spec.variant = "cohere-transcribe-2.0";
             spec.label = "Cohere Transcribe 2";
         }
@@ -123,36 +179,50 @@ struct Recognizer {
         check(transcribe_model_get_capabilities(model.get(), &caps));
         if (caps.native_sample_rate != 16000 || (kind == Kind::Voxtral && !caps.supports_streaming))
             throw std::invalid_argument("Speech GGUF capabilities do not match this adapter");
-        transcribe_session_params params; transcribe_session_params_init(&params); params.n_threads = c.num_threads;
+        transcribe_session_params params; transcribe_session_params_init(&params); params.n_threads = threads;
         transcribe_session* createdSession = nullptr;
         const auto opened = transcribe_session_init(model.get(), &params, &createdSession);
         session.reset(createdSession); check(opened);
         if (!session) throw std::runtime_error("transcribe.cpp returned no session");
-        if (kind == Kind::CohereV2 && c.encoder && *c.encoder) {
-            speakers = std::make_unique<SpeakerTurns>(c.encoder, load, c.num_threads, maximum, silence, c.acceleration, fileMode);
+        if (kind == Kind::CohereV2 && !encoderPath.empty()) {
+            const std::string expected = acceleration == "npu" ? (cpuForced ? "cpu" : "npu") : acceleration;
+            speakers = std::make_unique<SpeakerTurns>(encoderPath.c_str(), load, threads, maximum, silence, expected, fileMode);
         }
+        execution.clear();
         verifyBackend();
-        if (kind != Kind::Voxtral) {
-            // Utterance backends: capture only enqueues; this worker is the
-            // sole caller of transcribe_run (sessions are not thread-safe).
-            decoder = std::make_unique<UtteranceDecodeQueue>(kUtteranceBacklogSamples,
-                [this](const DecodeJob& job) { decode(job); });
-        }
+    }
+    // Reloads the same model on the CPU after an accelerator failure. Runs on
+    // the decode worker; callers touch model/session only after draining it.
+    void fallbackToCpu(const std::string& reason) {
+        resetBackend();
+        npuFallback = true;
+        fallbackReason = reason;
+        openBackend(true);
+        if (kind == Kind::CohereV2 && !encoderPath.empty()) speakers->reset();
     }
     void verifyBackend() {
-        const char* backend = transcribe_model_backend(model.get());
-        std::string resolved = backend ? backend : "";
-        std::transform(resolved.begin(), resolved.end(), resolved.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        // ggml names a GPU backend after its device index ("Vulkan0"), so the
-        // acceleration only has to be the family prefix. CPU stays exact.
+        const std::string resolved = resolvedBackend();
+        // ggml names an accelerator after its device ("Vulkan0", "HTP0",
+        // "hexagon..."), so the acceleration only has to be the family prefix.
+        // CPU stays exact; an explicit NPU run reports CPU only when it
+        // transparently fell back, and the fallback is named in executionInfo.
         const std::string requested = HEARTH_TRANSCRIBE_ACCELERATION;
-        const bool matched = requested == "cpu" ? resolved == requested : resolved.rfind(requested, 0) == 0;
+        const bool matched = requested == "cpu" ? resolved == requested
+            : requested == "npu" ? npuResolved() || (npuFallback && resolved == "cpu")
+            : resolved.rfind(requested, 0) == 0;
         if (!matched)
             throw std::runtime_error(std::string(spec.label) + " requested " + HEARTH_TRANSCRIBE_ACCELERATION +
                 " but resolved to " + resolved + ". Select CPU explicitly to retry.");
+        std::lock_guard<std::mutex> lock(executionMutex);
         if (!execution.empty()) return;
         execution = std::string(spec.label) + (speakers ? " + Nemotron 3 Diarization" : "") + " · frontend: CPU · primary compute: " + resolved +
             (kind == Kind::Voxtral ? " · bounded windowed partials" : " · utterance finals");
+        if (npuFallback) {
+            std::string reason = fallbackReason;
+            reason.erase(std::remove(reason.begin(), reason.end(), '\n'), reason.end());
+            if (reason.size() > 240) reason.resize(240);
+            execution += " · NPU unavailable, CPU fallback" + (reason.empty() ? "" : ": " + reason);
+        }
     }
     transcribe_run_params runOptions() const {
         transcribe_run_params params; transcribe_run_params_init(&params);
@@ -175,7 +245,21 @@ struct Recognizer {
     }
     // Decode-worker thread only for utterance backends.
     void decode(const DecodeJob& job) {
-        const auto options = runOptions(); check(transcribe_run(session.get(), job.audio.data(), static_cast<int>(job.audio.size()), &options));
+        const auto options = runOptions();
+        auto run = [&] { return transcribe_run(session.get(), job.audio.data(), static_cast<int>(job.audio.size()), &options); };
+        auto status = run();
+        if (status != TRANSCRIBE_OK && std::string(HEARTH_TRANSCRIBE_ACCELERATION) == "npu" && !npuFallback) {
+            const std::string failure = engineError.empty()
+                ? std::string(transcribe_status_string(status) ? transcribe_status_string(status) : "unknown status") : engineError;
+            try {
+                std::lock_guard<std::mutex> lock(backendMutex);
+                fallbackToCpu("inference failed: " + failure);
+            } catch (const std::exception& e) {
+                throw std::runtime_error(std::string("transcribe.cpp NPU failure (") + failure + ") and CPU fallback failed: " + e.what());
+            }
+            status = run(); // retry the identical window once on the CPU
+        }
+        check(status);
         publish(true, job.end, job.generation, job.speaker);
     }
     auto consumer() {
@@ -238,7 +322,7 @@ struct Recognizer {
         };
     }
     void push(const float* audio, size_t count) {
-        if (speakers) { speakers->push(audio, count, speakerConsumer()); return; }
+        if (speakers) { std::lock_guard<std::mutex> lock(backendMutex); speakers->push(audio, count, speakerConsumer()); return; }
         if (kind != Kind::Voxtral) { segmenter.push(audio, count, consumer()); return; }
         while (count) {
             const size_t take = std::min(count, frame.size() - frameCount);
@@ -249,7 +333,7 @@ struct Recognizer {
     }
     void finish() {
         if (speakers) {
-            speakers->finish(speakerConsumer());
+            { std::lock_guard<std::mutex> lock(backendMutex); speakers->finish(speakerConsumer()); }
             // Flush every queued utterance before the host reads the tail.
             decoder->finishAndWait();
             return;
@@ -271,7 +355,10 @@ struct Recognizer {
         }
         // The model session may only be touched once the worker is idle.
         if (decoder) { decoder->discardAndWait(); decoder->reopen(); }
-        if (speakers) speakers->reset();
+        {
+            std::lock_guard<std::mutex> lock(backendMutex);
+            if (speakers) speakers->reset();
+        }
         verifyBackend();
         segmenter.reset(); transcribe_stream_reset(session.get()); gate.reset();
         frameCount = windowSamples = quiet = 0; position = 0; active = false; preroll.clear();
@@ -298,7 +385,13 @@ int backlogStats(void* p, HearthSpeechBacklogStats* out) {
     try { return static_cast<Recognizer*>(p)->backlogStats(out); }
     catch (...) { return 1; }
 }
-const char* execution(void* p) { return static_cast<Recognizer*>(p)->execution.c_str(); }
+const char* execution(void* p) {
+    auto& t = *static_cast<Recognizer*>(p);
+    thread_local std::string snapshot;
+    std::lock_guard<std::mutex> lock(t.executionMutex);
+    snapshot = t.execution;
+    return snapshot.c_str();
+}
 const HearthSpeechBackend cohere{HEARTH_SPEECH_ABI_VERSION, sizeof(HearthSpeechBackend), "cohere_asr", HEARTH_TRANSCRIBE_CPP_REVISION,
     create<Kind::Cohere>, destroy, push, next, finish, reset, lastError, execution};
 const HearthSpeechBackend cohereV2{HEARTH_SPEECH_ABI_VERSION, sizeof(HearthSpeechBackend), "cohere_v2", HEARTH_TRANSCRIBE_CPP_REVISION,

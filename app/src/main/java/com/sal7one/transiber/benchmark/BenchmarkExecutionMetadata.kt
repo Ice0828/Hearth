@@ -29,8 +29,8 @@ internal object BenchmarkExecutionMetadata {
             }
         }
         // transcribe.cpp asks the loaded model for its resolved primary backend.
-        Regex("^.+ · frontend: cpu · primary compute: (vulkan|cpu)(?: ·.*)?$").matchEntire(info)
-            ?.let { return it.groupValues[1] }
+        Regex("^.+ · frontend: cpu · primary compute: (vulkan|cpu|htp[0-9a-z]*|hexagon[^ ]*)(?: ·.*)?$").matchEntire(info)
+            ?.let { val backend = it.groupValues[1]; return if (backend == "cpu" || backend == "vulkan") backend else "npu" }
         if (info.startsWith("audar flash · bf16 encoder: cpu · qwen3-asr decoder: cpu ·") ||
             info.startsWith("owsm v4 base · frontend: cpu · encoder: cpu · decoder: cpu ·")) return "cpu"
         // The Hexagon runtime only publishes this after the NPU model graph loaded.

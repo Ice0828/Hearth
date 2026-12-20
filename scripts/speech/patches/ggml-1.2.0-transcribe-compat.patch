@@ -1,0 +1,638 @@
+diff --git a/include/ggml-backend.h b/include/ggml-backend.h
+index 359314f..f2bc545 100644
+--- a/include/ggml-backend.h
++++ b/include/ggml-backend.h
+@@ -181,6 +181,9 @@ extern "C" {
+         //   for PCI devices, this should be the lower-case PCI bus id formatted as "domain:bus:device.function" (e.g. "0000:c1:00.0")
+         //   if the id is unknown, this should be NULL
+         const char * device_id;
++        // device UUID (transcribe.cpp patch)
++        //   the 16 UUID bytes as lower-case "8-4-4-4-12" hex, or NULL if unknown; not guaranteed unique
++        const char * device_uuid;
+         // device capabilities
+         struct ggml_backend_dev_caps caps;
+     };
+@@ -280,6 +283,13 @@ extern "C" {
+     GGML_API void               ggml_backend_load_all(void);
+     GGML_API void               ggml_backend_load_all_from_path(const char * dir_path);
+ 
++    // Registration filter (transcribe.cpp patch): consulted with the module
++    // name ("cpu", "vulkan", "hip", ...; "external" for GGML_BACKEND_PATH)
++    // before registering a compiled-in backend or opening a module. Install
++    // before first registry access. ggml_backend_load(path) is not filtered.
++    typedef bool (*ggml_backend_reg_filter_t)(const char * name);
++    GGML_API void               ggml_backend_set_reg_filter(ggml_backend_reg_filter_t filter);
++
+     //
+     // Backend scheduler
+     //
+diff --git a/src/ggml-backend-impl.h b/src/ggml-backend-impl.h
+index 482d6b3..3a91222 100644
+--- a/src/ggml-backend-impl.h
++++ b/src/ggml-backend-impl.h
+@@ -305,6 +305,35 @@ extern "C" {
+ #    define GGML_BACKEND_DL_SCORE_IMPL(score_fn)
+ #endif
+ 
++    // transcribe.cpp patch: 16 UUID bytes as "8-4-4-4-12" hex for ggml_backend_dev_props::device_uuid.
++    // Returns false if all zero (no UUID).
++    static inline bool ggml_backend_format_device_uuid(const unsigned char bytes[16], char out[37]) {
++        static const char hex[] = "0123456789abcdef";
++
++        bool all_zero = true;
++        for (int i = 0; i < 16; i++) {
++            if (bytes[i] != 0) {
++                all_zero = false;
++                break;
++            }
++        }
++        if (all_zero) {
++            out[0] = '\0';
++            return false;
++        }
++
++        int n = 0;
++        for (int i = 0; i < 16; i++) {
++            if (i == 4 || i == 6 || i == 8 || i == 10) {
++                out[n++] = '-';
++            }
++            out[n++] = hex[bytes[i] >> 4];
++            out[n++] = hex[bytes[i] & 0x0f];
++        }
++        out[n] = '\0';
++        return true;
++    }
++
+ #ifdef  __cplusplus
+ }
+ #endif
+diff --git a/src/ggml-backend-meta.cpp b/src/ggml-backend-meta.cpp
+index 09c2100..24b3c36 100644
+--- a/src/ggml-backend-meta.cpp
++++ b/src/ggml-backend-meta.cpp
+@@ -124,6 +124,7 @@ static void ggml_backend_meta_device_get_props(ggml_backend_dev_t dev, ggml_back
+     props->description = ggml_backend_meta_device_get_description(dev);
+     props->type        = ggml_backend_meta_device_get_type(dev);
+     props->device_id   = 0;
++    props->device_uuid = 0;
+ 
+     ggml_backend_meta_device_get_memory(dev, &props->memory_free, &props->memory_total);
+ 
+diff --git a/src/ggml-backend-reg.cpp b/src/ggml-backend-reg.cpp
+index 680463c..3c6ba7e 100644
+--- a/src/ggml-backend-reg.cpp
++++ b/src/ggml-backend-reg.cpp
+@@ -3,6 +3,7 @@
+ #include "ggml-backend-dl.h"
+ #include "ggml-impl.h"
+ #include <algorithm>
++#include <atomic>
+ #include <cstring>
+ #include <filesystem>
+ #include <memory>
+@@ -111,6 +112,17 @@ static std::string path_str(const fs::path & path) {
+     }
+ }
+ 
++static std::atomic<ggml_backend_reg_filter_t> g_reg_filter{nullptr};
++
++static bool reg_allowed(const char * name) {
++    ggml_backend_reg_filter_t filter = g_reg_filter.load();
++    return filter == nullptr || filter(name);
++}
++
++void ggml_backend_set_reg_filter(ggml_backend_reg_filter_t filter) {
++    g_reg_filter.store(filter);
++}
++
+ struct ggml_backend_reg_entry {
+     ggml_backend_reg_t reg;
+     dl_handle_ptr handle;
+@@ -122,61 +134,100 @@ struct ggml_backend_registry {
+ 
+     ggml_backend_registry() {
+ #ifdef GGML_USE_CUDA
+-        register_backend(ggml_backend_cuda_reg());
++        // HIP/MUSA reuse the CUDA backend; filter under their module name.
++#if defined(GGML_USE_HIP)
++        if (reg_allowed("hip")) {
++#elif defined(GGML_USE_MUSA)
++        if (reg_allowed("musa")) {
++#else
++        if (reg_allowed("cuda")) {
++#endif
++            register_backend(ggml_backend_cuda_reg());
++        }
+ #endif
+ #ifdef GGML_USE_METAL
+-        register_backend(ggml_backend_metal_reg());
++        if (reg_allowed("metal")) {
++            register_backend(ggml_backend_metal_reg());
++        }
+ #endif
+ #ifdef GGML_USE_HRX
+-        register_backend(ggml_backend_hrx_reg());
++        if (reg_allowed("hrx")) {
++            register_backend(ggml_backend_hrx_reg());
++        }
+ #endif // GGML_USE_HRX
+ #ifdef GGML_USE_SYCL
+-        register_backend(ggml_backend_sycl_reg());
++        if (reg_allowed("sycl")) {
++            register_backend(ggml_backend_sycl_reg());
++        }
+ #endif
+ #ifdef GGML_USE_VULKAN
+     // Add runtime disable check
+-    if (getenv("GGML_DISABLE_VULKAN") == nullptr) {
+-        register_backend(ggml_backend_vk_reg());
+-    } else {
++    if (getenv("GGML_DISABLE_VULKAN") != nullptr) {
+         GGML_LOG_DEBUG("Vulkan backend disabled by GGML_DISABLE_VULKAN environment variable\n");
++    } else if (reg_allowed("vulkan")) {
++        register_backend(ggml_backend_vk_reg());
+     }
+ #endif
+ #ifdef GGML_USE_WEBGPU
+-        register_backend(ggml_backend_webgpu_reg());
++        if (reg_allowed("webgpu")) {
++            register_backend(ggml_backend_webgpu_reg());
++        }
+ #endif
+ #ifdef GGML_USE_ZDNN
+-        register_backend(ggml_backend_zdnn_reg());
++        if (reg_allowed("zdnn")) {
++            register_backend(ggml_backend_zdnn_reg());
++        }
+ #endif
+ #ifdef GGML_USE_VIRTGPU_FRONTEND
+-        register_backend(ggml_backend_virtgpu_reg());
++        if (reg_allowed("virtgpu")) {
++            register_backend(ggml_backend_virtgpu_reg());
++        }
+ #endif
+ 
+ #ifdef GGML_USE_OPENCL
+-        register_backend(ggml_backend_opencl_reg());
++        if (reg_allowed("opencl")) {
++            register_backend(ggml_backend_opencl_reg());
++        }
+ #endif
+ #ifdef GGML_USE_ZENDNN
+-        register_backend(ggml_backend_zendnn_reg());
++        if (reg_allowed("zendnn")) {
++            register_backend(ggml_backend_zendnn_reg());
++        }
+ #endif
+ #ifdef GGML_USE_HEXAGON
+-        register_backend(ggml_backend_hexagon_reg());
++        if (reg_allowed("hexagon")) {
++            register_backend(ggml_backend_hexagon_reg());
++        }
+ #endif
+ #ifdef GGML_USE_CANN
+-        register_backend(ggml_backend_cann_reg());
++        if (reg_allowed("cann")) {
++            register_backend(ggml_backend_cann_reg());
++        }
+ #endif
+ #ifdef GGML_USE_BLAS
+-        register_backend(ggml_backend_blas_reg());
++        if (reg_allowed("blas")) {
++            register_backend(ggml_backend_blas_reg());
++        }
+ #endif
+ #ifdef GGML_USE_RPC
+-        register_backend(ggml_backend_rpc_reg());
++        if (reg_allowed("rpc")) {
++            register_backend(ggml_backend_rpc_reg());
++        }
+ #endif
+ #ifdef GGML_USE_OPENVINO
+-        register_backend(ggml_backend_openvino_reg());
++        if (reg_allowed("openvino")) {
++            register_backend(ggml_backend_openvino_reg());
++        }
+ #endif
+ #ifdef GGML_USE_ET
+-        register_backend(ggml_backend_et_reg());
++        if (reg_allowed("et")) {
++            register_backend(ggml_backend_et_reg());
++        }
+ #endif
+ #ifdef GGML_USE_CPU
+-        register_backend(ggml_backend_cpu_reg());
++        if (reg_allowed("cpu")) {
++            register_backend(ggml_backend_cpu_reg());
++        }
+ #endif
+     }
+ 
+@@ -485,6 +536,10 @@ static fs::path backend_filename_extension() {
+ }
+ 
+ static ggml_backend_reg_t ggml_backend_load_best(const char * name, bool silent, const char * user_search_path) {
++    if (!reg_allowed(name)) {
++        return nullptr;
++    }
++
+     // enumerate all the files that match [lib]ggml-name-*.[so|dll] in the search paths
+     const fs::path name_path = fs::u8path(name);
+     const fs::path file_prefix = backend_filename_prefix().native() + name_path.native() + fs::u8path("-").native();
+@@ -601,7 +656,7 @@ void ggml_backend_load_all_from_path(const char * dir_path) {
+     ggml_backend_load_best("cpu",      silent, dir_path);
+     // check the environment variable GGML_BACKEND_PATH to load an out-of-tree backend
+     const char * backend_path = std::getenv("GGML_BACKEND_PATH");
+-    if (backend_path) {
++    if (backend_path && reg_allowed("external")) {
+         ggml_backend_load(backend_path);
+     }
+ }
+diff --git a/src/ggml-cpu/arch/x86/cpu-feats.cpp b/src/ggml-cpu/arch/x86/cpu-feats.cpp
+index d775a03..0d742e4 100644
+--- a/src/ggml-cpu/arch/x86/cpu-feats.cpp
++++ b/src/ggml-cpu/arch/x86/cpu-feats.cpp
+@@ -4,8 +4,14 @@
+ 
+ #ifdef _MSC_VER
+ #include <intrin.h>
++#include <immintrin.h>
+ #endif
+ 
++#if defined(__APPLE__)
++#include <sys/sysctl.h>
++#endif
++
++#include <cstdint>
+ #include <cstring>
+ #include <vector>
+ #include <bitset>
+@@ -260,11 +266,69 @@ void test_x86_is() {
+ }
+ #endif
+ 
+-static int ggml_backend_cpu_x86_score() {
+-    // FIXME: this does not check for OS support
++// XCR0 state components the OS must enable before the matching registers can be used
++// (Intel SDM Vol. 1, 13.1). CPUID only reports what the hardware supports; if the OS
++// leaves a component disabled, the first instruction touching it raises #UD.
++#define GGML_XCR0_SSE       (1ull << 1)
++#define GGML_XCR0_YMM       (1ull << 2)
++#define GGML_XCR0_OPMASK    (1ull << 5)
++#define GGML_XCR0_ZMM_HI256 (1ull << 6)
++#define GGML_XCR0_HI16_ZMM  (1ull << 7)
++#define GGML_XCR0_XTILECFG  (1ull << 17)
++#define GGML_XCR0_XTILEDATA (1ull << 18)
++
++static uint64_t ggml_x86_xgetbv0() {
++#if defined(_MSC_VER) && !defined(__clang__)
++    return _xgetbv(0);
++#else
++    // inline asm rather than the intrinsic, so this builds without -mxsave
++    uint32_t eax, edx;
++    __asm__ __volatile__("xgetbv" : "=a"(eax), "=d"(edx) : "c"(0));
++    return ((uint64_t) edx << 32) | eax;
++#endif
++}
++
++#if defined(__APPLE__)
++// macOS enables AVX-512 state lazily: XCR0 bits 5-7 stay clear until the thread first
++// executes an AVX-512 instruction, which the kernel then traps and enables. XCR0 alone
++// would wrongly reject AVX-512 variants, so ask the kernel instead (as cpu_features does).
++static bool ggml_x86_darwin_avx512_enabled() {
++    int    val = 0;
++    size_t len = sizeof(val);
++    return sysctlbyname("hw.optional.avx512f", &val, &len, nullptr, 0) == 0 && val != 0;
++}
++#endif
++
++// XCR0 bits this build variant needs the OS to have enabled.
++static uint64_t ggml_x86_required_xcr0() {
++    uint64_t required = 0;
++#if defined(GGML_AVX) || defined(GGML_AVX2) || defined(GGML_FMA) || defined(GGML_F16C) || defined(GGML_AVX_VNNI)
++    required |= GGML_XCR0_SSE | GGML_XCR0_YMM;
++#endif
++#if defined(GGML_AVX512) || defined(GGML_AVX512_VBMI) || defined(GGML_AVX512_VNNI) || defined(GGML_AVX512_BF16)
++    required |= GGML_XCR0_SSE | GGML_XCR0_YMM | GGML_XCR0_OPMASK | GGML_XCR0_ZMM_HI256 | GGML_XCR0_HI16_ZMM;
++#endif
++#if defined(GGML_AMX_TILE) || defined(GGML_AMX_INT8)
++    required |= GGML_XCR0_XTILECFG | GGML_XCR0_XTILEDATA;
++#endif
++    return required;
++}
++
++// true if the OS state in xcr0 covers everything this build variant uses
++static bool ggml_x86_os_supports_variant(uint64_t xcr0) {
++    const uint64_t required = ggml_x86_required_xcr0();
++    return (xcr0 & required) == required;
++}
++
++// xcr0 is passed in (0 when OSXSAVE is clear) so the decision can be tested
++static int ggml_backend_cpu_x86_score_xcr0(cpuid_x86 & is, uint64_t xcr0) {
++    GGML_UNUSED(is); // the x64 variant checks no CPUID bits
++
++    if (!ggml_x86_os_supports_variant(xcr0)) {
++        return 0;
++    }
+ 
+     int score = 1;
+-    cpuid_x86 is;
+ 
+ #ifdef GGML_FMA
+     if (!is.FMA()) { return 0; }
+@@ -322,6 +386,18 @@ static int ggml_backend_cpu_x86_score() {
+     return score;
+ }
+ 
++static int ggml_backend_cpu_x86_score() {
++    cpuid_x86 is;
++    // xgetbv is only valid when the OS has set CR4.OSXSAVE
++    uint64_t xcr0 = is.OSXSAVE() ? ggml_x86_xgetbv0() : 0;
++#if defined(__APPLE__)
++    if ((xcr0 & (GGML_XCR0_SSE | GGML_XCR0_YMM)) == (GGML_XCR0_SSE | GGML_XCR0_YMM) && ggml_x86_darwin_avx512_enabled()) {
++        xcr0 |= GGML_XCR0_OPMASK | GGML_XCR0_ZMM_HI256 | GGML_XCR0_HI16_ZMM;
++    }
++#endif
++    return ggml_backend_cpu_x86_score_xcr0(is, xcr0);
++}
++
+ GGML_BACKEND_DL_SCORE_IMPL(ggml_backend_cpu_x86_score)
+ 
+ #endif // defined(__x86_64__) || (defined(_MSC_VER) && defined(_M_AMD64))
+diff --git a/src/ggml-cpu/ggml-cpu.c b/src/ggml-cpu/ggml-cpu.c
+index 0f91921..48684fb 100644
+--- a/src/ggml-cpu/ggml-cpu.c
++++ b/src/ggml-cpu/ggml-cpu.c
+@@ -540,6 +540,14 @@ static inline void ggml_thread_cpu_relax(void) {
+ static inline void ggml_thread_cpu_relax(void) {
+     _mm_pause();
+ }
++#elif defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
++// MSVC defines _M_X64 / _M_IX86 (NOT __x86_64__), so without this branch the
++// spin-wait relax compiled to an empty no-op on MSVC — barrier waiters busy-spin
++// with no pause, starving an un-arrived worker under CPU oversubscription and
++// deadlocking ggml_barrier. YieldProcessor() emits `pause` on x86/x64.
++static inline void ggml_thread_cpu_relax(void) {
++    YieldProcessor();
++}
+ #elif defined(__riscv)
+ static inline void ggml_thread_cpu_relax(void) {
+     #ifdef __riscv_zihintpause
+@@ -553,6 +561,24 @@ static inline void ggml_thread_cpu_relax(void) {
+ static inline void ggml_thread_cpu_relax(void) {;}
+ #endif
+ 
++// Yield the current core to any other ready thread. A pure pause/relax spin does
++// NOT relinquish the core, so under CPU oversubscription (more compute threads
++// than available logical CPUs — e.g. a 2-vCPU runner) barrier waiters can starve
++// a not-yet-arrived worker indefinitely, deadlocking ggml_barrier. After a bounded
++// pause-spin the waiters fall back to a real yield so the missing worker can run.
++static inline void ggml_thread_yield(void) {
++#if defined(_WIN32)
++    SwitchToThread();
++#else
++    sched_yield();
++#endif
++}
++
++// Pause-spin iterations to burn before falling back to ggml_thread_yield(). Large
++// enough that a normally-fast barrier (all workers already arriving) never yields,
++// small enough to recover quickly when a worker is being starved.
++#define GGML_BARRIER_SPIN_BEFORE_YIELD 4096
++
+ //
+ // NUMA support
+ //
+@@ -612,8 +638,17 @@ void ggml_barrier(struct ggml_threadpool * tp) {
+     }
+ 
+     // wait for other threads
++    int spin = 0;
+     while (atomic_load_explicit(&tp->n_barrier_passed, memory_order_relaxed) == n_passed) {
+-        ggml_thread_cpu_relax();
++        if (++spin < GGML_BARRIER_SPIN_BEFORE_YIELD) {
++            ggml_thread_cpu_relax();
++        } else {
++            // Bounded pause-spin elapsed without release: yield so a worker that
++            // has not yet reached the barrier can be scheduled (prevents the
++            // oversubscription deadlock described at ggml_thread_yield).
++            ggml_thread_yield();
++            spin = 0;
++        }
+     }
+ 
+     // exit barrier (full seq-cst fence)
+diff --git a/src/ggml-cuda/ggml-cuda.cu b/src/ggml-cuda/ggml-cuda.cu
+index 37b4133..9198cc0 100644
+--- a/src/ggml-cuda/ggml-cuda.cu
++++ b/src/ggml-cuda/ggml-cuda.cu
+@@ -3366,6 +3366,7 @@ struct ggml_backend_cuda_device_context {
+     std::string name;
+     std::string description;
+     std::string pci_bus_id;
++    std::string uuid;  // transcribe.cpp patch: see ggml_backend_dev_props::device_uuid; empty if unknown
+     int op_offload_min_batch_size;
+ };
+ 
+@@ -3508,6 +3509,7 @@ static void ggml_backend_cuda_device_get_props(ggml_backend_dev_t dev, ggml_back
+     props->description = ggml_backend_cuda_device_get_description(dev);
+     props->type        = ggml_backend_cuda_device_get_type(dev);
+     props->device_id   = ctx->pci_bus_id.empty() ? nullptr : ctx->pci_bus_id.c_str();
++    props->device_uuid = ctx->uuid.empty() ? nullptr : ctx->uuid.c_str();
+     ggml_backend_cuda_device_get_memory(dev, &props->memory_free, &props->memory_total);
+ 
+     const bool host_buffer = !ggml_cuda_pinned_memory_disabled();
+@@ -4330,6 +4332,17 @@ ggml_backend_reg_t ggml_backend_cuda_reg() {
+                 for (char & c : dev_ctx->pci_bus_id) {
+                     c = std::tolower(c);
+                 }
++#if !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
++                // transcribe.cpp patch: same bytes as Vulkan's deviceUUID; HIP/MUSA UUIDs differ, so skip them
++                {
++                    cudaDeviceProp prop;
++                    CUDA_CHECK(cudaGetDeviceProperties(&prop, physical_id));
++                    char uuid[37];
++                    if (ggml_backend_format_device_uuid(reinterpret_cast<const unsigned char *>(prop.uuid.bytes), uuid)) {
++                        dev_ctx->uuid = uuid;
++                    }
++                }
++#endif
+                 dev_ctx->op_offload_min_batch_size = min_batch_size;
+ 
+                 ggml_backend_dev_t dev = new ggml_backend_device {
+diff --git a/src/ggml-hip/CMakeLists.txt b/src/ggml-hip/CMakeLists.txt
+index 7d9b71d..2692ec5 100644
+--- a/src/ggml-hip/CMakeLists.txt
++++ b/src/ggml-hip/CMakeLists.txt
+@@ -77,6 +77,8 @@ ggml_add_backend_library(ggml-hip
+ # TODO: do not use CUDA definitions for HIP
+ if (NOT GGML_BACKEND_DL)
+     target_compile_definitions(ggml PUBLIC GGML_USE_CUDA)
++    # transcribe.cpp: reg filter name
++    target_compile_definitions(ggml PRIVATE GGML_USE_HIP)
+ endif()
+ 
+ add_compile_definitions(GGML_USE_HIP)
+diff --git a/src/ggml-metal/ggml-metal.cpp b/src/ggml-metal/ggml-metal.cpp
+index bcd70c7..93f487f 100644
+--- a/src/ggml-metal/ggml-metal.cpp
++++ b/src/ggml-metal/ggml-metal.cpp
+@@ -819,6 +819,11 @@ static ggml_backend_buffer_t ggml_backend_metal_device_buffer_mapped(ggml_backen
+     ggml_metal_device_t ctx_dev = (ggml_metal_device_t)dev->context;
+ 
+     ggml_metal_buffer_t res = ggml_metal_buffer_map(ctx_dev, ptr, size, max_tensor_size);
++    if (res == NULL) {
++        // transcribe.cpp patch: report the failed mapping instead of wrapping
++        // a NULL context in a buffer that crashes on first use.
++        return NULL;
++    }
+ 
+     const ggml_metal_device_props * props_dev = ggml_metal_device_get_props(ctx_dev);
+ 
+diff --git a/src/ggml-musa/CMakeLists.txt b/src/ggml-musa/CMakeLists.txt
+index c48fb81..60a35d9 100644
+--- a/src/ggml-musa/CMakeLists.txt
++++ b/src/ggml-musa/CMakeLists.txt
+@@ -62,6 +62,8 @@ if (MUSAToolkit_FOUND)
+     # TODO: do not use CUDA definitions for MUSA
+     if (NOT GGML_BACKEND_DL)
+         target_compile_definitions(ggml PUBLIC GGML_USE_CUDA)
++        # transcribe.cpp: reg filter name
++        target_compile_definitions(ggml PRIVATE GGML_USE_MUSA)
+     endif()
+ 
+     add_compile_definitions(GGML_USE_MUSA)
+diff --git a/src/ggml-vulkan/ggml-vulkan-types.h b/src/ggml-vulkan/ggml-vulkan-types.h
+index e85b470..5f5f298 100644
+--- a/src/ggml-vulkan/ggml-vulkan-types.h
++++ b/src/ggml-vulkan/ggml-vulkan-types.h
+@@ -1490,6 +1490,9 @@ struct vk_instance_t {
+     PFN_vkCmdEndDebugUtilsLabelEXT pfn_vkCmdEndDebugUtilsLabelEXT = {};
+     PFN_vkCmdInsertDebugUtilsLabelEXT  pfn_vkCmdInsertDebugUtilsLabelEXT  = {};
+ 
++    // transcribe.cpp patch: enumerated once at init; device_indices indexes it. Do not
++    // re-enumerate: the order can change while the process runs (Windows).
++    std::vector<vk::PhysicalDevice> physical_devices;
+     std::vector<size_t> device_indices;
+     std::vector<bool>   device_supports_membudget;
+     std::vector<bool>   device_host_buffer_import;
+@@ -1639,5 +1642,6 @@ struct ggml_backend_vk_device_context {
+     std::string description;
+     bool is_integrated_gpu;
+     std::string pci_bus_id;
++    std::string uuid;  // transcribe.cpp patch: see ggml_backend_dev_props::device_uuid; empty if unknown
+     int op_offload_min_batch_size;
+ };
+diff --git a/src/ggml-vulkan/ggml-vulkan.cpp b/src/ggml-vulkan/ggml-vulkan.cpp
+index 468798e..4ed9dea 100644
+--- a/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -5101,7 +5101,7 @@ vk_device ggml_vk_get_device(size_t idx) {
+ 
+         size_t dev_num = vk_instance.device_indices[idx];
+ 
+-        std::vector<vk::PhysicalDevice> physical_devices = vk_instance.instance.enumeratePhysicalDevices();
++        const std::vector<vk::PhysicalDevice> & physical_devices = vk_instance.physical_devices;
+ 
+         if (dev_num >= physical_devices.size()) {
+             std::cerr << "ggml_vulkan: Device with index " << dev_num << " does not exist." << std::endl;
+@@ -6196,7 +6196,7 @@ static void ggml_vk_print_gpu_info(size_t idx) {
+     VK_LOG_DEBUG("ggml_vk_print_gpu_info(" << dev_num << ")");
+     GGML_ASSERT(vk_instance_initialized);
+ 
+-    std::vector<vk::PhysicalDevice> devices = vk_instance.instance.enumeratePhysicalDevices();
++    const std::vector<vk::PhysicalDevice> & devices = vk_instance.physical_devices;
+ 
+     if (dev_num >= devices.size()) {
+         std::cerr << "ggml_vulkan: Device with index " << dev_num << " does not exist." << std::endl;
+@@ -6536,7 +6536,9 @@ void ggml_vk_instance_init() {
+     // See https://github.com/KhronosGroup/Vulkan-Hpp?tab=readme-ov-file#extensions--per-device-function-pointers-
+     VULKAN_HPP_DEFAULT_DISPATCHER.init(vk_instance.instance);
+ 
+-    std::vector<vk::PhysicalDevice> devices = vk_instance.instance.enumeratePhysicalDevices();
++    // transcribe.cpp patch: the only enumeration; see vk_instance_t::physical_devices.
++    vk_instance.physical_devices = vk_instance.instance.enumeratePhysicalDevices();
++    const std::vector<vk::PhysicalDevice> & devices = vk_instance.physical_devices;
+ 
+     // Emulate behavior of CUDA_VISIBLE_DEVICES for Vulkan
+     char * devices_env = getenv("GGML_VK_VISIBLE_DEVICES");
+@@ -15752,7 +15754,7 @@ int ggml_vk_get_device_count() {
+ void ggml_vk_get_device_description(int device, char * description, size_t description_size) {
+     ggml_vk_instance_init();
+ 
+-    std::vector<vk::PhysicalDevice> devices = vk_instance.instance.enumeratePhysicalDevices();
++    const std::vector<vk::PhysicalDevice> & devices = vk_instance.physical_devices;
+ 
+     vk::PhysicalDeviceProperties props;
+     devices[device].getProperties(&props);
+@@ -18222,7 +18224,7 @@ void ggml_backend_vk_get_device_memory(int device, size_t * free, size_t * total
+     GGML_ASSERT(device < (int) vk_instance.device_indices.size());
+     GGML_ASSERT(device < (int) vk_instance.device_supports_membudget.size());
+ 
+-    vk::PhysicalDevice vkdev = vk_instance.instance.enumeratePhysicalDevices()[vk_instance.device_indices[device]];
++    vk::PhysicalDevice vkdev = vk_instance.physical_devices[vk_instance.device_indices[device]];
+     vk::PhysicalDeviceMemoryBudgetPropertiesEXT budgetprops;
+     vk::PhysicalDeviceMemoryProperties2 memprops = {};
+     const bool membudget_supported = vk_instance.device_supports_membudget[device];
+@@ -18257,7 +18259,7 @@ void ggml_backend_vk_get_device_memory(int device, size_t * free, size_t * total
+ static vk::PhysicalDeviceType ggml_backend_vk_get_device_type(int device_idx) {
+     GGML_ASSERT(device_idx >= 0 && device_idx < (int) vk_instance.device_indices.size());
+ 
+-    vk::PhysicalDevice device = vk_instance.instance.enumeratePhysicalDevices()[vk_instance.device_indices[device_idx]];
++    vk::PhysicalDevice device = vk_instance.physical_devices[vk_instance.device_indices[device_idx]];
+ 
+     vk::PhysicalDeviceProperties2 props = {};
+     device.getProperties2(&props);
+@@ -18268,7 +18270,7 @@ static vk::PhysicalDeviceType ggml_backend_vk_get_device_type(int device_idx) {
+ static std::string ggml_backend_vk_get_device_pci_id(int device_idx) {
+     GGML_ASSERT(device_idx >= 0 && device_idx < (int) vk_instance.device_indices.size());
+ 
+-    vk::PhysicalDevice device = vk_instance.instance.enumeratePhysicalDevices()[vk_instance.device_indices[device_idx]];
++    vk::PhysicalDevice device = vk_instance.physical_devices[vk_instance.device_indices[device_idx]];
+ 
+     const std::vector<vk::ExtensionProperties> ext_props = device.enumerateDeviceExtensionProperties();
+ 
+@@ -18303,6 +18305,27 @@ static std::string ggml_backend_vk_get_device_pci_id(int device_idx) {
+     return std::string(pci_bus_id);
+ }
+ 
++// transcribe.cpp patch: deviceUUID for ggml_backend_dev_props::device_uuid; empty if none.
++static std::string ggml_backend_vk_get_device_uuid(int device_idx) {
++    GGML_ASSERT(device_idx >= 0 && device_idx < (int) vk_instance.device_indices.size());
++
++    vk::PhysicalDevice device = vk_instance.physical_devices[vk_instance.device_indices[device_idx]];
++
++    vk::PhysicalDeviceProperties2 props = {};
++    vk::PhysicalDeviceIDProperties id_props = {};
++
++    props.pNext = &id_props;
++
++    device.getProperties2(&props);
++
++    static_assert(VK_UUID_SIZE == 16, "deviceUUID is 16 bytes");
++    char uuid[37];
++    if (!ggml_backend_format_device_uuid(id_props.deviceUUID.data(), uuid)) {
++        return "";
++    }
++    return uuid;
++}
++
+ static const char * ggml_backend_vk_device_get_name(ggml_backend_dev_t dev) {
+     ggml_backend_vk_device_context * ctx = (ggml_backend_vk_device_context *)dev->context;
+     return ctx->name.c_str();
+@@ -18341,6 +18364,7 @@ static void ggml_backend_vk_device_get_props(ggml_backend_dev_t dev, struct ggml
+     props->description = ggml_backend_vk_device_get_description(dev);
+     props->type        = ggml_backend_vk_device_get_type(dev);
+     props->device_id   = ctx->pci_bus_id.empty() ? nullptr : ctx->pci_bus_id.c_str();
++    props->device_uuid = ctx->uuid.empty() ? nullptr : ctx->uuid.c_str();
+     ggml_backend_vk_device_get_memory(dev, &props->memory_free, &props->memory_total);
+     props->caps = {
+         /* .async                 = */ true,
+@@ -19281,6 +19305,7 @@ static ggml_backend_dev_t ggml_backend_vk_reg_get_device(ggml_backend_reg_t reg,
+                 ctx->description = desc;
+                 ctx->is_integrated_gpu = ggml_backend_vk_get_device_type(i) == vk::PhysicalDeviceType::eIntegratedGpu;
+                 ctx->pci_bus_id = ggml_backend_vk_get_device_pci_id(i);
++                ctx->uuid = ggml_backend_vk_get_device_uuid(i);
+                 ctx->op_offload_min_batch_size = min_batch_size;
+                 devices.push_back(new ggml_backend_device {
+                     /* .iface   = */ ggml_backend_vk_device_i,

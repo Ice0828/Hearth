@@ -6,7 +6,7 @@ enum class SpeechBackend(val id: String) {
     COHERE("cohere_asr"), COHERE_V2("cohere_v2"), FUNASR_MLT("funasr_mlt_nano"), VOXTRAL_REALTIME("voxtral_realtime"), AUDAR("audar_mtmd"), OWSM("owsm")
 }
 enum class SpeechStreamingKind { UTTERANCE_WINDOWED, CACHE_AWARE }
-enum class SpeechAcceleration(val id: String) { CPU("cpu"), VULKAN("vulkan"), OPENCL("opencl") }
+enum class SpeechAcceleration(val id: String) { CPU("cpu"), VULKAN("vulkan"), OPENCL("opencl"), NPU("npu") }
 enum class SpeechProfile(val id: String, val backend: SpeechBackend) {
     MOONSHINE_TINY_EN("moonshine-tiny-en-v2", SpeechBackend.MOONSHINE),
     MOONSHINE_BASE_EN("moonshine-base-en-v2", SpeechBackend.MOONSHINE),
@@ -156,7 +156,8 @@ data class SpeechOptions(
         require(silenceMs in 200..2000 && silenceMs % 20 == 0) { "silenceMs must be 200..2000 in 20ms frames" }
         require(silenceThresholdDb.isFinite() && silenceThresholdDb in -100f..-10f) { "Invalid silenceThresholdDb" }
         require(acceleration == SpeechAcceleration.CPU || profile.backend == SpeechBackend.TRANSCRIBEPSY ||
-            (acceleration == SpeechAcceleration.VULKAN && profile.backend in setOf(SpeechBackend.COHERE, SpeechBackend.COHERE_V2, SpeechBackend.FUNASR_MLT, SpeechBackend.VOXTRAL_REALTIME))) {
+            (acceleration == SpeechAcceleration.VULKAN && profile.backend in setOf(SpeechBackend.COHERE, SpeechBackend.COHERE_V2, SpeechBackend.FUNASR_MLT, SpeechBackend.VOXTRAL_REALTIME)) ||
+            (acceleration == SpeechAcceleration.NPU && profile.backend == SpeechBackend.COHERE_V2)) {
             "Unsupported speech backend acceleration"
         }
         val source = SpeechLanguage.normalize(sourceLanguage)

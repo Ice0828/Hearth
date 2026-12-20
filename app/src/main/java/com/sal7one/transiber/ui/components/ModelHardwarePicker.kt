@@ -39,6 +39,7 @@ internal fun ModelInferencePaths(paths: List<String>) {
             "cpu" -> R.string.translation_acceleration_cpu
             "vulkan" -> R.string.translation_acceleration_vulkan
             "opencl" -> R.string.translation_acceleration_opencl
+            "npu" -> R.string.translation_acceleration_npu
             else -> R.string.translation_acceleration_cpu
         })
         if (path == "cpu") "$name (${text(R.string.model_inference_path_default)})" else name
@@ -52,6 +53,7 @@ internal fun ModelGpuPaths(paths: Set<String>) {
     val text = rememberUiText()
     Text(text(R.string.model_hardware_paths, paths.joinToString(" · ") { path -> text(when (path) {
         "vulkan" -> R.string.translation_acceleration_vulkan
+        "npu" -> R.string.translation_acceleration_npu
         else -> R.string.translation_acceleration_opencl
     }) }), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
 }

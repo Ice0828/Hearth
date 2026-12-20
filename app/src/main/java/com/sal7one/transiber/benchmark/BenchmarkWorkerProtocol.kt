@@ -125,7 +125,7 @@ internal object BenchmarkWorkerProtocol {
         require(candidate.id.length in 1..512 && candidate.label.length in 1..1024 && candidate.route.length in 1..1024)
         require(candidate.sourceCodes.size in 1..256 && candidate.targetCodes.size <= 256)
         require((candidate.sourceCodes + candidate.targetCodes).all { it.length in 1..24 })
-        require(candidate.acceleration in setOf("cpu", "vulkan", "opencl")) { "Snapshot the execution backend before dispatch" }
+        require(candidate.acceleration in setOf("cpu", "vulkan", "opencl", "npu")) { "Snapshot the execution backend before dispatch" }
         require(request.text.length <= 500 && (request.referenceText?.length ?: 0) <= 8000)
         require(request.source.length in 1..24 && request.target.length <= 24)
         require(request.measuredPasses in 3..10 && request.inputs.size <= MAX_SAMPLES)

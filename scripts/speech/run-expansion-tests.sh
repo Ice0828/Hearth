@@ -8,7 +8,7 @@ CPP="$REPO/common-jni/src/main/cpp"
 # Apple clang's older ASan runtime deadlocks during dyld startup on macOS 26.5.
 # Prefer the installed current LLVM sanitizer; callers may still override CXX.
 if [ -z "${CXX:-}" ] && [ -x /opt/homebrew/opt/llvm/bin/clang++ ]; then CXX=/opt/homebrew/opt/llvm/bin/clang++; fi
-for MODE in cpu vulkan; do
+for MODE in cpu vulkan npu; do
   "${CXX:-c++}" -std=c++17 -O1 -g -Wall -Wextra -fsanitize=address,undefined \
     -DHEARTH_TRANSCRIBE_ACCELERATION=\"$MODE\" -I"$INCLUDE" \
     "$CPP/speech/tests/transcribe_cpp_backend_test.cpp" "$CPP/speech/speech_session.cpp" \

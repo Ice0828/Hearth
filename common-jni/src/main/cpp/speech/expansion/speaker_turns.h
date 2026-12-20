@@ -125,7 +125,13 @@ public:
             throw std::invalid_argument("Expected NVIDIA Nemotron 3 Diarization GGUF");
         std::string actual = backend ? backend : "";
         std::transform(actual.begin(), actual.end(), actual.begin(), [](unsigned char c) { return std::tolower(c); });
-        if (actual != expectedBackend) throw std::runtime_error("Nemotron did not use the selected backend");
+        // CPU stays exact. Accelerators report their resolved ggml device
+        // name: Vulkan carries a device index, Hexagon reports "htp<arch>" or
+        // "hexagon<...>", so the acceleration is the family prefix.
+        const bool matched = expectedBackend == "cpu" ? actual == "cpu"
+            : expectedBackend == "npu" ? actual.rfind("htp", 0) == 0 || actual.rfind("hexagon", 0) == 0
+            : actual.rfind(expectedBackend, 0) == 0;
+        if (!matched) throw std::runtime_error("Nemotron did not use the selected backend");
         transcribe_diarize_info info;
         transcribe_diarize_info_init(&info);
         requireOk(transcribe_diarize_get_info(raw, &info));

@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Builds the real pinned Cohere/Fun-ASR/Voxtral native runtime, never model weights.
-# Usage: build-expansion-runtimes.sh [android|host] [cpu|vulkan]
+# Usage: build-expansion-runtimes.sh [android|host] [cpu|vulkan|npu]
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 WORK="${HEARTH_SPEECH_EXPANSION_BUILD_DIR:-$REPO/build/speech-expansion}"
 PLATFORM="${1:-android}"
 COMPUTE="${2:-cpu}"
 case "$PLATFORM" in android|host) ;; *) echo 'Expected android or host' >&2; exit 2;; esac
-case "$COMPUTE" in cpu|vulkan) ;; *) echo 'Expected cpu or vulkan' >&2; exit 2;; esac
-if [ "$PLATFORM" != android ] && [ "$COMPUTE" != cpu ]; then echo 'Vulkan publication is Android ARM64 only' >&2; exit 2; fi
+case "$COMPUTE" in cpu|vulkan|npu) ;; *) echo 'Expected cpu, vulkan or npu' >&2; exit 2;; esac
+if [ "$PLATFORM" != android ] && [ "$COMPUTE" != cpu ]; then echo 'Vulkan and NPU publication are Android ARM64 only' >&2; exit 2; fi
 PIN="$(sed -n 's/^#define HEARTH_TRANSCRIBE_CPP_REVISION "\(.*\)"/\1/p' "$REPO/common-jni/src/main/cpp/speech/expansion/versions.h")"
 SOURCE="${HEARTH_TRANSCRIBE_SOURCE:-$WORK/src/transcribe.cpp}"
 if [ ! -d "$SOURCE/.git" ]; then git clone --filter=blob:none --no-checkout https://github.com/handy-computer/transcribe.cpp.git "$SOURCE"; fi
@@ -29,15 +29,32 @@ restore_shaders() {
 trap restore_shaders EXIT
 OUTPUT="$WORK/$PLATFORM-$COMPUTE"
 mkdir -p "$WORK/project" "$OUTPUT/lib"
-cp "$REPO/scripts/speech/transcribe-cpp.cmake" "$WORK/project/CMakeLists.txt"
+if [ "$COMPUTE" = npu ]; then
+  # Expansion-only project recipe: legacy speech and GPU runtimes pin the
+  # shared top-level transcribe-cpp.cmake, so NPU settings stay here.
+  cp "$REPO/scripts/speech/expansion/npu-project.cmake" "$WORK/project/CMakeLists.txt"
+else
+  cp "$REPO/scripts/speech/transcribe-cpp.cmake" "$WORK/project/CMakeLists.txt"
+fi
 python3 "$REPO/scripts/speech/expansion-runtime-sources.py" > "$OUTPUT/build-sources.pending.json"
+USED_SOURCE="$SOURCE"
+if [ "$COMPUTE" = npu ]; then
+  USED_SOURCE="$WORK/src/transcribe-1.2.0"
+  python3 "$REPO/scripts/speech/prepare-ggml-1.2.0.py" --source "$SOURCE" --dest "$USED_SOURCE"     --llama "${HEARTH_LLAMA_SOURCE:-$WORK/src/llama.cpp}" --patches "$REPO/scripts/speech/patches"
+  : "${HEXAGON_SDK_ROOT:?HEXAGON_SDK_ROOT must point at the Hexagon SDK for NPU builds}"
+  : "${HEXAGON_TOOLS_ROOT:?HEXAGON_TOOLS_ROOT must point at the Hexagon Tools for NPU builds}"
+  test -d "$HEXAGON_SDK_ROOT" && test -d "$HEXAGON_TOOLS_ROOT"
+fi
 FLAGS=(-G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.10
   -DCMAKE_PROJECT_hearth_transcribe_cpp_INCLUDE="$REPO/scripts/speech/expansion/adapter.cmake"
-  -DTRANSCRIBE_SOURCE="$SOURCE" -DHEARTH_CPP="$REPO/common-jni/src/main/cpp" -DHEARTH_SPEECH_ACCELERATION="$COMPUTE")
+  -DTRANSCRIBE_SOURCE="$USED_SOURCE" -DHEARTH_CPP="$REPO/common-jni/src/main/cpp" -DHEARTH_SPEECH_ACCELERATION="$COMPUTE")
 if [ "$PLATFORM" = android ]; then
   NDK="${ANDROID_NDK_HOME:-$HOME/Library/Android/sdk/ndk/27.0.12077973}"
   FLAGS+=(-DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a
     -DANDROID_PLATFORM=android-28 -DANDROID_STL=c++_shared -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON)
+fi
+if [ "$COMPUTE" = npu ]; then
+  FLAGS+=(-DHEXAGON_SDK_ROOT="$HEXAGON_SDK_ROOT" -DHEXAGON_TOOLS_ROOT="$HEXAGON_TOOLS_ROOT")
 fi
 if [ "$COMPUTE" = vulkan ]; then
   DEPS="$REPO/build/translation-runtime"
@@ -63,6 +80,13 @@ if [ "$PLATFORM" = android ]; then
   "$NDK/toolchains/llvm/prebuilt/$HOST/bin/llvm-strip" --strip-unneeded "$LIB"
 else LIB="$(find "$OUTPUT/cmake" -name "lib$TARGET.dylib" -o -name "lib$TARGET.so" | head -1)"; fi
 cp "$LIB" "$OUTPUT/lib/"
+if [ "$COMPUTE" = npu ]; then
+  SKEL="$(find "$OUTPUT/cmake" -name libggml-htp-v69.so -type f | head -1)"
+  test -n "$SKEL"
+  cp "$SKEL" "$OUTPUT/lib/"
+fi
+sed -n 's/^sha:[[:space:]]*\([0-9a-f]\{40\}\)$/\1/p' "$USED_SOURCE/ggml/UPSTREAM" | head -1 > "$OUTPUT/ggml-revision.txt"
+test -s "$OUTPUT/ggml-revision.txt"
 python3 "$REPO/scripts/speech/expansion-runtime-sources.py" > "$OUTPUT/build-sources.final.json"
 cmp "$OUTPUT/build-sources.pending.json" "$OUTPUT/build-sources.final.json"
 mv "$OUTPUT/build-sources.final.json" "$OUTPUT/build-sources.json"

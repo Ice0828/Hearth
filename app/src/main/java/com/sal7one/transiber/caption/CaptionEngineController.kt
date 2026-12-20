@@ -624,7 +624,7 @@ class CaptionEngineController(
             _state.update { it.copy(
                 modelName = installedLabel,
                 supportsSpeakerLabels = model.profile == com.sal7one.common_jni.speech.SpeechProfile.COHERE_NEMOTRON_SPEAKERS,
-                engineLabel = installedLabel + when (acceleration) { "vulkan" -> " · Vulkan"; "opencl" -> " · OpenCL"; else -> "" },
+                engineLabel = installedLabel + when (acceleration) { "vulkan" -> " · Vulkan"; "opencl" -> " · OpenCL"; "npu" -> " · NPU"; else -> "" },
                 availableModels = modelOptions,
             ) }
             return@withContext LoadedCaptionEngine(speech = processor)

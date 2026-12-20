@@ -3,13 +3,15 @@
 #include "../speech_session.h"
 #include <cassert>
 #include <iostream>
-struct transcribe_model { std::string arch, variant; };
-struct transcribe_session { std::string text, language; int samples = 0, lastDecode = 0; bool truncated = false; };
+struct transcribe_model { std::string arch, variant, backend; };
+struct transcribe_session { std::string text, language; bool npu = false; int samples = 0, lastDecode = 0; bool truncated = false; };
 struct transcribe_diarize_session { int samples = 0; };
 namespace fixture {
 int models=0,sessions=0,calls=0,checks=0; bool failLoad=false,failSession=false,failRun=false,truncated=false,badGpu=false,badVariant=false,indexedGpu=false;
+bool failAuto=false, failNpuRun=false; unsigned allowedMask=0;
 std::string nextArch="cohere_asr",nextVariant="cohere-transcribe-arabic-07-2026";
 std::string requested, backendName;
+std::string autoBackend="htp0";
 std::string indexedName="Vulkan0";
 void check(bool v) { ++checks; if(!v) throw std::runtime_error("Native STT assertion " + std::to_string(checks)); }
 template<class F> void fails(F f,const std::string& expected) { try {f();throw std::runtime_error("MISSING ERROR");} catch(const std::exception& e){check(std::string(e.what()).find(expected)!=std::string::npos);} }
@@ -18,16 +20,17 @@ extern "C" {
 void transcribe_log_set(transcribe_log_callback,void*){}
 const char* transcribe_status_string(int s){return s==0?"OK":"fixture engine failure";}
 void transcribe_backend_init_params_init(transcribe_backend_init_params* p){*p={};p->struct_size=sizeof(*p);}
-transcribe_status transcribe_init_backends_ex(const transcribe_backend_init_params*){return TRANSCRIBE_OK;}
+transcribe_status transcribe_init_backends_ex(const transcribe_backend_init_params* p){fixture::allowedMask=p->allowed_backends;return TRANSCRIBE_OK;}
 void transcribe_model_load_params_init(transcribe_model_load_params* p){*p={};p->struct_size=sizeof(*p);}
 transcribe_status transcribe_model_load_file(const char* path,const transcribe_model_load_params* p,transcribe_model** out){
- fixture::requested=p->backend==TRANSCRIBE_BACKEND_CPU?"cpu":"vulkan";*out=nullptr;
+ fixture::requested=p->backend==TRANSCRIBE_BACKEND_AUTO?fixture::autoBackend:p->backend==TRANSCRIBE_BACKEND_CPU?"cpu":"vulkan";*out=nullptr;
  if(fixture::failLoad)return TRANSCRIBE_ERR_BACKEND;
+ if(fixture::failAuto&&p->backend==TRANSCRIBE_BACKEND_AUTO)return TRANSCRIBE_ERR_BACKEND;
  if (std::string(path) == "diar.gguf") {
-    *out=new transcribe_model{"nemotron3_diar","Nemotron-3-Diarization"}; ++fixture::models;
+    *out=new transcribe_model{"nemotron3_diar","Nemotron-3-Diarization",fixture::requested}; ++fixture::models;
     return TRANSCRIBE_OK;
  }
- *out=new transcribe_model{fixture::nextArch,fixture::badVariant?"wrong":fixture::nextVariant};++fixture::models;return TRANSCRIBE_OK;}
+ *out=new transcribe_model{fixture::nextArch,fixture::badVariant?"wrong":fixture::nextVariant,fixture::requested};++fixture::models;return TRANSCRIBE_OK;}
 void transcribe_diarize_info_init(transcribe_diarize_info* p){*p={};}
 transcribe_status transcribe_diarize_get_info(const transcribe_model*, transcribe_diarize_info* p) {
     p->sample_rate=16000; p->max_speakers=8; p->supports_streaming=true; return TRANSCRIBE_OK;
@@ -65,20 +68,20 @@ transcribe_status transcribe_diarize_get_segment(const transcribe_diarize_sessio
 void transcribe_model_free(transcribe_model* p){if(p){--fixture::models;delete p;}}
 const char* transcribe_model_arch_string(const transcribe_model* p){return p->arch.c_str();}
 const char* transcribe_model_variant_string(const transcribe_model* p){return p->variant.c_str();}
-const char* transcribe_model_backend(const transcribe_model*){
+const char* transcribe_model_backend(const transcribe_model* m){
  if(fixture::badGpu)return "cpu";
  if(!fixture::backendName.empty())return fixture::backendName.c_str();
- return fixture::indexedGpu?fixture::indexedName.c_str():fixture::requested.c_str();}
+ return fixture::indexedGpu?fixture::indexedName.c_str():m->backend.c_str();}
 void transcribe_capabilities_init(transcribe_capabilities* p){*p={};p->struct_size=sizeof(*p);}
 transcribe_status transcribe_model_get_capabilities(const transcribe_model*,transcribe_capabilities* p){p->native_sample_rate=16000;p->supports_streaming=true;return TRANSCRIBE_OK;}
 void transcribe_session_params_init(transcribe_session_params* p){*p={};p->struct_size=sizeof(*p);}
-transcribe_status transcribe_session_init(transcribe_model*,const transcribe_session_params* p,transcribe_session** out){
+transcribe_status transcribe_session_init(transcribe_model* m,const transcribe_session_params* p,transcribe_session** out){
  fixture::check(p->struct_size==sizeof(*p)&&p->n_threads==2);*out=nullptr;if(fixture::failSession)return TRANSCRIBE_ERR_OOM;
- *out=new transcribe_session;++fixture::sessions;return TRANSCRIBE_OK;}
+ *out=new transcribe_session;(*out)->npu=m->backend=="htp0";++fixture::sessions;return TRANSCRIBE_OK;}
 void transcribe_session_free(transcribe_session* p){if(p){--fixture::sessions;delete p;}}
 void transcribe_run_params_init(transcribe_run_params* p){*p={};p->struct_size=sizeof(*p);}
 transcribe_status transcribe_run(transcribe_session* p,const float*,int,const transcribe_run_params* opts){
- ++fixture::calls;if(fixture::failRun)return TRANSCRIBE_ERR_BACKEND;p->text="مرحبا Hello.";p->language=opts->language?opts->language:"ar";p->truncated=fixture::truncated;return TRANSCRIBE_OK;}
+ ++fixture::calls;if(fixture::failRun||(fixture::failNpuRun&&p->npu))return TRANSCRIBE_ERR_BACKEND;p->text="مرحبا Hello.";p->language=opts->language?opts->language:"ar";p->truncated=fixture::truncated;return TRANSCRIBE_OK;}
 bool transcribe_was_truncated(const transcribe_session* p){return p->truncated;}
 const char* transcribe_full_text(const transcribe_session* p){return p->text.c_str();}
 const char* transcribe_detected_language(const transcribe_session* p){return p->language.c_str();}
@@ -104,7 +107,9 @@ HearthSpeechBacklogStats stats(const stt::speech::SpeechNativeSession& s) {
 int main(){using namespace fixture;using namespace stt::speech;std::vector<float> audio(16000,.25f);
  const HearthSpeechBacklogStatsFn statsFn = hearth_speech_backlog_stats_v1;
  const auto& c=*hearth_cohere_backend_v1();
- {SpeechNativeSession s(c,config(),statsFn);check(models==1&&sessions==1);check(s.executionInfo().find("primary compute: " HEARTH_TRANSCRIBE_ACCELERATION)!=std::string::npos);
+ const std::string expectedCompute = std::string(HEARTH_TRANSCRIBE_ACCELERATION)=="npu" ? "htp0" : HEARTH_TRANSCRIBE_ACCELERATION;
+ {SpeechNativeSession s(c,config(),statsFn);check(models==1&&sessions==1);check(s.executionInfo().find("primary compute: "+expectedCompute)!=std::string::npos);
+ if(expectedCompute=="htp0")check((allowedMask&TRANSCRIBE_BACKEND_MASK_OTHER)!=0);
  std::string out=s.push(audio.data(),16000,0);out+=s.finish();check(out.find("Hello.")!=std::string::npos);
  const auto drained=stats(s);check(drained.pending_samples==0);check(drained.decoded_samples==16000);check(drained.dropped_samples==0);check(drained.decode_failures==0);
  s.reset();out=s.push(audio.data(),8000,0);out+=s.finish();check(out.find("\"final\":true")!=std::string::npos);}
@@ -120,6 +125,25 @@ int main(){using namespace fixture;using namespace stt::speech;std::vector<float
  auto out=s.finish();check(out.find("\"final\":true")==std::string::npos);
  const auto failed=stats(s);check(failed.decode_failures==1);check(std::string(failed.last_error).find("truncated")!=std::string::npos);truncated=false;}
  if(std::string(HEARTH_TRANSCRIBE_ACCELERATION)=="vulkan"){badGpu=true;fails([&]{SpeechNativeSession s(c,config());},"resolved to cpu");badGpu=false;}
+ if(std::string(HEARTH_TRANSCRIBE_ACCELERATION)=="npu"){
+  // No HTP device on this SoC: AUTO resolves to CPU and the session says so.
+  autoBackend="cpu";{SpeechNativeSession s(c,config(),statsFn);
+   check(s.executionInfo().find("primary compute: cpu")!=std::string::npos);
+   check(s.executionInfo().find("CPU fallback")!=std::string::npos);
+   s.push(audio.data(),16000,0);auto out=s.finish();check(out.find("Hello.")!=std::string::npos);}
+  autoBackend="htp0";check(models==0&&sessions==0);
+  // HTP model load failure reloads the same model on the CPU.
+  failAuto=true;{SpeechNativeSession s(c,config(),statsFn);
+   check(s.executionInfo().find("primary compute: cpu")!=std::string::npos);
+   check(s.executionInfo().find("CPU fallback")!=std::string::npos);
+   auto out=s.push(audio.data(),16000,0);out+=s.finish();check(out.find("Hello.")!=std::string::npos);}failAuto=false;check(models==0&&sessions==0);
+  // HTP inference failure reloads on the CPU and retries the same window.
+  failNpuRun=true;{SpeechNativeSession s(c,config(),statsFn);
+   s.push(audio.data(),16000,0);auto out=s.finish();
+   check(out.find("Hello.")!=std::string::npos);
+   check(std::string(s.executionInfo()).find("primary compute: cpu")!=std::string::npos);
+   check(stats(s).decode_failures==0);}failNpuRun=false;check(models==0&&sessions==0);
+ }
  if(std::string(HEARTH_TRANSCRIBE_ACCELERATION)=="vulkan"){
   // ggml names a GPU backend after its device index; that still counts as resolved.
   indexedGpu=true;{SpeechNativeSession s(c,config(),statsFn);check(s.executionInfo().find("primary compute: vulkan0")!=std::string::npos);}indexedGpu=false;check(models==0&&sessions==0);

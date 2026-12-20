@@ -135,7 +135,23 @@ expansion_pin = re.search(r'HEARTH_TRANSCRIBE_CPP_REVISION "([a-f0-9]{40})"', (r
 assert speech_expansion['sourceRevision'] == expansion_pin == 'fcdf11ce393741db1bf7a84c9d3b6d74c6684866'
 assert speech_expansion['backends'] == ['cohere_asr', 'cohere_v2', 'funasr_mlt_nano', 'voxtral_realtime']
 assert speech_expansion['publicExports'] == ['hearth_cohere_backend_v1', 'hearth_cohere_v2_backend_v1', 'hearth_funasr_backend_v1', 'hearth_speech_backlog_stats_v1', 'hearth_voxtral_backend_v1']
-verify_optional_snapshot(speech_expansion, 'adapterSources', {'libhearth_transcribe_cpp.so': False, 'libhearth_transcribe_cpp_vulkan.so': True})
+verify_optional_snapshot(speech_expansion, 'adapterSources', {'libhearth_transcribe_cpp.so': False,
+    'libhearth_transcribe_cpp_vulkan.so': True, 'libhearth_transcribe_cpp_npu.so': False})
+assert speech_expansion['ggmlRevisions']['cpu'] == speech_expansion['vendoredGgmlUpstreamRevision']
+assert speech_expansion['ggmlRevisions']['npu'] == 'fe27d4cb406fb5a92b4cb9b243fdc4f4d09816ee', 'NPU runtime must use ggml 1.2.0 Hexagon'
+assert {item['acceleration'] for item in speech_expansion['artifacts']} == {'cpu', 'vulkan', 'npu'}
+assert all(item['ggmlRevision'] == speech_expansion['ggmlRevisions'][item['acceleration']] for item in speech_expansion['artifacts'])
+skeleton = speech_expansion['dspSkeleton']
+assert skeleton['file'] == 'libggml-htp-v69.so' and skeleton['abi'] == 'arm64-v8a' and skeleton['machine'] == 164
+skeleton_path = libroot / skeleton['abi'] / skeleton['file']
+assert skeleton_path.stat().st_size == skeleton['bytes']
+assert hashlib.sha256(skeleton_path.read_bytes()).hexdigest() == skeleton['sha256']
+gpu_artifacts[skeleton['file']] = (skeleton['abi'], False)
+
+def verify_dsp_skeleton(data):
+    assert len(data) >= 52 and data[:4] == b'\x7fELF' and data[4] == 1 and data[5] == 1, 'HTP skeleton must be ELF32 LE'
+    kind, machine = struct.unpack_from('<HH', data, 16)
+    assert kind == 3 and machine == 164, ('HTP skeleton must be EM_QDSP6 shared object', kind, machine)
 
 # OWSM and Audar are isolated CPU-only speech plugins, each with its own build snapshot.
 speech_modern = json.loads((root/'common-jni/src/main/assets/licenses/speech-modern-cpu/runtime-build.json').read_text())

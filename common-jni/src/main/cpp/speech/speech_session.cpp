@@ -32,10 +32,11 @@ SpeechConfig::SpeechConfig(const std::string& json) {
     if (!JsonUtils::validateObjectKeys(j, {"backend", "acceleration", "gpuCacheDirectory", "model", "frontend", "encoder", "decoder", "tokenizer", "language", "numThreads", "rightContext", "maxUtteranceMs", "silenceMs", "silenceThresholdDb"}, &error)) throw std::invalid_argument(error);
     backend = stringField(j, "backend");
     acceleration = j.find("acceleration") ? stringField(j, "acceleration") : "cpu";
-    if (acceleration != "cpu" && acceleration != "vulkan" && acceleration != "opencl")
+    if (acceleration != "cpu" && acceleration != "vulkan" && acceleration != "opencl" && acceleration != "npu")
         throw std::invalid_argument("Unsupported speech acceleration: " + acceleration);
     if (acceleration != "cpu" && backend != "transcribepsy" &&
-        !(acceleration == "vulkan" && (backend == "cohere_asr" || backend == "cohere_v2" || backend == "funasr_mlt_nano" || backend == "voxtral_realtime")))
+        !(acceleration == "vulkan" && (backend == "cohere_asr" || backend == "cohere_v2" || backend == "funasr_mlt_nano" || backend == "voxtral_realtime")) &&
+        !(acceleration == "npu" && backend == "cohere_v2"))
         throw std::invalid_argument("Unsupported speech backend acceleration");
     const char* names[] = {"model", "frontend", "encoder", "decoder", "tokenizer", "language"};
     for (size_t i = 0; i < 6; ++i) paths[i] = stringField(j, names[i]);
@@ -102,10 +103,11 @@ SpeechConfig::SpeechConfig(const std::string& json) {
 }
 
 const LoadedBackend& loadBackendEx(const std::string& id, const std::string& acceleration) {
-    if (acceleration != "cpu" && acceleration != "vulkan" && acceleration != "opencl")
+    if (acceleration != "cpu" && acceleration != "vulkan" && acceleration != "opencl" && acceleration != "npu")
         throw std::invalid_argument("Unsupported speech acceleration: " + acceleration);
     if (acceleration != "cpu" && id != "transcribepsy" &&
-        !(acceleration == "vulkan" && (id == "cohere_asr" || id == "cohere_v2" || id == "funasr_mlt_nano" || id == "voxtral_realtime")))
+        !(acceleration == "vulkan" && (id == "cohere_asr" || id == "cohere_v2" || id == "funasr_mlt_nano" || id == "voxtral_realtime")) &&
+        !(acceleration == "npu" && id == "cohere_v2"))
         throw std::invalid_argument("Unsupported speech backend acceleration");
     std::string name, revision;
     if (id == "qwen3_asr" || id == "moonshine" || id == "omnilingual_ctc" || id == "phonon") { name = "libhearth_qwen"; revision = HEARTH_QWEN_REVISION; }
