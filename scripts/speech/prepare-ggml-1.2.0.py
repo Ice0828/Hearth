@@ -4,7 +4,9 @@
 The pinned transcribe.cpp checkout stays untouched. The output tree replaces its
 vendored ggml with the ggml tarball from llama.cpp PR #34082 (Hexagon support),
 re-applies transcribe's six downstream ggml patches as one 1.2.0 compat patch,
-and adds the optional Cohere V2 profiling patch.
+and adds the optional Cohere V2 profiling patch. The HTP skeleton prefix-map
+patch is applied to the copied ggml tree so the shipped DSP binary never embeds
+the builder's absolute paths.
 """
 import argparse
 import shutil
@@ -62,6 +64,12 @@ def main():
                     ignore=shutil.ignore_patterns('.git', '.github'))
     run(['patch', '-d', str(args.dest / 'ggml'), '-p1', '--batch', '--forward',
          '-i', str(args.patches / 'ggml-1.2.0-transcribe-compat.patch')])
+    # The HTP skel is built by an ExternalProject that does not inherit the parent
+    # -ffile-prefix-map, so the DSP ELF would otherwise embed this build tree's
+    # absolute path. Apply the map inside the sub-build too. This patch is rooted
+    # at the tree that contains ggml/ (like the llama.cpp checkout), not at ggml/.
+    run(['patch', '-d', str(args.dest), '-p1', '--batch', '--forward',
+         '-i', str(args.patches / 'ggml-hexagon-htp-prefix-map.patch')])
     (args.dest / 'ggml/UPSTREAM').write_text(UPSTREAM)
     run(['patch', '-d', str(args.dest), '-p1', '--batch', '--forward',
          '-i', str(args.patches / 'transcribe-cohere-v2-profile.patch')])

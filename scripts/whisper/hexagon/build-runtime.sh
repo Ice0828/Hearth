@@ -25,6 +25,7 @@ OUT="${HEARTH_HEXAGON_OUT:-$ROOT/out}"
 LLAMA_PIN="fe27d4cb406fb5a92b4cb9b243fdc4f4d09816ee"
 PLUGIN_SRC="$REPO/common-jni/src/main/cpp/whisper/hexagon"
 PATCH_FILE="$REPO/scripts/whisper/hexagon/patches/0001-hexagon-fa-m1-hvx.patch"
+PREFIX_MAP_PATCH="$REPO/scripts/speech/patches/ggml-hexagon-htp-prefix-map.patch"
 
 [[ -d "$LLAMA_SRC/.git" ]] || {
   echo "Missing pinned llama.cpp checkout: $LLAMA_SRC" >&2
@@ -39,6 +40,14 @@ if [[ "$actual" != "$LLAMA_PIN" ]]; then
 fi
 if ! grep -q 'opt_fa_m1_hvx' "$LLAMA_SRC/ggml/src/ggml-hexagon/ggml-hexagon.cpp"; then
   git -C "$LLAMA_SRC" apply "$PATCH_FILE"
+fi
+# The htp-v69 skel is an ExternalProject sub-build with its own cache, so the
+# parent -ffile-prefix-map never reaches it and the DSP ELF would embed this
+# checkout's absolute path in .rodata. The map targets are relative, which keeps
+# the skel byte-identical to the one the expansion NPU recipe produces.
+if ! grep -q 'ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}=ggml/src/ggml-hexagon' \
+    "$LLAMA_SRC/ggml/src/ggml-hexagon/CMakeLists.txt"; then
+  git -C "$LLAMA_SRC" apply "$PREFIX_MAP_PATCH"
 fi
 mkdir -p "$LLAMA_SRC/examples/hearth-whisper-hexagon"
 cp -a "$PLUGIN_SRC/whisper_hexagon_plugin.cpp" "$PLUGIN_SRC/CMakeLists.txt" "$PLUGIN_SRC/exports.map" \
