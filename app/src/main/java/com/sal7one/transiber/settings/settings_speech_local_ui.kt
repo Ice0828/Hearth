@@ -44,6 +44,8 @@ internal fun SettingsSpeechLocalUi(config: CaptionOverlayConfig,
     SpeechArtifactBrowser(config, onManage = { engine ->
         engine?.takeUnless { it == CaptionEngineChoice.CLOUD }?.let { browsing = it }
         managing = true
+    }, onAccelerationApplied = { engine ->
+        update { if (it.effectiveEngine == engine) it.copy(speechSelectionRevision = it.speechSelectionRevision + 1) else it }
     })
     if (!managing) return
     ModalBottomSheet(onDismissRequest = { managing = false }) {

@@ -24,7 +24,11 @@ import java.util.Locale
 
 /** One card per checkpoint. Precision and provenance do not compete with the model choice. */
 @Composable
-internal fun SpeechArtifactBrowser(config: CaptionOverlayConfig, onManage: (CaptionEngineChoice?) -> Unit = {}) {
+internal fun SpeechArtifactBrowser(
+    config: CaptionOverlayConfig,
+    onManage: (CaptionEngineChoice?) -> Unit = {},
+    onAccelerationApplied: (CaptionEngineChoice) -> Unit = {},
+) {
     val uiText = rememberUiText()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -157,6 +161,10 @@ internal fun SpeechArtifactBrowser(config: CaptionOverlayConfig, onManage: (Capt
                         SpeechDecodeMode.UTTERANCE_FINALS -> UiR.string.model_speech_utterance_finals
                     }), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     ModelInferencePaths(speechInferencePaths(item), SpeechAccelerationStore.defaultFor(item.engine))
+                    if (SpeechAccelerationStore.choices(item.engine).size > 1) {
+                        Text(uiText(UiR.string.speech_acceleration_title), style = MaterialTheme.typography.labelLarge)
+                        SpeechAccelerationChips(item.engine, onApplied = { onAccelerationApplied(item.engine) })
+                    }
                     if (!compatibleAbi) Text(uiText(UiR.string.speech_expansion_arm64), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                     if (!installed) Text(uiText(if (item.installedBytes == null) UiR.string.model_browser_disk_estimate else UiR.string.model_browser_disk,
                         budget.sameVolumeRequired.toMiBString(uiText.locale)), style = MaterialTheme.typography.bodySmall,
