@@ -213,8 +213,11 @@ internal fun SpeechArtifactBrowser(
                                 when {
                                     registered != null -> {
                                         withContext(Dispatchers.IO) { checkNotNull(registry.getProvider(registered.id)).getModelPath() }
-                                        CaptionConfigStore.update(context) { it.copy(engine = item.engine, modelId = registered.id,
-                                            streamLanguage = if (item.kind == SpeechArtifactKind.VOSK) item.languages.single() else "auto") }
+                                        CaptionConfigStore.update(context) {
+                                            if (item.kind == SpeechArtifactKind.VOSK)
+                                                it.copy(engine = item.engine, modelId = registered.id, streamLanguage = item.languages.single())
+                                            else it.activateWhisperModel(registered.id, item.languages)
+                                        }
                                     }
                                     local != null -> {
                                         withContext(Dispatchers.IO) { com.sal7one.common_jni.speech.SpeechModelPackage.verify(local.root) }

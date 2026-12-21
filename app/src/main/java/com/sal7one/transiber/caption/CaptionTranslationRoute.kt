@@ -47,11 +47,10 @@ internal fun integratedCaptionProvider(engine: CaptionEngineChoice, mode: SttMod
  */
 internal fun CaptionOverlayConfig.selectCaptionEngine(next: CaptionEngineChoice, mode: SttMode): CaptionOverlayConfig {
     val integrated = integratedCaptionProvider(next, mode) != null
-    return copy(engine = next, modelId = if (engine == next) modelId else "",
+    val provisional = copy(engine = next, modelId = if (engine == next) modelId else "",
         speechSelectionRevision = speechSelectionRevision + 1,
-        streamLanguage = requiredSpokenLanguage(next)
-            ?: if (integrated || next.speechBackend != null) "auto" else streamLanguage,
         textTranslationProviderId = if (integrated) "" else textTranslationProviderId,
         localTranslationEnabled = if (integrated) false else localTranslationEnabled)
-        .withCaptionMode(this.mode)
+    val source = carrySpokenLanguageToEngine(next, mode, provisional)
+    return provisional.copy(streamLanguage = source).withCaptionMode(this.mode)
 }

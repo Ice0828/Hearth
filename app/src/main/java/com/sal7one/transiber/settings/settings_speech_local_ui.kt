@@ -81,7 +81,8 @@ internal fun SettingsSpeechLocalUi(config: CaptionOverlayConfig,
         val select: ((CaptionOverlayConfig) -> CaptionOverlayConfig) -> Unit = { transform ->
             val next = transform(shown)
             browsing = next.engine
-            update { it.copy(engine = next.engine, modelId = next.modelId, mode = next.mode, streamLanguage = next.streamLanguage) }
+            update { it.copy(engine = next.engine, modelId = next.modelId, mode = next.mode,
+                streamLanguage = next.streamLanguage, rememberedSpokenLanguage = next.rememberedSpokenLanguage) }
         }
         if (browsing.speechBackend != null) LocalSpeechSetup(shown, select, includeTranslation = false,
             showDownloadSources = false,

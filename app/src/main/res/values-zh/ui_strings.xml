@@ -166,6 +166,8 @@
     <string name="ui_connect_your_cloud_provider_to_start_14c5d" formatted="false">"连接云端服务商以开始。"</string>
     <string name="ui_choose_a_speech_model_to_start_53e5a" formatted="false">"选择语音模型以开始。"</string>
     <string name="ui_set_up_translation_1d214" formatted="false">"设置翻译"</string>
+    <string name="caption_choose_spoken_language" formatted="false">"选择口语语言"</string>
+    <string name="caption_spoken_language_required" formatted="false">"请选择口语语言，以便开始翻译。"</string>
     <string name="ui_show_captions_78946" formatted="false">"显示字幕"</string>
     <string name="ui_connect_cloud_663c4" formatted="false">"连接云端"</string>
     <string name="ui_choose_a_model_fefb3" formatted="false">"选择模型"</string>

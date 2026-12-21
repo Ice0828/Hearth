@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.sal7one.common_jni.speech.SpeechLanguage
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
@@ -166,6 +167,8 @@ data class CaptionOverlayConfig(
     val target: TranslationTarget = TranslationTarget.ENGLISH,
     // Spoken-language preference; runtime capabilities decide whether it can be sent as a hint.
     val streamLanguage: String = "auto",
+    // Last explicitly chosen spoken language (never Auto/model); restored after model or engine switches.
+    val rememberedSpokenLanguage: String = "",
     val display: CaptionDisplay = CaptionDisplay.BOTH,
     // Translation-only can temporarily show source CC until target text arrives.
     val showOriginalWhileTranslating: Boolean = false,
@@ -339,6 +342,8 @@ object CaptionConfigStore {
             prefs[active] ?: legacy?.let { prefs[it] } ?: default
         val portrait = orientation == OverlayOrientation.PORTRAIT
         val defaults = OverlayGeometryDefaults.defaultsFor(orientation)
+        val storedStreamLanguage = prefs[StreamLanguage] ?: "auto"
+        val rememberedRaw = prefs[RememberedSpokenLanguage] ?: storedStreamLanguage
         return CaptionOverlayConfig(
             mode = prefs[Mode]?.let { enumOrDefault(it, CaptionMode.CAPTIONS) } ?: CaptionMode.CAPTIONS,
             source = prefs[Source]?.let { enumOrDefault(it, CaptionSource.PLAYBACK_CAPTURE) }
@@ -352,7 +357,8 @@ object CaptionConfigStore {
             localTranslationModelId = prefs[LocalTranslationModelId] ?: "",
             target = prefs[Target]?.let(TranslationTarget::fromStored)
                 ?: TranslationTarget.ENGLISH,
-            streamLanguage = prefs[StreamLanguage] ?: "auto",
+            streamLanguage = storedStreamLanguage,
+            rememberedSpokenLanguage = if (isRememberedSpokenLanguage(rememberedRaw)) SpeechLanguage.normalize(rememberedRaw) else "",
             display = prefs[Display]?.let { enumOrDefault(it, CaptionDisplay.BOTH) } ?: CaptionDisplay.BOTH,
             showOriginalWhileTranslating = prefs[ShowOriginalWhileTranslating] ?: false,
             tvSubtitleMode = prefs[TvSubtitleMode] ?: true,
@@ -406,6 +412,8 @@ object CaptionConfigStore {
         prefs[LocalTranslationModelId] = config.localTranslationModelId
         prefs[Target] = config.target.name
         prefs[StreamLanguage] = config.requiredSpokenLanguage() ?: config.streamLanguage
+        prefs[RememberedSpokenLanguage] = config.rememberedSpokenLanguage
+            .takeIf(::isRememberedSpokenLanguage)?.let(SpeechLanguage::normalize).orEmpty()
         prefs[Display] = config.display.name
         prefs[ShowOriginalWhileTranslating] = config.showOriginalWhileTranslating
         prefs[if (portrait) AnchorPortrait else AnchorLandscape] = config.anchor.name
@@ -451,6 +459,7 @@ object CaptionConfigStore {
     private val SpeechSelectionRevision = longPreferencesKey("speech_selection_revision")
     private val Target = stringPreferencesKey("translation_target")
     private val StreamLanguage = stringPreferencesKey("stream_language")
+    private val RememberedSpokenLanguage = stringPreferencesKey("remembered_spoken_language")
     private val Display = stringPreferencesKey("caption_display")
     private val ShowOriginalWhileTranslating = booleanPreferencesKey("show_original_while_translating_v1")
     private val Anchor = stringPreferencesKey("anchor")
