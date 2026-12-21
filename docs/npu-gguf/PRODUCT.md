@@ -614,6 +614,15 @@ Vulkan 4.68–4.83 s；turbo NPU 4.78–5.20 s / Vulkan 4.27–4.57 s。
 7. **性能数据口径**：设备 elapsed 为单次 `transcribeBatch`（含 mel/图执行/CPU
    投影，不含模型加载）；不同日/温度/后台会有波动；host CPU whisper.cpp 仅作
    数值参考，不作为性能基线。
+8. **Whisper Hexagon NPU 与 Cohere NPU 进程内互斥**：二者各自为整个 app 进程持有
+   HTP0 会话及 8 MB VTCM 分配（Whisper 侧为 `libhearth_whisper_hexagon.so` +
+   `libggml-hexagon.so`，Cohere 侧为 `libhearth_transcribe_cpp_npu.so`），同一进程
+   内只有先初始化的一方能用；Redmi K60 (v69) 上第二个会话会报 `HTP0 failed to start
+   session: 0x80000402`（AEE_ENOMEMORY）。app 现于进程内跟踪归属：Whisper 显式选
+   `NPU` 或 Cohere 显式选 `NPU` 而另一方已占用时直接给出可操作错误；Whisper `AUTO`
+   冲突时改用 Vulkan 并在字幕下显示可见提示；Cohere `NPU` 原生透明回退 CPU 时标签
+   改显 `CPU` 并提示原因；Whisper `AUTO` 实际落到 Vulkan/CPU 时也会提示。切换 NPU
+   系列需完全关闭并重新打开 Hearth，仅停止/重开字幕会话或重选引擎无效。
 
 ## 9. 相关文件
 
