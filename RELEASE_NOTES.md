@@ -118,11 +118,16 @@ gone, so it cannot be updated in place:
   session-release patches). The Cohere NPU adapter links the same staged
   `libggml*.so` files and the same `libggml-htp-v69.so` DSP skeleton instead of
   compiling its own copy, so the process has a single Hexagon registry and a
-  single HTP0 session. Both plugins release the HTP session and its 8 MB VTCM
-  when the last HTP backend is freed, and a later backend re-creates it lazily.
-  The app-level `NpuHtpGuard` stays as a safety net with actionable errors, and
-  a Whisper NPU start-up failure (for example `HTP0 failed to start session`)
-  is now reported in plain words instead of a raw error code.
+  single HTP0 session. The shared HTP0 session stays open for the life of the
+  Hearth process and is reused by every later Whisper or Cohere engine load;
+  its 8 MB VTCM stays claimed while Hearth runs. Reloading or switching
+  languages no longer fails with `ggml-hex: failed to open session` /
+  `apps_dev_init ... File exists`, and `NpuHtpGuard` ownership now clears on
+  every engine release (stop, pause, shutdown, cancelled load), so switching
+  Whisper NPU ↔ Cohere NPU sequentially works. The app-level `NpuHtpGuard`
+  stays as a safety net with actionable errors for overlapping loads, and a
+  Whisper NPU start-up failure (for example `HTP0 failed to start session`) is
+  reported in plain words instead of a raw error code.
 - CPU and Vulkan speech runtimes are unchanged by the unification.
 
 ## UI
