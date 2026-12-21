@@ -6,6 +6,7 @@ import com.sal7one.transiber.i18n.*
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
@@ -42,9 +43,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
@@ -157,7 +160,15 @@ private fun CaptionStartScreen(requestedSource: CaptionSource?, onDone: () -> Un
     var overlayGranted by remember {
         mutableStateOf(Settings.canDrawOverlays(context))
     }
-    var source by remember { mutableStateOf(requestedSource ?: CaptionSource.PLAYBACK_CAPTURE) }
+    // Start from the last chosen audio source; a tile/overlay request wins.
+    val storedConfig by remember(context) { CaptionConfigStore.config(context) }
+        .collectAsState(initial = null)
+    var sourceTouched by rememberSaveable { mutableStateOf(false) }
+    var source by rememberSaveable { mutableStateOf(requestedSource ?: CaptionSource.PLAYBACK_CAPTURE) }
+    androidx.compose.runtime.LaunchedEffect(storedConfig?.source, requestedSource) {
+        val stored = storedConfig?.source ?: return@LaunchedEffect
+        if (requestedSource == null && !sourceTouched) source = stored
+    }
     var micPermissionDenied by remember { mutableStateOf(false) }
     var notificationsDenied by remember { mutableStateOf(false) }
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
@@ -176,7 +187,15 @@ private fun CaptionStartScreen(requestedSource: CaptionSource?, onDone: () -> Un
     val launchCapture: () -> Unit = {
         if (source == CaptionSource.PLAYBACK_CAPTURE) {
             val manager = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-            projectionLauncher.launch(manager.createScreenCaptureIntent())
+            // The system's Single app / Entire screen choice cannot be remembered
+            // between sessions. Whole-display capture is what device-audio
+            // playback needs (audio from every app), so opt out on API 34+ the
+            // same way reading already does.
+            projectionLauncher.launch(
+                if (Build.VERSION.SDK_INT >= 34)
+                    manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+                else manager.createScreenCaptureIntent()
+            )
         } else {
             startAfterCleanup(CaptionSource.MIC, null)
         }
@@ -247,7 +266,11 @@ private fun CaptionStartScreen(requestedSource: CaptionSource?, onDone: () -> Un
         } else {
             if (requestedSource == null) SourceCard(
                 selected = source,
-                onSelect = { source = it },
+                onSelect = { chosen ->
+                    source = chosen
+                    sourceTouched = true
+                    scope.launch { CaptionConfigStore.update(context) { it.copy(source = chosen) } }
+                },
             )
 
             when (source) {

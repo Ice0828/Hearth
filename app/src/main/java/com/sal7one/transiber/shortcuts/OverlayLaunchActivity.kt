@@ -148,7 +148,10 @@ class OverlayLaunchActivity : AppCompatActivity() {
             if (shortcut == OverlayShortcut.CAPTIONS && source == CaptionSource.MIC) { startChecked(null); return }
             phase = "projection"
             val manager = getSystemService(MediaProjectionManager::class.java)
-            val request = if (shortcut == OverlayShortcut.READING && Build.VERSION.SDK_INT >= 34)
+            // Single app / Entire screen cannot be remembered across sessions;
+            // captions need audio from every app, so both overlays ask for the
+            // default display on API 34+.
+            val request = if (Build.VERSION.SDK_INT >= 34)
                 manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay()) else manager.createScreenCaptureIntent()
             projection.launch(request)
         } catch (e: Exception) { failure("Screen sharing", e.message ?: e.toString(), defaultFix) }
