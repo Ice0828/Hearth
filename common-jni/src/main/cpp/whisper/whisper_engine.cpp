@@ -320,22 +320,49 @@ namespace stt {
         // VAD pause-commit streaming (enableVad + STREAMING).
         //
         // Instead of promoting fixed hard-cut windows, 20 ms energy frames
-        // segment speech into utterances. A natural pause (>= 400 ms below
-        // silenceThresholdDb) closes the current utterance with a 200 ms
-        // pre-roll and 200 ms trailing context; the worker decodes the complete
-        // utterance once and appends its clamped, offset segments to the
-        // session timeline. Continuous speech without a pause is kept as one
-        // conservative longer window (full-context decode past 30 s) up to the
-        // bounded pending queue, which fails visibly instead of truncating.
+        // segment speech into utterances. A natural pause (>= vadPauseMs below
+        // the effective adaptive threshold) closes the current utterance with a
+        // 200 ms pre-roll and 200 ms trailing context; the worker decodes the
+        // complete utterance once and appends its clamped, offset segments to
+        // the session timeline. Continuous speech without a pause is forced
+        // closed at maxWindowMs (EngineConfig::maxSegmentLengthMs, clamped to
+        // [1000, 15000] ms) so a single utterance can never grow to the 60 s
+        // pending-queue failure guard. The guard remains as a true decoder-stall
+        // failure path. Pause still wins whenever it arrives before the window.
         // ---------------------------------------------------------------------
         static constexpr int kVadFrameSamples = 320; // 20 ms at 16 kHz
-        static constexpr int kVadPauseMs = 400;
         static constexpr int kVadPreRollMs = 200;
         static constexpr int kVadPostContextMs = 200;
         static constexpr size_t kMaxFinalNotices = 64;
-        int vadPauseSamples = WHISPER_RATE * kVadPauseMs / 1000;
+        // Pause-commit forced window clamp and defaults. EngineConfig carries
+        // the serialized values; these bounds keep direct/native callers sane.
+        static constexpr int kMinMaxWindowMs = 1000;
+        static constexpr int kMaxMaxWindowMs = 15000;
+        static constexpr int kDefaultMaxWindowMs = 8000;
+        static constexpr int kMinVadPauseMs = 100;
+        static constexpr int kMaxVadPauseMs = 10000;
+        static constexpr int kDefaultVadPauseMs = 400;
+        // Adaptive noise floor: effective threshold = max(config threshold,
+        // floor + margin), clamped to [-50, -25] dB. The first 500 ms warm up
+        // the floor so the very first pause is not missed; afterwards the floor
+        // follows quiet frames (and borderline sub-threshold-ceiling active
+        // frames slowly) so loud background music cannot hide pauses.
+        static constexpr float kNoiseFloorMarginDb = 6.0f;
+        static constexpr float kMinEffectiveThresholdDb = -50.0f;
+        static constexpr float kMaxEffectiveThresholdDb = -25.0f;
+        static constexpr int kFloorWarmupFrames = 25; // 500 ms
+        static constexpr float kFloorWarmupIgnoreDb = -70.0f;
+        int vadPauseMs = kDefaultVadPauseMs;
+        int vadPauseSamples = WHISPER_RATE * kDefaultVadPauseMs / 1000;
+        int maxWindowMs = kDefaultMaxWindowMs;
+        int maxWindowSamples = WHISPER_RATE * kDefaultMaxWindowMs / 1000;
         int vadPreRollSamples = WHISPER_RATE * kVadPreRollMs / 1000;
         int vadPostContextSamples = WHISPER_RATE * kVadPostContextMs / 1000;
+        float noiseFloorDb = -45.0f;
+        float floorWarmupPowerSum = 0.0f;
+        int floorWarmupPowerCount = 0;
+        int floorWarmupFramesSeen = 0;
+        float lastLoggedThresholdDb = -45.0f;
         bool pauseCommitMode = false;
         struct UtteranceWindow {
             int64_t startSamples = 0;
@@ -349,6 +376,20 @@ namespace stt {
         size_t vadFrameFill = 0;
         int64_t vadProcessedSamples = 0;
         int64_t silenceRunSamples = 0;
+
+        float effectivePauseThresholdDb() const {
+            const float combined =
+                std::max(config.silenceThresholdDb, noiseFloorDb + kNoiseFloorMarginDb);
+            return std::clamp(combined, kMinEffectiveThresholdDb, kMaxEffectiveThresholdDb);
+        }
+
+        void resetNoiseFloor() {
+            noiseFloorDb = config.silenceThresholdDb;
+            floorWarmupPowerSum = 0.0f;
+            floorWarmupPowerCount = 0;
+            floorWarmupFramesSeen = 0;
+            lastLoggedThresholdDb = effectivePauseThresholdDb();
+        }
 
         // Chunk parameters (configurable, clamped to whisper-sane minimums)
         int chunkSamples = WHISPER_RATE * 30;  // 30 seconds default
@@ -571,6 +612,7 @@ namespace stt {
             vadProcessedSamples = 0;
             silenceRunSamples = 0;
             pauseCommitMode = false;
+            resetNoiseFloor();
             inferenceBuffer.clear();
             detectedLang.clear();
             initialized = false;
@@ -700,17 +742,15 @@ namespace stt {
             promoteSamples = chunkSamples;
             partialMaxSamples = std::min(chunkSamples + 2 * WHISPER_RATE, WHISPER_RATE * 12);
             partialMinSamples = WHISPER_RATE;
-            if (pauseCommitMode) {
-                AudioGateConfig gate;
-                gate.rmsThresholdDb = config.silenceThresholdDb;
-                gate.zeroCrossingMax = 1.0f;
-                gate.minActiveSamples = kVadFrameSamples;
-                gate.minSilenceSamples = kVadFrameSamples;
-                gate.smoothingAlpha = 1.0f;
-                gate.attackAlpha = 1.0f;
-                gate.sampleRate = WHISPER_RATE;
-                audioGate.setConfig(gate);
-            }
+            const int requestedMaxWindowMs =
+                config.maxSegmentLengthMs > 0 ? config.maxSegmentLengthMs : kDefaultMaxWindowMs;
+            maxWindowMs = std::clamp(requestedMaxWindowMs, kMinMaxWindowMs, kMaxMaxWindowMs);
+            maxWindowSamples = (maxWindowMs * WHISPER_RATE) / 1000;
+            const int requestedPauseMs =
+                config.vadPauseMs > 0 ? config.vadPauseMs : kDefaultVadPauseMs;
+            vadPauseMs = std::clamp(requestedPauseMs, kMinVadPauseMs, kMaxVadPauseMs);
+            vadPauseSamples = (vadPauseMs * WHISPER_RATE) / 1000;
+            if (pauseCommitMode) resetNoiseFloor();
             LOG_I(TAG_WHISPER,
                   "Streaming geometry: promote=%dms overlap=%dms partialMax=%dms mode=%s",
                   effectiveChunkMs, effectiveOverlapMs,
@@ -718,9 +758,10 @@ namespace stt {
                   pauseCommitMode ? "pause-commit" : "fixed-window");
             if (pauseCommitMode) {
                 LOG_I(TAG_WHISPER,
-                      "Streaming VAD: threshold=%.1fdB pauseMs=%d preRollMs=%d postContextMs=%d maxPendingMs=%lld",
-                      config.silenceThresholdDb, kVadPauseMs, kVadPreRollMs,
-                      kVadPostContextMs,
+                      "Streaming VAD: threshold=%.1fdB effective=%.1fdB floor=%.1fdB margin=%.1fdB pauseMs=%d preRollMs=%d postContextMs=%d maxWindowMs=%d maxPendingMs=%lld",
+                      config.silenceThresholdDb, effectivePauseThresholdDb(), noiseFloorDb,
+                      kNoiseFloorMarginDb, vadPauseMs, kVadPreRollMs, kVadPostContextMs,
+                      maxWindowMs,
                       static_cast<long long>(
                           kMaxPendingSamples * 1000 / WHISPER_RATE));
             }
@@ -787,8 +828,52 @@ namespace stt {
                 const int64_t frameEnd = frameStart + kVadFrameSamples;
                 vadProcessedSamples = frameEnd;
                 vadFrameFill = 0;
-                const bool speech = audioGate.analyzeFloat(
-                    vadFrame.data(), static_cast<size_t>(kVadFrameSamples)).isActive;
+
+                float sumSquares = 0.0f;
+                for (int i = 0; i < kVadFrameSamples; ++i) {
+                    const float x = vadFrame[i];
+                    sumSquares += x * x;
+                }
+                const float rms =
+                    std::sqrt(sumSquares / static_cast<float>(kVadFrameSamples));
+                const float frameDb = rms > 0.0f ? 20.0f * std::log10(rms) : -100.0f;
+
+                const bool warmingUp = floorWarmupFramesSeen < kFloorWarmupFrames;
+                if (warmingUp) {
+                    if (frameDb > kFloorWarmupIgnoreDb) {
+                        floorWarmupPowerSum += rms * rms;
+                        ++floorWarmupPowerCount;
+                        if (floorWarmupPowerSum > 0.0f) {
+                            noiseFloorDb =
+                                10.0f * std::log10(floorWarmupPowerSum /
+                                                   static_cast<float>(floorWarmupPowerCount));
+                        }
+                    }
+                    ++floorWarmupFramesSeen;
+                }
+                const float effective = effectivePauseThresholdDb();
+                const bool speech = frameDb >= effective;
+                if (!warmingUp) {
+                    if (!speech) {
+                        const float alpha = frameDb < noiseFloorDb ? 0.25f : 0.10f;
+                        noiseFloorDb += alpha * (frameDb - noiseFloorDb);
+                    } else if (frameDb <= kMaxEffectiveThresholdDb) {
+                        // Borderline active energy below the absolute ceiling:
+                        // let sustained background noise lift the floor slowly
+                        // without letting normal speech pull it upward.
+                        noiseFloorDb += 0.05f * (frameDb - noiseFloorDb);
+                    }
+                    noiseFloorDb = std::clamp(noiseFloorDb, -90.0f, -10.0f);
+                }
+                const float updatedEffective = effectivePauseThresholdDb();
+                if (std::fabs(updatedEffective - lastLoggedThresholdDb) >= 1.0f) {
+                    lastLoggedThresholdDb = updatedEffective;
+                    LOG_I(TAG_WHISPER,
+                          "Streaming VAD adaptive threshold: floor=%.1fdB threshold=%.1fdB config=%.1fdB frame=%.1fdB",
+                          noiseFloorDb, updatedEffective,
+                          config.silenceThresholdDb, frameDb);
+                }
+
                 if (speech) {
                     silenceRunSamples = 0;
                     if (!utteranceOpen) {
@@ -800,6 +885,16 @@ namespace stt {
                     }
                     voicedSamples = frameEnd;
                     lastVoiceAt = now;
+                    if (utteranceOpen &&
+                        frameEnd - openStartSamples >= maxWindowSamples) {
+                        readyUtterances.push_back({openStartSamples, frameEnd, now});
+                        LOG_I(TAG_WHISPER,
+                              "Streaming max window reached: start=%lldms end=%lldms queued=%zu maxWindowMs=%d",
+                              static_cast<long long>(openStartSamples * 1000 / WHISPER_RATE),
+                              static_cast<long long>(frameEnd * 1000 / WHISPER_RATE),
+                              readyUtterances.size(), maxWindowMs);
+                        utteranceOpen = false;
+                    }
                 } else {
                     silenceRunSamples += kVadFrameSamples;
                     if (utteranceOpen && silenceRunSamples >= vadPauseSamples) {
@@ -823,6 +918,17 @@ namespace stt {
                                   static_cast<long long>(silenceMs),
                                   readyUtterances.size());
                         }
+                        utteranceOpen = false;
+                    } else if (utteranceOpen &&
+                               frameEnd - openStartSamples >= maxWindowSamples) {
+                        // Pause did not arrive before the forced window bound:
+                        // close at the current frame end, never waiting for silence.
+                        readyUtterances.push_back({openStartSamples, frameEnd, now});
+                        LOG_I(TAG_WHISPER,
+                              "Streaming max window reached: start=%lldms end=%lldms queued=%zu maxWindowMs=%d",
+                              static_cast<long long>(openStartSamples * 1000 / WHISPER_RATE),
+                              static_cast<long long>(frameEnd * 1000 / WHISPER_RATE),
+                              readyUtterances.size(), maxWindowMs);
                         utteranceOpen = false;
                     }
                 }
@@ -884,7 +990,12 @@ namespace stt {
                 std::lock_guard<std::mutex> lock(streamMutex);
                 if (!getInferenceFailure().empty()) return false;
                 // Retain any audio a queued/open later window still needs.
-                int64_t keepFrom = window.endSamples;
+                // Always keep one pre-roll (plus one VAD frame) after the
+                // decoded window so a forced max-window split can give the next
+                // utterance its usual 200 ms pre-roll even if the next speech
+                // frame has not arrived yet when this decode finishes.
+                int64_t keepFrom = window.endSamples -
+                    (static_cast<int64_t>(vadPreRollSamples) + kVadFrameSamples);
                 if (!readyUtterances.empty()) {
                     keepFrom = std::min(keepFrom, readyUtterances.front().startSamples);
                 }
@@ -2068,6 +2179,7 @@ namespace stt {
                 impl_->vadFrameFill = 0;
                 impl_->vadProcessedSamples = impl_->totalSamples;
                 impl_->silenceRunSamples = 0;
+                impl_->resetNoiseFloor();
                 impl_->voicedSamples = impl_->streamedBaseSamples;
                 impl_->promotedThroughSamples = std::max(
                     impl_->promotedThroughSamples, impl_->streamedBaseSamples);

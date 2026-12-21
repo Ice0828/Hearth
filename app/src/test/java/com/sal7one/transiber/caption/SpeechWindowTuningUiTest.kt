@@ -48,12 +48,15 @@ class SpeechWindowTuningUiTest {
     private val enabled = mutableStateOf(true)
     private val applied = AtomicInteger()
     private var previous: SpeechTuning? = null
+    private var previousWhisper: SpeechTuning? = null
 
     @Before fun prepare() {
         runBlocking {
             UserPreferences.initialize(context)
             previous = SpeechTuningStore.tuning(context, profile.id).first()
             SpeechTuningStore.clear(context, profile.id)
+            previousWhisper = SpeechTuningStore.tuning(context, SpeechTuning.WHISPER_PROFILE_ID).first()
+            SpeechTuningStore.clear(context, SpeechTuning.WHISPER_PROFILE_ID)
         }
     }
 
@@ -61,10 +64,30 @@ class SpeechWindowTuningUiTest {
         runBlocking {
             previous?.let { SpeechTuningStore.save(context, profile.id, it) }
                 ?: SpeechTuningStore.clear(context, profile.id)
+            previousWhisper?.let { SpeechTuningStore.save(context, SpeechTuning.WHISPER_PROFILE_ID, it) }
+                ?: SpeechTuningStore.clear(context, SpeechTuning.WHISPER_PROFILE_ID)
         }
     }
 
     private fun tag(tuning: SpeechTuning) = "speech-timing-${profile.id}-preset-${tuning.maxUtteranceMs}"
+    private fun whisperTag(tuning: SpeechTuning) = "speech-timing-whisper-preset-${tuning.maxUtteranceMs}"
+    private fun showWhisper(settings: SpeechTuningSettings? = null) {
+        compose.setContent {
+            MaterialTheme {
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                    if (visible.value) SpeechWindowTuningSection(
+                        SpeechTuning.WHISPER_PROFILE_ID, "Whisper",
+                        { applied.incrementAndGet() }, enabled.value, settings)
+                }
+            }
+        }
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithTag("speech-timing-whisper").fetchSemanticsNodes().isNotEmpty() &&
+                compose.onAllNodesWithTag(whisperTag(SpeechTuning.WHISPER_STANDARD)).fetchSemanticsNodes().any {
+                    !it.config.contains(androidx.compose.ui.semantics.SemanticsProperties.Disabled)
+                }
+        }
+    }
     private fun show(settings: SpeechTuningSettings? = null) {
         compose.setContent {
             MaterialTheme {
@@ -113,6 +136,30 @@ class SpeechWindowTuningUiTest {
         compose.onNodeWithTag(tag(SpeechTuning.STANDARD)).performClick()
         compose.waitUntil(10_000) { applied.get() == 3 }
         assertNull(runBlocking { SpeechTuningStore.tuning(context, profile.id).first() })
+    }
+
+    @Test fun whisperSectionShowsEightSecondDefaultAndSavesUnderTheWhisperKey() {
+        val otherBefore = runBlocking { SpeechTuningStore.current(context, profile.id) }
+        showWhisper()
+        compose.onNodeWithTag(whisperTag(SpeechTuning.WHISPER_STANDARD)).assertIsSelected()
+        compose.onNodeWithTag(whisperTag(SpeechTuning.RESPONSIVE)).performClick()
+        compose.waitUntil(10_000) { applied.get() == 1 }
+        compose.onNodeWithTag(whisperTag(SpeechTuning.RESPONSIVE)).assertIsSelected()
+        assertEquals(SpeechTuning.RESPONSIVE,
+            runBlocking { SpeechTuningStore.current(context, SpeechTuning.WHISPER_PROFILE_ID) })
+        assertEquals(SpeechTuning.RESPONSIVE,
+            runBlocking { SpeechTuningStore.tuning(context, SpeechTuning.WHISPER_PROFILE_ID).first() })
+        assertEquals(otherBefore, runBlocking { SpeechTuningStore.current(context, profile.id) })
+
+        compose.onNodeWithTag(whisperTag(SpeechTuning.EAGER)).performClick()
+        compose.waitUntil(10_000) { applied.get() == 2 }
+        assertEquals(SpeechTuning.EAGER,
+            runBlocking { SpeechTuningStore.current(context, SpeechTuning.WHISPER_PROFILE_ID) })
+        compose.onNodeWithTag(whisperTag(SpeechTuning.WHISPER_STANDARD)).performClick()
+        compose.waitUntil(10_000) { applied.get() == 3 }
+        assertNull(runBlocking { SpeechTuningStore.tuning(context, SpeechTuning.WHISPER_PROFILE_ID).first() })
+        assertEquals(SpeechTuning.WHISPER_STANDARD,
+            runBlocking { SpeechTuningStore.current(context, SpeechTuning.WHISPER_PROFILE_ID) })
     }
 
     @Test fun disabledControlsCannotChangeTheSavedPreset() {

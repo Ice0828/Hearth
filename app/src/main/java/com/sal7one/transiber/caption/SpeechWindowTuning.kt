@@ -46,16 +46,37 @@ internal interface SpeechTuningSettings {
 private class StoredSpeechTuningSettings(private val context: Context) : SpeechTuningSettings {
     override fun observe(profileId: String) = SpeechTuningStore.tuning(context, profileId)
     override suspend fun save(profileId: String, tuning: SpeechTuning?) {
-        if (tuning == null || tuning.isStandard) SpeechTuningStore.clear(context, profileId)
-        else SpeechTuningStore.save(context, profileId, tuning)
+        if (tuning == null || tuning.matches(SpeechTuning.defaultFor(profileId))) {
+            SpeechTuningStore.clear(context, profileId)
+        } else {
+            SpeechTuningStore.save(context, profileId, tuning)
+        }
     }
+}
+
+/** Existing call sites keep passing a SpeechProfile; Whisper uses the id/label overload. */
+@Composable
+internal fun SpeechWindowTuningSection(
+    profile: SpeechProfile,
+    onApplied: () -> Unit,
+    enabled: Boolean = true,
+    settings: SpeechTuningSettings? = null,
+) {
+    SpeechWindowTuningSection(
+        profileId = profile.id,
+        profileLabel = profile.label,
+        onApplied = onApplied,
+        enabled = enabled,
+        settings = settings,
+    )
 }
 
 /** Explicit timing choices for windowed recognition; selecting one never changes the model or language. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SpeechWindowTuningSection(
-    profile: SpeechProfile,
+    profileId: String,
+    profileLabel: String,
     onApplied: () -> Unit,
     enabled: Boolean = true,
     settings: SpeechTuningSettings? = null,
@@ -66,25 +87,37 @@ internal fun SpeechWindowTuningSection(
     val defaultSettings = remember(context) { StoredSpeechTuningSettings(context) }
     val store = settings ?: defaultSettings
     val advanced = rememberSetupMode() == SetupMode.ADVANCED
-    var stored by remember(profile.id, store) { mutableStateOf<SpeechTuning?>(null) }
-    var ready by remember(profile.id, store) { mutableStateOf(false) }
-    var saving by remember(profile.id, store) { mutableStateOf(false) }
-    var error by remember(profile.id, store) { mutableStateOf<String?>(null) }
-    var saveJob by remember(profile.id, store) { mutableStateOf<Job?>(null) }
-    DisposableEffect(profile.id, store) { onDispose { saveJob?.cancel() } }
-    LaunchedEffect(profile.id, store) {
+    val default = SpeechTuning.defaultFor(profileId)
+    val presets = SpeechTuning.presetsFor(profileId)
+    val presetOptions = presets.map { preset ->
+        val label = when {
+            profileId == SpeechTuning.WHISPER_PROFILE_ID &&
+                preset.matches(SpeechTuning.WHISPER_STANDARD) -> UiR.string.ui_tuning_whisper_standard_8s_e4c2a
+            preset.matches(SpeechTuning.STANDARD) -> UiR.string.ui_tuning_standard_2c94d
+            preset.matches(SpeechTuning.RESPONSIVE) -> UiR.string.ui_tuning_responsive_7b36e
+            else -> UiR.string.ui_tuning_eager_9f58c
+        }
+        preset to label
+    }
+    var stored by remember(profileId, store) { mutableStateOf<SpeechTuning?>(null) }
+    var ready by remember(profileId, store) { mutableStateOf(false) }
+    var saving by remember(profileId, store) { mutableStateOf(false) }
+    var error by remember(profileId, store) { mutableStateOf<String?>(null) }
+    var saveJob by remember(profileId, store) { mutableStateOf<Job?>(null) }
+    DisposableEffect(profileId, store) { onDispose { saveJob?.cancel() } }
+    LaunchedEffect(profileId, store) {
         try {
-            store.observe(profile.id).collect {
+            store.observe(profileId).collect {
                 stored = it
                 ready = true
             }
         } catch (failure: CancellationException) { throw failure }
         catch (failure: Exception) { error = failure.message ?: failure.toString() }
     }
-    val current = stored ?: SpeechTuning.STANDARD
-    var editingCustom by remember(profile.id, store) { mutableStateOf(false) }
-    var windowMs by remember(profile.id, current) { mutableStateOf(current.maxUtteranceMs) }
-    var silenceMs by remember(profile.id, current) { mutableStateOf(current.silenceMs) }
+    val current = stored ?: default
+    var editingCustom by remember(profileId, store) { mutableStateOf(false) }
+    var windowMs by remember(profileId, current) { mutableStateOf(current.maxUtteranceMs) }
+    var silenceMs by remember(profileId, current) { mutableStateOf(current.silenceMs) }
     val editable = enabled && ready && !saving
 
     fun persist(tuning: SpeechTuning?) {
@@ -93,9 +126,9 @@ internal fun SpeechWindowTuningSection(
         error = null
         saveJob = scope.launch {
             try {
-                store.save(profile.id, tuning)
+                store.save(profileId, tuning)
                 currentCoroutineContext().ensureActive()
-                stored = tuning?.takeUnless { it.isStandard }
+                stored = tuning?.takeUnless { it.matches(default) }
                 onApplied()
             } catch (failure: CancellationException) { throw failure }
             catch (failure: Exception) { error = failure.message ?: failure.toString() }
@@ -103,21 +136,17 @@ internal fun SpeechWindowTuningSection(
         }
     }
 
-    Column(Modifier.fillMaxWidth().testTag("speech-timing-${profile.id}"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(uiText(UiR.string.ui_caption_delivery_for_1_s_47c31, profile.label), style = MaterialTheme.typography.titleSmall)
+    Column(Modifier.fillMaxWidth().testTag("speech-timing-$profileId"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(uiText(UiR.string.ui_caption_delivery_for_1_s_47c31, profileLabel), style = MaterialTheme.typography.titleSmall)
         Text(uiText(UiR.string.ui_caption_delivery_note_5a1e0), style = MaterialTheme.typography.bodySmall)
         FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(
-                SpeechTuning.STANDARD to UiR.string.ui_tuning_standard_2c94d,
-                SpeechTuning.RESPONSIVE to UiR.string.ui_tuning_responsive_7b36e,
-                SpeechTuning.EAGER to UiR.string.ui_tuning_eager_9f58c,
-            ).forEach { (preset, label) ->
+            presetOptions.forEach { (preset, label) ->
                 FilterChip(
                     selected = current.matches(preset),
                     enabled = editable,
                     onClick = { editingCustom = false; if (!current.matches(preset)) persist(preset) },
                     label = { Text(uiText(label)) },
-                    modifier = Modifier.testTag("speech-timing-${profile.id}-preset-${preset.maxUtteranceMs}"),
+                    modifier = Modifier.testTag("speech-timing-$profileId-preset-${preset.maxUtteranceMs}"),
                 )
             }
         }
@@ -130,20 +159,20 @@ internal fun SpeechWindowTuningSection(
             Text(uiText(UiR.string.ui_tuning_silence_slider_31d5b, String.format(java.util.Locale.ROOT, "%.1f", current.silenceMs / 1000f)),
                 style = MaterialTheme.typography.labelMedium)
         }
-        if (advanced || current.preset == null) {
+        if (advanced || current.presetFor(profileId) == null) {
             TextButton(enabled = editable, onClick = { editingCustom = !editingCustom },
-                modifier = Modifier.testTag("speech-timing-${profile.id}-custom")) {
+                modifier = Modifier.testTag("speech-timing-$profileId-custom")) {
                 Text(uiText(UiR.string.ui_tuning_custom_4b71a))
             }
         }
-        if (editingCustom && (advanced || current.preset == null)) {
+        if (editingCustom && (advanced || current.presetFor(profileId) == null)) {
             Slider(
                 value = windowMs.toFloat(), enabled = editable,
                 onValueChange = { windowMs = (it.toInt() / 20) * 20 },
                 onValueChangeFinished = { if (SpeechTuning.isValid(windowMs, silenceMs)) persist(SpeechTuning(windowMs, silenceMs)) },
                 valueRange = 1000f..15000f,
                 steps = (15000 - 1000) / 20 - 1,
-                modifier = Modifier.testTag("speech-timing-${profile.id}-window"),
+                modifier = Modifier.testTag("speech-timing-$profileId-window"),
             )
             Text(uiText(UiR.string.ui_tuning_window_slider_8e02f, String.format(java.util.Locale.ROOT, "%.1f", windowMs / 1000f)),
                 style = MaterialTheme.typography.labelMedium)
@@ -153,7 +182,7 @@ internal fun SpeechWindowTuningSection(
                 onValueChangeFinished = { if (SpeechTuning.isValid(windowMs, silenceMs)) persist(SpeechTuning(windowMs, silenceMs)) },
                 valueRange = 200f..2000f,
                 steps = (2000 - 200) / 20 - 1,
-                modifier = Modifier.testTag("speech-timing-${profile.id}-silence"),
+                modifier = Modifier.testTag("speech-timing-$profileId-silence"),
             )
             Text(uiText(UiR.string.ui_tuning_silence_slider_31d5b, String.format(java.util.Locale.ROOT, "%.1f", silenceMs / 1000f)),
                 style = MaterialTheme.typography.labelMedium)
@@ -163,7 +192,7 @@ internal fun SpeechWindowTuningSection(
         }
         if (stored != null) {
             TextButton(enabled = editable, onClick = { editingCustom = false; persist(null) },
-                modifier = Modifier.testTag("speech-timing-${profile.id}-reset")) {
+                modifier = Modifier.testTag("speech-timing-$profileId-reset")) {
                 Text(uiText(UiR.string.ui_tuning_reset_a903c))
             }
         }

@@ -24,4 +24,12 @@ class CaptionSpeechTimingRevisionTest {
         val switched = selected.copy(engine = CaptionEngineChoice.QWEN)
         assertSame(switched, switched.afterSpeechTimingSaved(CaptionEngineChoice.PHONON, "selected-phonon"))
     }
+
+    @Test fun whisperTuningSaveBumpsRevisionOnlyForTheSelectedWhisperModel() {
+        val whisper = selected.copy(engine = CaptionEngineChoice.WHISPER, modelId = "whisper-base")
+        assertEquals(whisper.copy(speechSelectionRevision = 8),
+            whisper.afterSpeechTimingSaved(CaptionEngineChoice.WHISPER, "whisper-base"))
+        val switched = whisper.copy(modelId = "whisper-small")
+        assertSame(switched, switched.afterSpeechTimingSaved(CaptionEngineChoice.WHISPER, "whisper-base"))
+    }
 }

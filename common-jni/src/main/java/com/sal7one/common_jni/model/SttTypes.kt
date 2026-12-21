@@ -79,8 +79,12 @@ data class SttConfig(
     val language: LanguageConfig = LanguageConfig.Auto,
     val enableTimestamps: Boolean = true,
     val enableVad: Boolean = true,
+    /** Whisper pause-commit forced-commit window; batch callers keep 30 s. */
     val maxSegmentLengthMs: Int = 30000,
-    val silenceThresholdDb: Float = -40.0f,
+    /** Streaming pause energy threshold (dBFS); Cohere carries its own in SpeechOptions. */
+    val silenceThresholdDb: Float = -45.0f,
+    /** Whisper pause-commit pause duration in ms (default 400 ms). */
+    val vadPauseMs: Int = 400,
     val numThreads: Int = 4,
     val translateToEnglish: Boolean = false,
     // Whisper-specific configuration (PERMISSIVE defaults for quiet/musical audio)
@@ -106,7 +110,11 @@ data class SttConfig(
         
         fun forStreaming() = SttConfig(
             enableVad = true,
-            maxSegmentLengthMs = 5000,
+            // Whisper pause-commit defaults: 8 s max utterance window, 400 ms
+            // pause, -45 dB floor (combined with the native adaptive noise floor).
+            maxSegmentLengthMs = 8000,
+            silenceThresholdDb = -45.0f,
+            vadPauseMs = 400,
             audioProcessingMode = AudioProcessingMode.STREAMING
         )
         
@@ -132,6 +140,9 @@ data class SttConfig(
         require(silenceThresholdDb.isFinite() && silenceThresholdDb in -160f..0f) {
             "silenceThresholdDb must be finite and in [-160,0]"
         }
+        require(vadPauseMs in 100..10_000) {
+            "vadPauseMs must be in [100,10000]"
+        }
         require(noSpeechThreshold.isFinite() && noSpeechThreshold in 0f..1f) {
             "noSpeechThreshold must be finite and in [0,1]"
         }
@@ -149,6 +160,7 @@ data class SttConfig(
             .put("enableVad", enableVad)
             .put("maxSegmentLengthMs", maxSegmentLengthMs)
             .put("silenceThresholdDb", silenceThresholdDb)
+            .put("vadPauseMs", vadPauseMs)
             .put("numThreads", numThreads)
             .put("translate", translateToEnglish)
             .put("noSpeechThreshold", noSpeechThreshold)

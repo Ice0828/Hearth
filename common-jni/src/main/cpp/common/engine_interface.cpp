@@ -123,7 +123,7 @@ bool parseConfig(const std::string& json, EngineConfig& config, std::string* err
         "debugForceEnglish", "debugLogging", "audioProcessingMode",
         "streamingChunkDurationMs", "streamingContextDurationMs",
         "chunkDurationMs", "contextDurationMs",
-        "enableVad", "maxSegmentLengthMs", "silenceThresholdDb", "verbose"
+        "enableVad", "maxSegmentLengthMs", "vadPauseMs", "silenceThresholdDb", "verbose"
     };
     if (!JsonUtils::validateObjectKeys(root, allowedKeys, error)) return false;
 
@@ -143,6 +143,7 @@ bool parseConfig(const std::string& json, EngineConfig& config, std::string* err
         !readAudioProcessingMode(root, candidate.audioProcessingMode, error) ||
         !readBool(root, "enableVad", candidate.enableVad, error) ||
         !readInt(root, "maxSegmentLengthMs", candidate.maxSegmentLengthMs, 100, 3600000, error) ||
+        !readInt(root, "vadPauseMs", candidate.vadPauseMs, 100, 10000, error) ||
         !readFloat(root, "silenceThresholdDb", candidate.silenceThresholdDb, -160.0, 0.0, error) ||
         !readBool(root, "verbose", candidate.verbose, error)) {
         return false;

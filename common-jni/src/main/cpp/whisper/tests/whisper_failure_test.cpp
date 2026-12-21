@@ -214,6 +214,21 @@ int main() {
         check(!stt::parseConfig(R"({"whisperAcceleration":"bogus"})", parsed, &error));
         check(parsed.whisperAcceleration == "npu"); // Failed parsing never partly mutates config.
         check(!stt::parseConfig(R"({"whisperAcceleration":true})", parsed, &error));
+        // Whisper pause-commit config defaults and new vadPauseMs key.
+        stt::EngineConfig defaults;
+        check(stt::parseConfig("{}", defaults, &error));
+        check(defaults.maxSegmentLengthMs == 8000);
+        check(defaults.vadPauseMs == 400);
+        check(defaults.silenceThresholdDb == -45.0f);
+        check(stt::parseConfig(R"({"maxSegmentLengthMs":2000,"vadPauseMs":600,"silenceThresholdDb":-42.5})",
+                               parsed, &error));
+        check(parsed.maxSegmentLengthMs == 2000);
+        check(parsed.vadPauseMs == 600);
+        check(parsed.silenceThresholdDb == -42.5f);
+        check(!stt::parseConfig(R"({"vadPauseMs":50})", parsed, &error));
+        check(parsed.vadPauseMs == 600); // Failed parsing never partly mutates config.
+        check(!stt::parseConfig(R"({"vadPauseMs":10001})", parsed, &error));
+        check(!stt::parseConfig(R"({"vadPauseMs":true})", parsed, &error));
     }
     const std::vector<float> audio(320, 0.1f);
     {

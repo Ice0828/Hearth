@@ -13,4 +13,16 @@ class WhisperAccelerationTest {
         assertEquals("npu", WhisperAcceleration.NPU.id)
         assertEquals("vulkan", WhisperAcceleration.VULKAN.id)
     }
+
+    @Test fun streamingDefaultsCarryWhisperPauseCommitBoundsAndPauseKey() {
+        val streaming = SttConfig.forStreaming()
+        assertEquals(8000, streaming.maxSegmentLengthMs)
+        assertEquals(-45.0f, streaming.silenceThresholdDb, 0.0f)
+        assertEquals(400, streaming.vadPauseMs)
+        assertEquals(30000, SttConfig.forBatch().maxSegmentLengthMs)
+        val json = streaming.toJson()
+        assertTrue(json.contains("\"maxSegmentLengthMs\":8000"))
+        assertTrue(json.contains("\"vadPauseMs\":400"))
+        assertTrue(json.contains("\"silenceThresholdDb\":-45"))
+    }
 }

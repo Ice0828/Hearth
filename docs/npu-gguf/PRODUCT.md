@@ -37,8 +37,9 @@ Android 15；HTP0，hvx 4 / hmx 1 / vtcm 8 MB）。
   无法达到黄金文本：8 s 最好但仍出现 `over 4.5 years.` 幻觉与重复句，medium 更差；
   VAD on/off 与 overlap 2 s 也未通过（§6.4）。
 - **owner 已选定方案 1「VAD 停顿提交」并落地（item 98 续，§6.6）**：引擎流式路径
-  （`enableVad && STREAMING`）用 20 ms 能量帧 VAD（默认 -40 dB、≥400 ms 停顿、
-  200 ms pre-roll / 200 ms post-context）在自然停顿整段解码提交；新增
+  （`enableVad && STREAMING`）用 20 ms 能量帧 VAD（item 98 默认 -40 dB、≥400 ms
+  停顿、200 ms pre-roll / 200 ms post-context；item 108 起改为 -45 dB + 自适应
+  底噪、≤8 s 最大窗口与 SpeechTuning 接线，见 §6.6）在自然停顿整段解码提交；新增
   `takeCommittedFinal()` → JNI → Kotlin → `CaptionEngineController` 接入，partial
   仅作预览，stop 时 flush 尾句。batch/离线与固定窗口路径行为不变。NPU 1× 实时
   turbo Q5_0：`long_64s` WER 0.000 / 15 段、`sample_16k` WER 0.000 / 4 段，无重复/
@@ -370,7 +371,8 @@ partial。本轮按 owner 规则不引入新依赖，直接复用仓库已有能
 需要 token 级对齐/更大重叠且不解决句尾长度，留作 `>60 s` 无停顿长句的后续候选。
 
 **VAD 参数与依据**（20 ms 帧 RMS dB，阈值取 `SttConfig.silenceThresholdDb`，
-默认 -40 dB；`AudioGateConfig` 设 `zeroCrossingMax=1, smoothingAlpha=1,
+item 98 默认 -40 dB，item 108 起默认 -45 dB + 自适应底噪并见下文更新；
+`AudioGateConfig` 设 `zeroCrossingMax=1, smoothingAlpha=1,
 attackAlpha=1, minActive=minSilence=320`）：
 
 - 实测 `sample_16k.wav`（14.072 s）：-45 dB 下 ≥200 ms 静音间隔仅 5 段
@@ -415,10 +417,56 @@ config.audioProcessingMode == AudioProcessingMode::STREAMING` 生效；否则保
   （同样入 `finalNotices`，不丢失轮询未取走的提交），空缓冲/全静音不推理、不序列化
   残留段，重复 finalize 幂等，finalize 后再 push 延续同一时间线（base/VAD 状态续用）。
 - 日志：`Streaming geometry: ... mode=pause-commit`、`Streaming VAD: threshold=...
-  pauseMs=400 preRollMs=200 postContextMs=200 maxPendingMs=60000`、
+  effective=... floor=... margin=... pauseMs=... maxWindowMs=... maxPendingMs=60000`、
   `Streaming pause detected: start=... end=... silence=... queued=...`、
+  `Streaming max window reached: start=... end=... queued=... maxWindowMs=...`、
+  `Streaming VAD adaptive threshold: floor=... threshold=... config=... frame=...`、
   `Streaming utterance committed: ... accepted=x/y queue_ms=... tail=... final=...`、
   `Streaming finalize committed: windows=... segments=...`。
+
+**item 108 更新（2026-12-21）：最大话语窗口、调参接线与自适应底噪**
+
+- **最大话语窗口（强制提交）**：暂停提交复用已序列化的 `EngineConfig::maxSegmentLengthMs`
+  作为强制提交窗口（原生夹到 1000–15000 ms，默认 8000 ms），无停顿连续语音不再
+  一直涨到 60 s pending 上限才失败。停顿仍优先：检测到 `>= vadPauseMs`（默认
+  400 ms，可由 `vadPauseMs` 配置，原生夹到 100–10000 ms）的停顿按原逻辑在
+  `voiced+200 ms` 截窗；若未等到停顿，open utterance 达到 `maxWindowMs` 时在
+  当前 20 ms 帧 `frameEnd` 关闭并推入 `readyUtterances`，下一语音帧再按 200 ms
+  pre-roll 开新句（允许与上一窗口尾部重叠，由 `commitSegments` >50% 重叠去重与
+  `keepFrom` 保持工作；`decodeAndCommitUtterance` 额外保留 200 ms+1 帧 pre-roll，
+  防止 worker 先解码时丢掉下一句的 pre-roll）。日志
+  `Streaming max window reached: start=.. end=.. queued=.. maxWindowMs=..` 与停顿
+  日志可区分。
+- **自适应底噪阈值**：流式默认 `silenceThresholdDb` 由 -40 改为 -45 dB
+  （`SttTypes.kt` 默认和 `forStreaming()`、`EngineConfig` 默认；Cohere/SpeechOptions
+  保持 -45 不变）。`whisper_engine.cpp` 逐 20 ms 帧算 RMS dB 跟踪噪声底噪：前
+  25 帧（500 ms）做功率平均初始化（忽略低于 -70 dB 的数字静音帧），之后仅在
+  静音帧（低于当前有效阈值）慢跟随（下降 α=0.25、上升 α=0.10），低于 -25 dB 的
+  临界活动帧以 0.05 系数缓慢上移；有效阈值
+  `effective = clamp(max(config.silenceThresholdDb, floor + 6 dB), -50, -25)`；
+  阈值变化 ≥1 dB 时记录 `Streaming VAD adaptive threshold: ...`。安静 fixture 保持
+  -45 dB 行为不变；≈-40 dB 背景噪声/音乐会把有效阈值抬到 ≈-34 dB 从而仍能识别
+  400 ms 停顿；恒定噪声单独输入不会开 utterance；有效阈值上限 -25 dB 与只对低于
+  -25 dB 帧做底噪上移保证底噪变化不会切分正常语音。
+- **SpeechTuning 接线**：新增 `SpeechTuning.WHISPER_PROFILE_ID = "whisper"`、
+  `WHISPER_STANDARD = (8000 ms, 400 ms)` 与 Whisper presets
+  `8000/400、2000/400、1200/320`（新增三语 "Standard · 8 s windows" 标签）；
+  `SpeechTuningStore.current/fromPreferences/writeInto` 按 profile 默认值处理
+  （Whisper 默认存为缺省，不落盘）。`CaptionEngineController.loadEngine()`
+  Whisper 分支把 `tuning.maxUtteranceMs` 写入 `SttConfig.maxSegmentLengthMs`、
+  `tuning.silenceMs` 写入新增的 `SttConfig.vadPauseMs`（Kotlin 校验 100–10000 ms，
+  `parseConfig` 同步校验；`forStreaming()` 默认 8000/-45/400，batch 保持 30000）；
+  `CaptionSpeechTimingControls` 在 Whisper 时渲染（profile id `whisper`，测试标签
+  `speech-timing-whisper-...`），`CaptionHome` 首页、浮窗设置页与
+  `LegacyModelSetup` 管理页均已接入；保存后 `afterSpeechTimingSaved` bump
+  `speechSelectionRevision`，沿用 `updateRuntimeConfig` 的 `engineRelevant` 重启
+  Whisper；`NpuHtpGuard` 同 owner（WHISPER）重启不触发冲突。
+- **60 s 上限保留**：`kMaxPendingSamples` 60 s 检查仍是解码 worker 跟不上/未
+  finalize 的真实失败兜底（单次推送 >60 s 或 worker 停滞仍返回原错误且拒绝截断）；
+  50 ms 分帧推送的 61+ s 连续语音会按 ≤8 s 强制窗口提交，不再触发 60 s 错误。
+- **设备复验待做**：本轮只跑 host native/Kotlin 测试与 QA 构建；NPU turbo Q5_0
+  真机 `engine_probe` 复验（连续语音无 60 s 错误且每 ≤8 s 提交、噪声 fixture 停顿
+  切分、安静 fixture WER 0、调参 preset 重启后生效）由 coordinator 执行，结果待补。
 
 **Android 接入**（仅实时字幕）：
 
@@ -486,11 +534,18 @@ chunk_ms=200 → 生产 pause-commit；turbo Q5_0；黄金为同模型同音频 
 
 - 400 ms 停顿会把长句内的停顿当句边界：`long_64s` 中 `And so my fellow Americans,`
   与随后 `Ask not...` 分成两段（下一句首字母大写），归一化 WER 仍 0；若需要更少切分
-  可调高停顿但会牺牲 0.5 s 停顿触发。底噪接近 -40 dB 时静音检测更敏感。
-- 无停顿长句上限 60 s 采取显式失败而非 LocalAgreement/截断；真正连续讲话 >60 s
-  会中断当前会话（不产生幻觉/静默丢失）。后续可改用两窗一致前缀或更长保守窗口。
-- 仅 turbo Q5_0 真机重跑停顿提交（未重跑 medium、Vulkan、CPU 控制组）；未重建/安装
-  APK，UI 层仅通过 Kotlin 编译与 caption 单测验证。
+  可调高停顿但会牺牲 0.5 s 停顿触发。自适应底噪（默认 -45 dB + floor + 6 dB，夹
+  -50..-25 dB）在 background music/≈-40 dB 噪声下会自动抬高有效阈值，但强噪声
+  （>-25 dB）仍可能与语音混淆；阈值上限 -25 dB 意味着持续语音/恒定噪声 ≤-25 dB
+  之外的区分仍依赖能量 VAD 的固有局限。真机噪声 fixture 复验待 coordinator 执行。
+- 连续无停顿长句不再依赖 60 s 显式失败：达到 maxWindowMs（默认 8 s，1–15 s 可调）
+  会在 `frameEnd` 强制提交并带 200 ms 重叠 pre-roll；12 s 以上长句被切成多个窗口，
+  跨窗 >50% 重叠段去重仍沿用 `commitSegments`，但窗口边界可能切断句子/标点。
+  `kMaxPendingSamples` 60 s 仅作为解码 worker 停滞/单次推送过长的失败兜底；真正的
+  LocalAgreement 前缀一致提交仍未实现。
+- 仅 turbo Q5_0 真机重跑过旧停顿提交（medium、Vulkan、CPU 控制组与该轮 item 108
+  的 8 s 窗口/自适应阈值/调参均未上机）；本轮未重建/安装 APK，UI 层仅通过 Kotlin
+  单测验证，设备端 `engine_probe` 复验待 coordinator 执行。
 - `audio_ctx` min512 + 失败重试会增加短句编码开销（实测每个 utterance 约 0.4–1.1 s
   提交延迟，含排队；长窗 13 s 约 0.9 s）；partial 仍是尾窗截断预览（≤6 s/96 token，
   仅显示，不提交）。
@@ -589,13 +644,19 @@ Vulkan 4.68–4.83 s；turbo NPU 4.78–5.20 s / Vulkan 4.27–4.57 s。
 
 1. **流式策略（重要）**：固定 4–8 s 真 promote 扫描仍全部失败（§6.4）；owner 已选
    VAD 停顿提交并落地（§6.6），`enableVad && STREAMING` 时默认启用，NPU turbo 两个
-   fixture 实测 WER 0、无重复/幻觉/截断、时间戳单调。剩余风险：能量 VAD 阈值依赖
-   底噪（默认 -40 dB 可在配置中调整）；400 ms 停顿可能切分长句内停顿（标点/大小写
-   变化）；`>60 s` 无停顿显式失败不截断（LocalAgreement 未实现）；停顿提交延迟约
-   0.9–1.0 s（400 ms 停顿 + ~0.5 s NPU 解码，长窗 max ~1.5 s），partial 仍是 ≤6 s
-   尾窗预览；NPU greedy-only 需 utterance `audio_ctx≥512` 且失败时 full-context 重试；
-   medium/Vulkan/CPU 未重跑 pause-commit。batch/离线 NPU 不受影响；固定窗口旧路径保留
-   在 `enableVad=false` 回退使用。不要把旧短窗结果当作 NPU 数值缺陷。
+   fixture 实测 WER 0、无重复/幻觉/截断、时间戳单调。item 108 起：最大话语窗口复用
+   `maxSegmentLengthMs`（默认 8 s，夹 1–15 s）强制提交；流式默认阈值改为 -45 dB +
+   自适应底噪（floor+6 dB，夹 -50..-25 dB），400 ms 停顿默认不变；SpeechTuning 的
+   Whisper profile（8000/400 默认，2000/400、1200/320 presets）经
+   `maxSegmentLengthMs`/`vadPauseMs` 接到 native，UI 可调；60 s 队列上限仅保留为
+   worker 停滞/单次推送过长兜底。剩余风险：能量 VAD 阈值在强噪声下仍依赖自适应
+   底噪（>-25 dB 会与语音混淆）；400 ms 停顿可能切分长句内停顿（标点/大小写变化）；
+   LocalAgreement 未实现；停顿提交延迟约 0.9–1.0 s（400 ms 停顿 + ~0.5 s NPU 解码，
+   长窗 max ~1.5 s），partial 仍是 ≤6 s 尾窗预览；NPU greedy-only 需 utterance
+   `audio_ctx≥512` 且失败时 full-context 重试；medium/Vulkan/CPU 未重跑 pause-commit；
+   item 108 的设备端 NPU 复验待 coordinator 执行（未上机前不要把 host 测试当作设备
+   结论）。batch/离线 NPU 不受影响；固定窗口旧路径保留在 `enableVad=false` 回退使用。
+   不要把旧短窗结果当作 NPU 数值缺陷。
 2. **原生库体积**：NPU 运行时共约 3.3 MB（6 个 SO），其中 DSP skeleton 1.75 MB；
    `libggml-htp-v69.so` 是 ELF32 DSP 文件，绝不能交给 Android linker 链接。
 3. **共存**：Vulkan DSO 静态链接 ggml 0.9.2，Hexagon 使用 ggml 1.2；二者只靠

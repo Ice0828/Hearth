@@ -17,7 +17,8 @@ import kotlinx.coroutines.*
 
 @Composable
 internal fun LegacyModelSetup(type: ModelEngineType, config: CaptionOverlayConfig,
-    update: ((CaptionOverlayConfig) -> CaptionOverlayConfig) -> Unit, showDownloadSources: Boolean = true) {
+    update: ((CaptionOverlayConfig) -> CaptionOverlayConfig) -> Unit, showDownloadSources: Boolean = true,
+    onTuningApplied: () -> Unit = {}) {
     val uiText = rememberUiText()
 
     val context = LocalContext.current
@@ -58,5 +59,20 @@ internal fun LegacyModelSetup(type: ModelEngineType, config: CaptionOverlayConfi
         ModelImportStatus(importOwner)
         message?.let { Text(it) }
         if (showDownloadSources) ModelSourcePanel(if (type == ModelEngineType.TRANSLATE) listOf(ModelSources.marian) else ModelSources.speech(if (type == ModelEngineType.WHISPER) CaptionEngineChoice.WHISPER else CaptionEngineChoice.VOSK))
+        if (type == ModelEngineType.WHISPER) {
+            SpeechWindowTuningSection(
+                profileId = SpeechTuning.WHISPER_PROFILE_ID,
+                profileLabel = "Whisper",
+                onApplied = {
+                    // Only restart when Whisper with a selected model is the active
+                    // engine; the manage sheet can browse Whisper while another
+                    // engine stays selected (shown.modelId is then blank).
+                    if (config.effectiveEngine == CaptionEngineChoice.WHISPER && config.modelId.isNotBlank()) {
+                        update { if (it.effectiveEngine == CaptionEngineChoice.WHISPER) it.copy(speechSelectionRevision = it.speechSelectionRevision + 1) else it }
+                    }
+                    onTuningApplied()
+                },
+            )
+        }
     }
 }
