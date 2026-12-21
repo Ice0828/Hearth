@@ -31,18 +31,30 @@ int successfulSegments = 1;
 std::function<void()> duringDecode;
 std::atomic<int> calls{0};
 std::atomic<int> liveContexts{0};
-struct DecodeParameters { int threads, audioContext; bool detectOnly, autoLanguage; };
+struct DecodeParameters { int threads, audioContext; bool detectOnly, autoLanguage; float noSpeechThold, temperatureInc, entropyThold; int maxTokens; };
 std::vector<DecodeParameters> parameters;
+std::string segmentText = " recovered text";
 
 void check(bool condition) {
     ++checks;
     if (!condition) std::cerr << "Failed Whisper check " << checks << '\n';
     assert(condition);
 }
-void plan(std::initializer_list<int> results, int segments = 1, std::function<void()> callback = {}) {
+void plan(std::initializer_list<int> results, int segments = 1, std::function<void()> callback = {},
+          const std::string& text = " recovered text") {
     std::lock_guard<std::mutex> lock(planMutex);
     statuses = results; successfulSegments = segments; duringDecode = std::move(callback); calls = 0;
     parameters.clear();
+    segmentText = text;
+}
+std::string waitPartial(stt::WhisperEngine& engine, const std::string& expected) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (std::chrono::steady_clock::now() < deadline) {
+        const std::string got = engine.getPartial();
+        if (got == expected) return got;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return engine.getPartial();
 }
 struct ModelFile {
     char path[64] = "/tmp/hearth-whisper-stub-XXXXXX";
@@ -88,7 +100,9 @@ int whisper_full(whisper_context* ctx, whisper_full_params params, const float*,
         // Match upstream: detect_language is a language-only request, while
         // language=nullptr with detect_language=false detects then transcribes.
         ctx->segments = code ? 1 : params.detect_language ? 0 : successfulSegments;
-        parameters.push_back({params.n_threads, params.audio_ctx, params.detect_language, params.language == nullptr});
+        parameters.push_back({params.n_threads, params.audio_ctx, params.detect_language,
+                              params.language == nullptr, params.no_speech_thold,
+                              params.temperature_inc, params.entropy_thold, params.max_tokens});
         callback = duringDecode;
     }
     ++calls;
@@ -99,7 +113,7 @@ int whisper_full_n_segments(whisper_context* ctx) { return ctx->segments; }
 int whisper_full_lang_id(whisper_context*) { return 0; }
 int64_t whisper_full_get_segment_t0(whisper_context*, int) { return 0; }
 int64_t whisper_full_get_segment_t1(whisper_context*, int) { return 100; }
-const char* whisper_full_get_segment_text(whisper_context*, int) { return " recovered text"; }
+const char* whisper_full_get_segment_text(whisper_context*, int) { return segmentText.c_str(); }
 int whisper_full_n_tokens(whisper_context*, int) { return 1; }
 whisper_token_data whisper_full_get_token_data(whisper_context*, int, int) {
     whisper_token_data token{}; token.p = 0.9f; return token;
@@ -336,6 +350,74 @@ int main() {
         plan({0});
         check(engine.pushAudioFloat(audio.data(), audio.size(), 16000) == 0);
         check(engine.finalize().find("recovered text") != std::string::npos);
+    }
+    // Live partial preview repetition guard: a looping decode is trimmed to
+    // its non-repeating prefix or withheld, while normal and short legitimate
+    // previews pass through unchanged.
+    {
+        stt::WhisperEngine engine;
+        check(engine.initialize(model.config()));
+        const std::vector<float> oneSecond(16000, 0.1f);
+        const std::string normal = "Hello everyone, welcome to the stream";
+        plan({0}, 1, {}, normal);
+        check(engine.pushAudioFloat(oneSecond.data(), oneSecond.size(), 16000) == 0);
+        check(waitPartial(engine, normal) == normal);
+        // A loop-only preview is withheld: the previous meaningful preview stays.
+        std::promise<void> loopDecode;
+        auto loopEntered = loopDecode.get_future();
+        std::this_thread::sleep_for(std::chrono::milliseconds(750));
+        plan({0}, 1, [&] { loopDecode.set_value(); }, "Thank you. Thank you. Thank you. Thank you.");
+        check(engine.pushAudioFloat(oneSecond.data(), oneSecond.size(), 16000) == 0);
+        check(loopEntered.wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        check(engine.getPartial() == normal);
+        // A loop after real text keeps the prefix and drops the repeated run.
+        std::this_thread::sleep_for(std::chrono::milliseconds(750));
+        plan({0}, 1, {}, "Hello everyone, thank you. Thank you. Thank you.");
+        check(engine.pushAudioFloat(oneSecond.data(), oneSecond.size(), 16000) == 0);
+        check(waitPartial(engine, "Hello everyone,") == "Hello everyone,");
+        check(engine.resetChecked());
+        // Legitimate short speech and repeated-character words stay unchanged.
+        for (const char* shortText : {"Yes", "No", "Hello", "\xe8\xb0\xa2\xe8\xb0\xa2", "\xe5\xa5\xbd"}) {
+            plan({0}, 1, {}, shortText);
+            check(engine.pushAudioFloat(oneSecond.data(), oneSecond.size(), 16000) == 0);
+            check(waitPartial(engine, shortText) == shortText);
+            check(engine.resetChecked());
+        }
+    }
+    // The utteranceCommit final path is untouched: a repetitive decode is
+    // still committed verbatim with the same decoder parameters.
+    {
+        auto config = model.config();
+        config.enableVad = true;
+        config.audioProcessingMode = stt::AudioProcessingMode::STREAMING;
+        stt::WhisperEngine engine;
+        check(engine.initialize(config));
+        const std::string looping = "Thank you. Thank you. Thank you. Thank you.";
+        plan({0}, 1, {}, looping);
+        const std::vector<float> speech(16000, 0.1f);
+        const std::vector<float> silence(16000, 0.0f);
+        check(engine.pushAudioFloat(speech.data(), speech.size(), 16000) == 0);
+        check(engine.pushAudioFloat(silence.data(), silence.size(), 16000) == 0);
+        std::string committed;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (std::chrono::steady_clock::now() < deadline) {
+            committed = engine.takeCommittedFinal();
+            if (!committed.empty()) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        check(committed == looping);
+        size_t utteranceCommits = 0;
+        for (const auto& param : parameters) {
+            if (param.audioContext != 512) continue; // utteranceCommit floor
+            ++utteranceCommits;
+            check(param.noSpeechThold == 0.6f);
+            check(param.temperatureInc == 0.2f);
+            check(param.entropyThold == 2.8f);
+            check(param.maxTokens == 0);
+        }
+        check(utteranceCommits == 1);
+        check(engine.resetChecked());
     }
     check(liveContexts == 0);
     std::cout << "whisper_failure_test: " << checks << " checks PASS\n";

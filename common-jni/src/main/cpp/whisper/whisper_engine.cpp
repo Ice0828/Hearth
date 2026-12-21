@@ -95,6 +95,132 @@ namespace stt {
             return {};
         }
 
+        // ---------------------------------------------------------------------
+        // Partial-preview repetition guard. Only the live preview
+        // (publishedPartial) passes through here: the utteranceCommit /
+        // promote / finalize decoders produce the final transcript and must
+        // stay byte-identical. Whisper's greedy streaming decoder can fall
+        // into a repetition loop on a noisy or silent tail ("Thank you.
+        // Thank you. Thank you." or a repeated CJK character run); trimming the
+        // loop keeps the overlay from flashing it until the next window or
+        // the committed final replaces the preview.
+        // ---------------------------------------------------------------------
+        size_t utf8CodepointLength(unsigned char lead) {
+            if ((lead & 0x80) == 0) return 1;
+            if ((lead & 0xE0) == 0xC0) return 2;
+            if ((lead & 0xF0) == 0xE0) return 3;
+            if ((lead & 0xF8) == 0xF0) return 4;
+            return 1;
+        }
+
+        uint32_t utf8Decode(const std::string& text, size_t pos, size_t len) {
+            const unsigned char lead = static_cast<unsigned char>(text[pos]);
+            if (len == 1) return lead;
+            uint32_t cp = (len == 2) ? (lead & 0x1F) : (len == 3) ? (lead & 0x0F) : (lead & 0x07);
+            for (size_t k = 1; k < len && pos + k < text.size(); ++k) {
+                cp = (cp << 6) | (static_cast<unsigned char>(text[pos + k]) & 0x3F);
+            }
+            return cp;
+        }
+
+        bool isCjkCodepoint(uint32_t cp) {
+            return (cp >= 0x3000 && cp <= 0x30FF) ||   // CJK punctuation, kana
+                   (cp >= 0x3400 && cp <= 0x9FFF) ||   // CJK extension A + unified
+                   (cp >= 0xF900 && cp <= 0xFAFF) ||   // compatibility ideographs
+                   (cp >= 0xFF00 && cp <= 0xFFEF);     // fullwidth forms
+        }
+
+        // One token per CJK character (no spaces between words), one token per
+        // word for space-delimited scripts. Punctuation separates tokens.
+        void tokenizePreview(const std::string& text,
+                             std::vector<std::string>& tokens,
+                             std::vector<size_t>& offsets) {
+            size_t i = 0;
+            while (i < text.size()) {
+                const unsigned char lead = static_cast<unsigned char>(text[i]);
+                const size_t len = std::min(utf8CodepointLength(lead), text.size() - i);
+                const uint32_t cp = utf8Decode(text, i, len);
+                if (lead < 0x80 && !std::isalnum(lead)) { ++i; continue; }
+                if (isCjkCodepoint(cp)) {
+                    tokens.push_back(text.substr(i, len));
+                    offsets.push_back(i);
+                    i += len;
+                    continue;
+                }
+                const size_t start = i;
+                std::string token;
+                while (i < text.size()) {
+                    const unsigned char b = static_cast<unsigned char>(text[i]);
+                    if (b < 0x80) {
+                        if (!std::isalnum(b)) break;
+                        token.push_back(static_cast<char>(std::tolower(b)));
+                        ++i;
+                        continue;
+                    }
+                    const size_t next = std::min(utf8CodepointLength(b), text.size() - i);
+                    const uint32_t nextCp = utf8Decode(text, i, next);
+                    if (isCjkCodepoint(nextCp)) break;
+                    token.append(text, i, next);
+                    i += next;
+                }
+                tokens.push_back(std::move(token));
+                offsets.push_back(start);
+            }
+        }
+
+        // Token index where a repetition loop begins, or npos when the text
+        // does not loop. A period of one token needs four repeats; longer
+        // units need three ("Thank you. Thank you. Thank you." loops, "no no"
+        // and "very very good" do not).
+        size_t previewLoopStart(const std::vector<std::string>& tokens) {
+            const size_t n = tokens.size();
+            size_t earliest = std::string::npos;
+            for (size_t period = 1; period <= 8 && period * 3 <= n; ++period) {
+                const size_t minRepeats = period == 1 ? 4 : 3;
+                size_t run = 0;
+                for (size_t i = period; i < n; ++i) {
+                    if (tokens[i] == tokens[i - period]) {
+                        ++run;
+                        const size_t repeats = 1 + run / period;
+                        if (repeats >= minRepeats) {
+                            const size_t runFirst = i - run + 1;
+                            const size_t unitStart = runFirst >= period ? runFirst - period : 0;
+                            earliest = std::min(earliest, unitStart);
+                        }
+                    } else {
+                        run = 0;
+                    }
+                }
+            }
+            return earliest;
+        }
+
+        // Returns the safe non-looping prefix of a partial preview, or an empty
+        // string when the whole preview is a loop (the caller then withholds
+        // it and keeps the previous preview).
+        std::string cleanPartialPreview(const std::string& text) {
+            if (text.empty()) return text;
+            std::vector<std::string> tokens;
+            std::vector<size_t> offsets;
+            tokenizePreview(text, tokens, offsets);
+            const size_t loopToken = previewLoopStart(tokens);
+            if (loopToken == std::string::npos || loopToken >= offsets.size()) return text;
+            std::string prefix = text.substr(0, offsets[loopToken]);
+            while (!prefix.empty() && std::isspace(static_cast<unsigned char>(prefix.back()))) {
+                prefix.pop_back();
+            }
+            if (prefix.size() < 3) {
+                LOG_W(TAG_WHISPER,
+                      "Withheld looping partial preview: %zu bytes dropped",
+                      text.size());
+                return {};
+            }
+            LOG_W(TAG_WHISPER,
+                  "Trimmed looping partial preview: kept %zu of %zu bytes",
+                  prefix.size(), text.size());
+            return prefix;
+        }
+
         // Test-only force switch: HEARTH_WHISPER_ACCELERATION (native/bench)
         // or Android debug.hearth.whisper_acceleration property:
         // auto | npu | force-npu | vulkan | force-vulkan | cpu | force-cpu.
@@ -941,7 +1067,9 @@ namespace stt {
                             std::lock_guard<std::mutex> plock(partialMutex);
                             // Noise/quiet tails return no text; keep the last
                             // meaningful preview instead of flickering empty.
-                            if (!text.empty()) publishedPartial = text;
+                            // A looping decode is withheld the same way.
+                            const std::string preview = cleanPartialPreview(text);
+                            if (!preview.empty()) publishedPartial = preview;
                         }
                         continue;
                     }
@@ -1113,7 +1241,10 @@ namespace stt {
                         publishedPartial.clear();
                     } else {
                         std::lock_guard<std::mutex> plock(partialMutex);
-                        publishedPartial = text;
+                        const std::string preview = cleanPartialPreview(text);
+                        // A loop-only decode keeps the previous preview instead
+                        // of flashing the repeated run; silence still clears it.
+                        if (!preview.empty() || text.empty()) publishedPartial = preview;
                         lastPartialAt = std::chrono::steady_clock::now();
                     }
 
