@@ -83,6 +83,35 @@ fun CaptionLanguageFields(
     }
 }
 
+/** Direct spoken-language picker for the missing-source readiness action. */
+@Composable
+internal fun CaptionSourceLanguagePickerDialog(
+    config: CaptionOverlayConfig,
+    onChange: ((CaptionOverlayConfig) -> CaptionOverlayConfig) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val uiText = rememberUiText()
+    val context = LocalContext.current
+    val cloudMode = CloudConfigStore.sttMode(context)
+    val model = rememberCaptionLanguageModel(config)
+    val source = CaptionLanguages.source(config, cloudMode, model)
+    val selected = if (source.codes == setOf("model")) "model" else CaptionLanguages.effectiveSource(config, cloudMode, model)
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding(), color = MaterialTheme.colorScheme.surface) {
+            LanguagePickerContent(
+                title = uiText(UiR.string.ui_spoken_language_cc_c652a),
+                choices = source,
+                selected = selected,
+                onSelect = { code ->
+                    onChange { it.selectSpokenLanguage(code) }
+                    onDismiss()
+                },
+                onDismiss = onDismiss,
+            )
+        }
+    }
+}
+
 @Composable
 private fun LanguageField(title: String, code: String, enabled: Boolean, onClick: () -> Unit) {
     val uiText = rememberUiText()

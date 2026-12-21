@@ -48,6 +48,7 @@ class CaptionTranslationReadinessTest {
                 val selected = local(id)
                 val absent = readiness(selected)
                 assertFalse(absent.ready)
+                assertEquals(CaptionTranslationBlocker.TRANSLATOR_NOT_READY, absent.blocker)
                 assertTrue(absent.detail, absent.detail.contains("Install"))
                 root.mkdirs()
                 // Sparse files model a previously verified install's presence. These are not inference fixtures.
@@ -66,6 +67,7 @@ class CaptionTranslationReadinessTest {
         arm64()
         val result = readiness(local("ct2-quickmt-en-ar").copy(streamLanguage = "ru"))
         assertFalse(result.ready)
+        assertEquals(CaptionTranslationBlocker.TARGET_UNSUPPORTED, result.blocker)
         assertTrue(result.detail, result.detail.contains("does not support ru → ar"))
         assertFalse(result.detail.contains("Choose a local translator"))
     }
@@ -106,6 +108,7 @@ class CaptionTranslationReadinessTest {
         ShadowVMRuntime.setIs64Bit(true)
         val result = readiness(local("ct2-small100-int8"))
         assertFalse(result.ready)
+        assertEquals(CaptionTranslationBlocker.TRANSLATOR_NOT_READY, result.blocker)
         assertTrue(result.detail, result.detail.contains("ARM64 runtime"))
     }
 
@@ -114,11 +117,14 @@ class CaptionTranslationReadinessTest {
         val selected = local("ct2-quickmt-en-ar").copy(engine = CaptionEngineChoice.WHISPER, streamLanguage = "auto")
         val multilingual = readiness(selected, model = CaptionLanguageModel("multilingual", whisperVocabulary = 51865))
         assertFalse(multilingual.ready)
+        assertEquals(CaptionTranslationBlocker.SPOKEN_LANGUAGE_REQUIRED, multilingual.blocker)
         assertTrue(multilingual.detail, multilingual.detail.contains("known spoken language"))
         val fixed = readiness(selected, model = CaptionLanguageModel("english", whisperVocabulary = 51864))
         assertFalse(fixed.ready)
+        assertEquals(CaptionTranslationBlocker.TRANSLATOR_NOT_READY, fixed.blocker)
         assertTrue("Verified English weights must pass source validation and reach the actual missing-install check: ${fixed.detail}", fixed.detail.contains("Install"))
         val vosk = readiness(selected.copy(engine = CaptionEngineChoice.VOSK), model = CaptionLanguageModel("pinned-vosk", fixedSourceLanguage = "en"))
+        assertEquals(CaptionTranslationBlocker.TRANSLATOR_NOT_READY, vosk.blocker)
         assertTrue(vosk.detail, vosk.detail.contains("Install"))
     }
 
@@ -128,6 +134,7 @@ class CaptionTranslationReadinessTest {
         }
         val result = readiness(local("ct2-small100-int8").copy(engine = CaptionEngineChoice.CLOUD, streamLanguage = "auto"), SttMode.STREAMING_ASSEMBLYAI)
         assertFalse(result.ready)
+        assertEquals(CaptionTranslationBlocker.ENGINE_UNSUPPORTED, result.blocker)
         assertTrue(result.detail, result.detail.contains("AssemblyAI"))
         assertTrue(result.detail, result.detail.contains("changing the translation model will not fix"))
     }
@@ -136,6 +143,7 @@ class CaptionTranslationReadinessTest {
         for (engine in listOf(CaptionEngineChoice.TRANSCRIBEPSY, CaptionEngineChoice.OMNILINGUAL, CaptionEngineChoice.VOXTRAL)) {
             val result = readiness(local("ct2-small100-int8").copy(engine = engine, streamLanguage = "auto"))
             assertFalse(result.ready)
+            assertEquals("$engine: ${result.detail}", CaptionTranslationBlocker.SPOKEN_LANGUAGE_REQUIRED, result.blocker)
             assertTrue("$engine: ${result.detail}", result.detail.contains("known spoken language"))
         }
         assertFalse(captionRequiresKnownTranslationSource(CaptionEngineChoice.QWEN, SttMode.BATCH))
@@ -147,18 +155,25 @@ class CaptionTranslationReadinessTest {
         val config = local("ct2-quickmt-en-ar").copy(engine = CaptionEngineChoice.PHONON, streamLanguage = "auto")
         val modern = readiness(config, model = CaptionLanguageModel(com.sal7one.common_jni.speech.SpeechProfile.PHONON_2_5.id))
         assertFalse(modern.ready)
+        assertEquals(CaptionTranslationBlocker.SPOKEN_LANGUAGE_REQUIRED, modern.blocker)
         assertTrue(modern.detail, modern.detail.contains("known spoken language"))
         val old = readiness(config, model = CaptionLanguageModel(com.sal7one.common_jni.speech.SpeechProfile.PHONON_2.id))
         assertFalse(old.ready)
+        assertEquals(CaptionTranslationBlocker.TRANSLATOR_NOT_READY, old.blocker)
         assertTrue("Old fixed-English Phonon must reach the actual package check: ${old.detail}", old.detail.contains("Install"))
         val declared = readiness(config.copy(streamLanguage = "en"), model = CaptionLanguageModel(com.sal7one.common_jni.speech.SpeechProfile.PHONON_2_5.id))
+        assertEquals(CaptionTranslationBlocker.TRANSLATOR_NOT_READY, declared.blocker)
         assertTrue(declared.detail, declared.detail.contains("Install"))
     }
 
     @Test fun originalAndIntegratedCaptionsNeverRequireRememberedLocalWeights() = runBlocking {
         val selected = local("missing-model")
-        assertTrue(readiness(selected.copy(mode = CaptionMode.CAPTIONS)).ready)
-        assertTrue(readiness(selected.copy(engine = CaptionEngineChoice.CLOUD, textTranslationProviderId = "", localTranslationEnabled = false), SttMode.STREAMING_OPENAI).ready)
+        val cc = readiness(selected.copy(mode = CaptionMode.CAPTIONS))
+        assertTrue(cc.ready)
+        assertEquals(CaptionTranslationBlocker.NONE, cc.blocker)
+        val integrated = readiness(selected.copy(engine = CaptionEngineChoice.CLOUD, textTranslationProviderId = "", localTranslationEnabled = false), SttMode.STREAMING_OPENAI)
+        assertTrue(integrated.ready)
+        assertEquals(CaptionTranslationBlocker.NONE, integrated.blocker)
     }
 
     @Test fun cancellationPropagatesAndNativeLinkErrorsAreReported() = runBlocking {
@@ -167,6 +182,7 @@ class CaptionTranslationReadinessTest {
         }
         val result = readCaptionTranslationReadiness { throw UnsatisfiedLinkError("missing CT2 library") }
         assertFalse(result.ready)
+        assertEquals(CaptionTranslationBlocker.RUNTIME_UNAVAILABLE, result.blocker)
         assertTrue(result.detail, result.detail.contains("missing CT2 library"))
     }
 

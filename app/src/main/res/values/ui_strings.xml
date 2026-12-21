@@ -166,6 +166,8 @@
     <string name="ui_connect_your_cloud_provider_to_start_14c5d" formatted="false">"Connect your cloud provider to start."</string>
     <string name="ui_choose_a_speech_model_to_start_53e5a" formatted="false">"Choose a speech model to start."</string>
     <string name="ui_set_up_translation_1d214" formatted="false">"Set up translation"</string>
+    <string name="caption_choose_spoken_language" formatted="false">"Choose spoken language"</string>
+    <string name="caption_spoken_language_required" formatted="false">"Choose the spoken language so translation can start."</string>
     <string name="ui_show_captions_78946" formatted="false">"Show captions"</string>
     <string name="ui_connect_cloud_663c4" formatted="false">"Connect cloud"</string>
     <string name="ui_choose_a_model_fefb3" formatted="false">"Choose a model"</string>

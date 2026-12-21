@@ -43,7 +43,10 @@ fun CaptionHome(
     val basic = rememberSetupMode() == SetupMode.BASIC
     val scope = rememberCoroutineScope()
     var options by rememberSaveable { mutableStateOf(false) }
+    var translationSetup by rememberSaveable { mutableStateOf(false) }
+    var sourcePicker by rememberSaveable { mutableStateOf(false) }
     val optionsScroll = rememberScrollState()
+    val translationScroll = rememberScrollState()
     val registry = remember { ModelRegistry.getInstance(context) }
     val registered by registry.registeredModels.collectAsStateWithLifecycle()
     val running by CaptionCaptureService.running.collectAsStateWithLifecycle()
@@ -60,6 +63,7 @@ fun CaptionHome(
     val resumed = rememberCaptionSetupResumeRevision()
     val cfg = config
     if (cfg == null) { LinearProgressIndicator(Modifier.fillMaxWidth()); return }
+    val cloudMode = CloudConfigStore.sttMode(context)
     val usesSpeechPackage = cfg.effectiveEngine.speechBackend != null
     if (usesSpeechPackage) LaunchedEffect(registered, bindings, resumed) {
         try {
@@ -83,12 +87,12 @@ fun CaptionHome(
         }
     }
     val isCloud = cfg.effectiveEngine == CaptionEngineChoice.CLOUD
-    val keyReady = if (!ByokPolicy.FEATURE_BYOK) false else when (CloudConfigStore.sttMode(context)) {
+    val keyReady = if (!ByokPolicy.FEATURE_BYOK) false else when (cloudMode) {
         CloudConfigStore.SttMode.STREAMING_SONIOX -> ApiKeyStore.getSonioxKey(context).isNotBlank()
         CloudConfigStore.SttMode.STREAMING_ELEVENLABS -> ApiKeyStore.getElevenLabsKey(context).isNotBlank()
         CloudConfigStore.SttMode.STREAMING_DEEPGRAM -> ApiKeyStore.getDeepgramKey(context).isNotBlank()
         CloudConfigStore.SttMode.STREAMING_ASSEMBLYAI -> ApiKeyStore.getAssemblyAiKey(context).isNotBlank()
-        else -> !com.sal7one.transiber.byok.cloudSpeechKeyRequired(CloudConfigStore.sttMode(context),CloudConfigStore.provider(context)) || ApiKeyStore.hasOpenAiKey(context)
+        else -> !com.sal7one.transiber.byok.cloudSpeechKeyRequired(cloudMode,CloudConfigStore.provider(context)) || ApiKeyStore.hasOpenAiKey(context)
     }
     val engineReady = when {
         isCloud -> keyReady
@@ -98,8 +102,13 @@ fun CaptionHome(
         else -> registered.any { it.isValid && (cfg.modelId.isBlank() || cfg.modelId == it.id) &&
             it.engineType == if (cfg.effectiveEngine == CaptionEngineChoice.VOSK) ModelEngineType.VOSK else ModelEngineType.WHISPER }
     }
-    val translationReadiness = rememberCaptionTranslationReadiness(cfg, CloudConfigStore.sttMode(context))
+    val translationReadiness = rememberCaptionTranslationReadiness(cfg, cloudMode)
     val needsTranslator = !translationReadiness.ready
+    val needsSpokenLanguage = needsTranslator && translationReadiness.blocker == CaptionTranslationBlocker.SPOKEN_LANGUAGE_REQUIRED
+    fun openTranslationSetup() { options = false; translationSetup = true }
+    fun openLanguageFix() {
+        if (needsSpokenLanguage) sourcePicker = true else openTranslationSetup()
+    }
 
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
@@ -125,13 +134,15 @@ fun CaptionHome(
                 CaptionLanguageFields(cfg, ::update, enabled = !running, compact = true)
                 if (engineReady && cfg.effectiveEngine.speechBackend != null) CaptionSpeechTimingControls(cfg, ::update)
             }
-            FeatureAction(uiText(if (basic) UiR.string.setup_basic_manage else UiR.string.ui_speech_translation_8002b), Icons.Default.Tune, { if (basic) onPresets() else options = true }, detail = if (isCloud) uiText(UiR.string.ui_1_s_audio_sent_to_your_provider_db1f9, uiText.label(cfg.effectiveEngine)) else uiText(UiR.string.ui_1_s_on_this_phone_0832f, uiText.label(cfg.effectiveEngine)))
+            FeatureAction(uiText(if (basic) UiR.string.setup_basic_manage else UiR.string.ui_speech_translation_8002b), Icons.Default.Tune, { if (basic) onPresets() else { translationSetup = false; options = true } }, detail = if (isCloud) uiText(UiR.string.ui_1_s_audio_sent_to_your_provider_db1f9, uiText.label(cfg.effectiveEngine)) else uiText(UiR.string.ui_1_s_on_this_phone_0832f, uiText.label(cfg.effectiveEngine)))
             if (engineChecking) Text(uiText(UiR.string.setup_bundle_preparing), color = MaterialTheme.colorScheme.onSurfaceVariant)
             else if (!engineReady && speechLoadError == null) Text(if (isCloud) uiText(UiR.string.ui_connect_your_cloud_provider_to_start_14c5d) else uiText(UiR.string.ui_choose_a_speech_model_to_start_53e5a))
             if (!engineChecking && needsTranslator) Text(translationReadiness.detail,
                 color = if (translationReadiness.checking) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-            if (!engineChecking && needsTranslator && !translationReadiness.checking) TextButton(onClick = { if (basic) onPresets() else options = true }) { Text(uiText(UiR.string.ui_set_up_translation_1d214)) }
+            if (!engineChecking && needsTranslator && !translationReadiness.checking) TextButton(onClick = { if (needsSpokenLanguage) openLanguageFix() else openTranslationSetup() }) {
+                Text(uiText(if (needsSpokenLanguage) UiR.string.caption_choose_spoken_language else UiR.string.ui_set_up_translation_1d214))
+            }
             (error ?: speechLoadError.takeIf { usesSpeechPackage })?.let { Text(it, color = MaterialTheme.colorScheme.error,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive }) }
 
@@ -142,13 +153,13 @@ fun CaptionHome(
                     when {
                         running -> CaptionCaptureService.show(context)
                         !engineReady -> if (isCloud) onCloud() else if (basic) onPresets() else onModels()
-                        needsTranslator -> if (basic) onPresets() else options = true
+                        needsTranslator -> if (needsSpokenLanguage) openLanguageFix() else openTranslationSetup()
                         else -> scope.launch {
                             pendingWrite?.join()
                             if (!saveFailed) CaptionStartActivity.start(context, config!!.source)
                         }
                     }
-                }) { Text(when { running -> uiText(UiR.string.ui_show_captions_78946); engineChecking -> uiText(UiR.string.setup_bundle_preparing); !engineReady && isCloud -> uiText(UiR.string.ui_connect_cloud_663c4); !engineReady -> uiText(if (basic) UiR.string.setup_presets_title else UiR.string.ui_choose_a_model_fefb3); translationReadiness.checking -> translationReadiness.detail; needsTranslator -> uiText(UiR.string.ui_set_up_translation_1d214); else -> uiText(UiR.string.ui_start_captions_68e1c) }) }
+                }) { Text(when { running -> uiText(UiR.string.ui_show_captions_78946); engineChecking -> uiText(UiR.string.setup_bundle_preparing); !engineReady && isCloud -> uiText(UiR.string.ui_connect_cloud_663c4); !engineReady -> uiText(if (basic) UiR.string.setup_presets_title else UiR.string.ui_choose_a_model_fefb3); translationReadiness.checking -> translationReadiness.detail; needsSpokenLanguage -> uiText(UiR.string.caption_choose_spoken_language); needsTranslator -> uiText(UiR.string.ui_set_up_translation_1d214); else -> uiText(UiR.string.ui_start_captions_68e1c) }) }
                 if (running) IconButton(onClick = { CaptionCaptureService.stop(context) }, modifier = Modifier.size(52.dp)) {
                     Icon(Icons.Default.Stop, uiText(UiR.string.ui_stop_captions_58b64))
                 }
@@ -168,7 +179,7 @@ fun CaptionHome(
         val engines = CaptionEngineChoice.entries.filter { it != CaptionEngineChoice.CLOUD || ByokPolicy.FEATURE_BYOK }
         HomeChoice(uiText(UiR.string.ui_speech_engine_38c0a), uiText.label(cfg.effectiveEngine), engines.map { uiText.label(it) to it }, enabled = !running) { engine ->
             if (engine != cfg.effectiveEngine || engine == CaptionEngineChoice.CLOUD) {
-                update { it.selectCaptionEngine(engine, CloudConfigStore.sttMode(context)) }
+                update { it.selectCaptionEngine(engine, cloudMode) }
             }
         }
         Text(if (isCloud) uiText(UiR.string.ui_audio_goes_to_your_configured_cloud_provider_77561) else uiText(UiR.string.ui_speech_stays_on_this_phone_c93d7), style = MaterialTheme.typography.bodySmall)
@@ -185,6 +196,20 @@ fun CaptionHome(
         }
         if (running) Text(uiText(UiR.string.ui_stop_captions_to_change_setup_19d9d), style = MaterialTheme.typography.bodySmall)
         if (cfg.source == CaptionSource.PLAYBACK_CAPTURE) Text(uiText(UiR.string.ui_some_apps_block_audio_capture_use_microphone_if_captions_stay_sil_60ad2), style = MaterialTheme.typography.bodySmall)
+    }
+    if (sourcePicker) CaptionSourceLanguagePickerDialog(cfg, ::update) { sourcePicker = false }
+    if (translationSetup) FeatureOptionsSheet(uiText(UiR.string.ui_translation_settings_2aee9), { translationSetup = false }, translationScroll) {
+        if (needsSpokenLanguage) Text(uiText(UiR.string.caption_spoken_language_required), color = MaterialTheme.colorScheme.error)
+        CaptionLanguageFields(
+            cfg,
+            ::update,
+            enabled = !running,
+            compact = true,
+            targetChoices = com.sal7one.transiber.translation.captionTranslationChoices(cfg, cloudMode),
+        )
+        HorizontalDivider()
+        com.sal7one.transiber.translation.CaptionTranslatorChooser(cfg, ::update, onModels, enabled = !running)
+        if (running) Text(uiText(UiR.string.ui_stop_captions_to_change_setup_19d9d), style = MaterialTheme.typography.bodySmall)
     }
 }
 
