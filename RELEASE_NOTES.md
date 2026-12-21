@@ -121,6 +121,13 @@ gone, so it cannot be updated in place:
   matching download record drops back to downloaded so it can be installed
   again, and the selection is cleared when the deleted model was current. The
   action is refused while live captions or reading is running.
+- Installed speech models also have a 「导出已安装模型」 action on their library
+  card. It saves the verified private copy to a file location chosen in the
+  system picker: Whisper GGML models as the raw `.bin`, package and folder
+  models as a ZIP (Hearth speech packages keep `hearth-speech.json` at the
+  archive root, so they can be imported again on another device). Because it
+  reads the installed copy, exporting still works after the original download
+  or imported archive is gone.
 
 ## Build and CI
 
