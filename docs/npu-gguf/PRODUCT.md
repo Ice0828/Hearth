@@ -614,15 +614,23 @@ Vulkan 4.68–4.83 s；turbo NPU 4.78–5.20 s / Vulkan 4.27–4.57 s。
 7. **性能数据口径**：设备 elapsed 为单次 `transcribeBatch`（含 mel/图执行/CPU
    投影，不含模型加载）；不同日/温度/后台会有波动；host CPU whisper.cpp 仅作
    数值参考，不作为性能基线。
-8. **Whisper Hexagon NPU 与 Cohere NPU 进程内互斥**：二者各自为整个 app 进程持有
-   HTP0 会话及 8 MB VTCM 分配（Whisper 侧为 `libhearth_whisper_hexagon.so` +
-   `libggml-hexagon.so`，Cohere 侧为 `libhearth_transcribe_cpp_npu.so`），同一进程
-   内只有先初始化的一方能用；Redmi K60 (v69) 上第二个会话会报 `HTP0 failed to start
-   session: 0x80000402`（AEE_ENOMEMORY）。app 现于进程内跟踪归属：Whisper 显式选
-   `NPU` 或 Cohere 显式选 `NPU` 而另一方已占用时直接给出可操作错误；Whisper `AUTO`
-   冲突时改用 Vulkan 并在字幕下显示可见提示；Cohere `NPU` 原生透明回退 CPU 时标签
-   改显 `CPU` 并提示原因；Whisper `AUTO` 实际落到 Vulkan/CPU 时也会提示。切换 NPU
-   系列需完全关闭并重新打开 Hearth，仅停止/重开字幕会话或重选引擎无效。
+8. **Whisper Hexagon NPU 与 Cohere NPU 共用一套 ggml-hexagon**：二者现在链接同一组
+   共享 `libggml*.so`（由 llama.cpp `fe27d4cb` 统一构建，合并 transcribe 兼容补丁、
+   HTP prefix-map 补丁、FA M1 HVX 补丁与 HTP session 释放补丁），进程内只有一个
+   ggml-hexagon 注册表和一个 HTP0 会话；Cohere NPU 的 `libhearth_transcribe_cpp_npu.so`
+   不再静态编译 ggml，而是 NEEDED 同一套 `libggml.so` / `libggml-base.so` /
+   `libggml-cpu.so` / `libggml-hexagon.so`，两边引用同一个 `libggml-htp-v69.so` DSP
+   skeleton。Whisper 或 Cohere 释放最后一个 HTP backend/buffer 后（`whisper_free` /
+   Cohere 引擎销毁或 NPU→CPU 回退）会调用
+   `ggml_backend_hexagon_release_session("HTP0")` 释放 HTP 会话和 8 MB VTCM，下一次
+   创建 backend 时惰性重建；因此原生层不再把 HTP0 持有到进程退出，其他 app 或后续
+   重新初始化不再被已释放的会话阻塞。剩余限制在设备层：VTCM 由所有 HTP 使用方共享，
+   其他 app 占用时初始化仍可能报 `0x80000402`（AEE_ENOMEMORY）。app 层保留
+   `NpuHtpGuard` 作为兜底（避免并发双持时给出不可操作错误），其提示与切换限制仍以
+   app 逻辑为准。另注意 `whisper_hexagon_plugin.cpp` 在
+   `describeDeviceInternal()` / 初始化时设置的 `GGML_HEXAGON_FA_M1_HVX=1` 现在作用于
+   共享注册表（`setenv(..., 0)` 不覆盖已有值），Cohere 后续会话也会继承该环境变量，
+   需在真机测量 Cohere 输出与性能。
 
 ## 9. 相关文件
 

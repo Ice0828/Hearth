@@ -25,7 +25,9 @@ OUT="${HEARTH_HEXAGON_OUT:-$ROOT/out}"
 LLAMA_PIN="fe27d4cb406fb5a92b4cb9b243fdc4f4d09816ee"
 PLUGIN_SRC="$REPO/common-jni/src/main/cpp/whisper/hexagon"
 PATCH_FILE="$REPO/scripts/whisper/hexagon/patches/0001-hexagon-fa-m1-hvx.patch"
+RELEASE_SESSION_PATCH="$REPO/scripts/whisper/hexagon/patches/0002-hexagon-release-session.patch"
 PREFIX_MAP_PATCH="$REPO/scripts/speech/patches/ggml-hexagon-htp-prefix-map.patch"
+COMPAT_PATCH="$REPO/scripts/speech/patches/ggml-1.2.0-transcribe-compat.patch"
 
 [[ -d "$LLAMA_SRC/.git" ]] || {
   echo "Missing pinned llama.cpp checkout: $LLAMA_SRC" >&2
@@ -48,6 +50,18 @@ fi
 if ! grep -q 'ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}=ggml/src/ggml-hexagon' \
     "$LLAMA_SRC/ggml/src/ggml-hexagon/CMakeLists.txt"; then
   git -C "$LLAMA_SRC" apply "$PREFIX_MAP_PATCH"
+fi
+# The shared ggml also serves Cohere NPU, so carry transcribe.cpp's ggml
+# compatibility patch (registration filter + device_uuid) on the same tree.
+# The patch is rooted at ggml/; apply it with --directory=ggml from the repo.
+if ! grep -q 'ggml_backend_set_reg_filter' "$LLAMA_SRC/ggml/include/ggml-backend.h"; then
+  git -C "$LLAMA_SRC" apply --check --directory=ggml "$COMPAT_PATCH"
+  git -C "$LLAMA_SRC" apply --directory=ggml "$COMPAT_PATCH"
+fi
+# Release the HTP session/VTCM once both plugins free their last HTP backend.
+if ! grep -q 'ggml_backend_hexagon_release_session' "$LLAMA_SRC/ggml/include/ggml-hexagon.h"; then
+  git -C "$LLAMA_SRC" apply --check "$RELEASE_SESSION_PATCH"
+  git -C "$LLAMA_SRC" apply "$RELEASE_SESSION_PATCH"
 fi
 mkdir -p "$LLAMA_SRC/examples/hearth-whisper-hexagon"
 cp -a "$PLUGIN_SRC/whisper_hexagon_plugin.cpp" "$PLUGIN_SRC/CMakeLists.txt" "$PLUGIN_SRC/exports.map" \

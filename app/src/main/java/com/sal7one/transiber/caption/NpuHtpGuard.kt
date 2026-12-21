@@ -2,13 +2,15 @@ package com.sal7one.transiber.caption
 
 import com.sal7one.common_jni.engine.whisper.WhisperAcceleration
 
-/** Which NPU family currently holds the process-wide Hexagon HTP/VTCM session. */
+/** Which NPU family currently owns the process-wide Hexagon HTP/VTCM session. */
 enum class NpuHtpOwner { WHISPER, COHERE }
 
 /**
- * Process-wide Hexagon NPU ownership. Both Whisper Hexagon and Cohere NPU keep
- * their HTP0 session (including the 8 MB VTCM allocation) for the lifetime of
- * the app process, so only the family that initialized first can use it.
+ * Process-wide Hexagon NPU ownership guard, kept as an app-level safety net.
+ * Whisper Hexagon and Cohere NPU now share one ggml-hexagon registry and one
+ * HTP session (released when the last HTP backend is freed), but the app still
+ * tracks which family currently owns HTP/VTCM so a conflicting request gets an
+ * actionable error instead of a raw HTP init failure.
  * Set only after a successful engine load; tests can reset it.
  */
 object NpuHtpGuard {

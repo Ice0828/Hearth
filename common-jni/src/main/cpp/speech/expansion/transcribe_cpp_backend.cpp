@@ -5,6 +5,9 @@
 #include "../utterance_segmenter.h"
 #include "transcribe.h"
 #include "transcribe/voxtral_realtime.h"
+#if defined(HEARTH_TRANSCRIBE_HEXAGON)
+#include "ggml-hexagon.h"
+#endif
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -142,10 +145,24 @@ struct Recognizer {
                 [this](const DecodeJob& job) { decode(job); });
         }
     }
+#if defined(HEARTH_TRANSCRIBE_HEXAGON)
+    ~Recognizer() {
+        decoder.reset();
+        resetBackend();
+    }
+#endif
     void resetBackend() {
+#if defined(HEARTH_TRANSCRIBE_HEXAGON)
+        const bool hadBackend = model != nullptr || session != nullptr || speakers != nullptr;
+#endif
         speakers.reset();
         session.reset();
         model.reset();
+#if defined(HEARTH_TRANSCRIBE_HEXAGON)
+        // All transcribe backends/buffers are gone; release the shared HTP
+        // session + VTCM so another plugin or app can initialize HTP0.
+        if (hadBackend) ggml_backend_hexagon_release_session("HTP0");
+#endif
     }
     std::string resolvedBackend() const {
         const char* backend = transcribe_model_backend(model.get());

@@ -1,0 +1,105 @@
+diff -ruN a/ggml/include/ggml-hexagon.h b/ggml/include/ggml-hexagon.h
+--- a/ggml/include/ggml-hexagon.h	2026-12-21 12:54:10.918610339 +0800
++++ b/ggml/include/ggml-hexagon.h	2026-12-21 12:54:10.954862097 +0800
+@@ -14,6 +14,13 @@
+ 
+ GGML_BACKEND_API ggml_backend_reg_t ggml_backend_hexagon_reg(void);
+ 
++// Release the HTP session (and its VTCM allocation) held by the named Hexagon
++// device, e.g. "HTP0". The device stays registered and recreates its session
++// lazily on the next backend/buffer use. Safe when no session exists.
++// Contract: call only after all backends and buffers for that device have been
++// freed, and never concurrently with an in-flight compute on that session.
++GGML_BACKEND_API void ggml_backend_hexagon_release_session(const char * dev_name);
++
+ #ifdef  __cplusplus
+ }
+ #endif
+diff -ruN a/ggml/src/ggml-hexagon/ggml-hexagon.cpp b/ggml/src/ggml-hexagon/ggml-hexagon.cpp
+--- a/ggml/src/ggml-hexagon/ggml-hexagon.cpp	2026-12-21 12:54:10.920442761 +0800
++++ b/ggml/src/ggml-hexagon/ggml-hexagon.cpp	2026-12-21 12:54:10.955235991 +0800
+@@ -413,6 +413,7 @@
+     ggml_backend_buffer_type fence_buffer_type = {};
+ 
+     std::unique_ptr<ggml_hexagon_session> sess;
++    std::mutex                            session_mutex;
+ 
+     ggml_backend_hexagon_device_context(int dev_id, const ggml_hexagon_device_config & config, ggml_backend_dev_t dev);
+     ~ggml_backend_hexagon_device_context();
+@@ -420,11 +421,20 @@
+     const char * c_name() const { return config.name.c_str(); }
+ 
+     ggml_hexagon_session * session() {
++        std::lock_guard<std::mutex> lock(session_mutex);
+         if (!sess) {
+             sess = std::make_unique<ggml_hexagon_session>(config, dev);
+         }
+         return sess.get();
+     }
++
++    void release_session() {
++        std::lock_guard<std::mutex> lock(session_mutex);
++        if (sess) {
++            GGML_LOG_INFO("ggml-hex: %s releasing device session\n", c_name());
++            sess.reset();
++        }
++    }
+ };
+ 
+ struct ggml_backend_hexagon_buffer_type_context {
+@@ -4109,6 +4119,9 @@
+     /* .get_proc_address = */ ggml_backend_hexagon_get_proc_address,
+ };
+ 
++static std::mutex         g_hexagon_reg_mutex;
++static ggml_backend_reg * g_hexagon_reg = nullptr;
++
+ ggml_backend_reg_t ggml_backend_hexagon_reg(void) {
+     static bool initialized = false;
+ 
+@@ -4117,8 +4130,7 @@
+                                     /* .context     = */ NULL };
+ 
+     {
+-        static std::mutex           mutex;
+-        std::lock_guard<std::mutex> lock(mutex);
++        std::lock_guard<std::mutex> lock(g_hexagon_reg_mutex);
+         if (!initialized) {
+             auto nErr = htpdrv_init();
+             if (nErr != AEE_SUCCESS) {
+@@ -4126,6 +4138,7 @@
+             }
+ 
+             ggml_hexagon_init(&reg);
++            g_hexagon_reg = &reg;
+         }
+ 
+         initialized = true;
+@@ -4134,4 +4147,27 @@
+     return &reg;
+ }
+ 
++// Release the HTP session + VTCM for one device so other apps or a later
++// re-init can claim them. Callers must ensure every backend and buffer for the
++// device is gone and no compute is in flight; the next session() recreates it.
++void ggml_backend_hexagon_release_session(const char * dev_name) {
++    if (!dev_name || !*dev_name) {
++        return;
++    }
++
++    std::lock_guard<std::mutex> lock(g_hexagon_reg_mutex);
++    if (!g_hexagon_reg || !g_hexagon_reg->context) {
++        return;
++    }
++
++    auto hreg = static_cast<ggml_hexagon_registry *>(g_hexagon_reg->context);
++    for (size_t i = 0; i < opt_ndev; i++) {
++        auto dev_ctx = static_cast<ggml_backend_hexagon_device_context *>(hreg->devices[i].context);
++        if (dev_ctx && std::strcmp(dev_ctx->c_name(), dev_name) == 0) {
++            dev_ctx->release_session();
++            return;
++        }
++    }
++}
++
+ GGML_BACKEND_DL_IMPL(ggml_backend_hexagon_reg)

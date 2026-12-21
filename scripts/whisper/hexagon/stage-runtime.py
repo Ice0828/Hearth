@@ -59,6 +59,9 @@ def load_sources():
         'scripts/whisper/hexagon/build-runtime.sh',
         'scripts/whisper/hexagon/stage-runtime.py',
         'scripts/whisper/hexagon/patches/0001-hexagon-fa-m1-hvx.patch',
+        'scripts/whisper/hexagon/patches/0002-hexagon-release-session.patch',
+        'scripts/speech/patches/ggml-1.2.0-transcribe-compat.patch',
+        'scripts/speech/patches/ggml-hexagon-htp-prefix-map.patch',
         'scripts/whisper/hexagon/README.md',
         'scripts/native_abis.py',
     ]
@@ -150,7 +153,12 @@ licenses = root / 'common-jni/src/main/assets/licenses/whisper-hexagon'
 licenses.mkdir(parents=True, exist_ok=True)
 shutil.copy2(root / 'common-jni/src/main/cpp/whisper/upstream/LICENSE', licenses / 'whisper-LICENSE')
 shutil.copy2(llama_src / 'LICENSE', licenses / 'llama.cpp-LICENSE')
-shutil.copy2(root / 'scripts/whisper/hexagon/patches/0001-hexagon-fa-m1-hvx.patch', licenses / '0001-hexagon-fa-m1-hvx.patch')
+for patch_name in ('0001-hexagon-fa-m1-hvx.patch', '0002-hexagon-release-session.patch'):
+    shutil.copy2(root / 'scripts/whisper/hexagon/patches' / patch_name, licenses / patch_name)
+shutil.copy2(root / 'scripts/speech/patches/ggml-1.2.0-transcribe-compat.patch',
+             licenses / 'ggml-1.2.0-transcribe-compat.patch')
+shutil.copy2(root / 'scripts/speech/patches/ggml-hexagon-htp-prefix-map.patch',
+             licenses / 'ggml-hexagon-htp-prefix-map.patch')
 
 record = {
     'abi': ABI,
@@ -169,7 +177,7 @@ record = {
     'dspSkeleton': {'name': 'libggml-htp-v69.so', 'sha256': sha(htp_target),
                     'format': 'ELF32 little-endian DYN EM_QDSP6', 'machine': DSP_MACHINE},
     'selection': 'AUTO tries Hexagon NPU -> Vulkan -> CPU on ARM64; missing library, failed initialization or failed inference falls back; explicit npu/vulkan/cpu keep force semantics; test-only HEARTH_WHISPER_ACCELERATION env or debug.hearth.whisper_acceleration property overrides.',
-    'coexistence': 'Loaded RTLD_LOCAL and retained for process lifetime; plugin exports only hearth_whisper_hexagon_api_v1; libggml*.so have unique SONAMEs and are never linked by the statically linked Vulkan DSO.',
+    'coexistence': 'One shared libggml*.so family (llama.cpp Hexagon tree with transcribe compat + session-release patches) is linked by both Whisper Hexagon and Cohere NPU, so one ggml-hexagon registry and one HTP session/VTCM exist per process; the HTP session is released when the last HTP backend is freed. Loaded RTLD_LOCAL; plugin exports only hearth_whisper_hexagon_api_v1; libggml*.so have unique SONAMEs and are never linked by the statically linked Vulkan DSO.',
 }
 (licenses / 'runtime-build.json').write_text(json.dumps(record, indent=2) + '\n')
 update_checksums(lib_root)

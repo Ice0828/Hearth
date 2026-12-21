@@ -13,11 +13,23 @@ missing, initialization fails, or inference returns an error. The explicit
   logit filters/sampling, and the versioned `hearth_whisper_hexagon_api_v1` table.
 - `patches/0001-hexagon-fa-m1-hvx.patch` — selects HVX flash attention for M=1
   decoder steps (HMX pads M=1 to 64 rows) on top of llama.cpp PR #34082.
+- `patches/0002-hexagon-release-session.patch` — adds
+  `ggml_backend_hexagon_release_session()` so the HTP session/VTCM is released
+  when the last HTP backend/buffer for the device is gone.
+- `scripts/speech/patches/ggml-1.2.0-transcribe-compat.patch` — transcribe.cpp's
+  ggml 1.2.0 compatibility patch (backend registration filter and
+  `device_uuid`), applied to the same llama.cpp tree.
+- `scripts/speech/patches/ggml-hexagon-htp-prefix-map.patch` — keeps builder
+  paths out of the HTP DSP skeleton.
 - Staged files in `common-jni/src/main/jniLibs/arm64-v8a/`:
   `libhearth_whisper_hexagon.so`, `libggml.so`, `libggml-base.so`,
   `libggml-cpu.so`, `libggml-hexagon.so` (Android ELF64, 16 KiB aligned), and
   `libggml-htp-v69.so` (ELF32 Qualcomm DSP6 FastRPC skeleton, never linked by the
-  Android linker; it must sit beside `libggml-hexagon.so`).
+  Android linker; it must sit beside `libggml-hexagon.so`). The same
+  `libggml*.so` family is linked by the Cohere NPU expansion DSO
+  (`libhearth_transcribe_cpp_npu.so`) so the process has one ggml-hexagon
+  registry and one HTP session; both plugins share the single staged
+  `libggml-htp-v69.so`.
 - `common-jni/src/main/assets/licenses/whisper-hexagon/runtime-build.json` —
   upstream revision, source-set digest, binary hashes, toolchain and selection.
 
@@ -61,5 +73,9 @@ value with `auto`, `npu`, `force-npu`, `vulkan`, `force-vulkan`, `cpu` or
 
 The plugin is loaded with `RTLD_LOCAL` and retained for process lifetime so
 its `libggml*.so` / `libggml-htp-v69.so` dependencies and HTP callbacks stay
-alive; the Vulkan DSO keeps its own statically linked hidden GGML. Both can
-be used in one process without soname or symbol clashes.
+alive; the Vulkan DSO keeps its own statically linked hidden GGML. The Whisper
+plugin and the Cohere NPU expansion DSO link the same shared `libggml*.so`
+family (one ggml-hexagon registry and one HTP session per process), and release
+the HTP session via `ggml_backend_hexagon_release_session("HTP0")` when their
+last HTP backend is freed. Both can be used in one process without soname or
+symbol clashes.
