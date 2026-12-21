@@ -150,6 +150,50 @@ class NpuHtpGuardTest {
     }
 
     @Test
+    fun releasingWhisperUnblocksCohereNpu() {
+        NpuHtpGuard.owner = NpuHtpOwner.WHISPER
+        assertEquals(COHERE_NPU_CONFLICT_ERROR, cohereNpuConflictError(NpuHtpGuard.owner))
+        NpuHtpGuard.release(NpuHtpOwner.WHISPER)
+        assertNull(NpuHtpGuard.owner)
+        assertNull(cohereNpuConflictError(NpuHtpGuard.owner))
+    }
+
+    @Test
+    fun releasingCohereUnblocksWhisperNpuAndAuto() {
+        NpuHtpGuard.owner = NpuHtpOwner.COHERE
+        assertEquals(WHISPER_NPU_CONFLICT_ERROR,
+            planWhisperAcceleration(WhisperAcceleration.NPU, NpuHtpGuard.owner).error)
+        NpuHtpGuard.release(NpuHtpOwner.COHERE)
+        assertNull(NpuHtpGuard.owner)
+        for (requested in listOf(WhisperAcceleration.NPU, WhisperAcceleration.AUTO)) {
+            val plan = planWhisperAcceleration(requested, NpuHtpGuard.owner)
+            assertEquals(requested, plan.acceleration)
+            assertNull(plan.error)
+            assertNull(plan.notice)
+        }
+    }
+
+    @Test
+    fun releasingAnotherFamilyOrNullDoesNotClearCurrentOwner() {
+        NpuHtpGuard.owner = NpuHtpOwner.WHISPER
+        NpuHtpGuard.release(NpuHtpOwner.COHERE)
+        assertEquals(NpuHtpOwner.WHISPER, NpuHtpGuard.owner)
+        NpuHtpGuard.release(null)
+        assertEquals(NpuHtpOwner.WHISPER, NpuHtpGuard.owner)
+    }
+
+    @Test
+    fun sequentialWhisperRestartReclaimsNpuOwnership() {
+        NpuHtpGuard.owner = NpuHtpOwner.WHISPER
+        NpuHtpGuard.release(NpuHtpOwner.WHISPER)
+        val plan = planWhisperAcceleration(WhisperAcceleration.NPU, NpuHtpGuard.owner)
+        assertEquals(WhisperAcceleration.NPU, plan.acceleration)
+        assertNull(plan.error)
+        NpuHtpGuard.owner = NpuHtpOwner.WHISPER
+        assertEquals(NpuHtpOwner.WHISPER, NpuHtpGuard.owner)
+    }
+
+    @Test
     fun guardOwnerIsProcessWideAndResettable() {
         assertNull(NpuHtpGuard.owner)
         NpuHtpGuard.owner = NpuHtpOwner.WHISPER

@@ -13,9 +13,12 @@ missing, initialization fails, or inference returns an error. The explicit
   logit filters/sampling, and the versioned `hearth_whisper_hexagon_api_v1` table.
 - `patches/0001-hexagon-fa-m1-hvx.patch` — selects HVX flash attention for M=1
   decoder steps (HMX pads M=1 to 64 rows) on top of llama.cpp PR #34082.
-- `patches/0002-hexagon-release-session.patch` — adds
-  `ggml_backend_hexagon_release_session()` so the HTP session/VTCM is released
-  when the last HTP backend/buffer for the device is gone.
+- `patches/0002-hexagon-release-session.patch` — adds the
+  `ggml_backend_hexagon_release_session()` runtime API. It stays built for
+  runtime compatibility, but the Whisper and Cohere adapters intentionally do
+  not release HTP0 on engine destroy (item 111: releasing it makes the next
+  fastrpc open fail with `apps_dev_init ... File exists` on the Redmi K60 app
+  path). The shared session is held for the process lifetime.
 - `scripts/speech/patches/ggml-1.2.0-transcribe-compat.patch` — transcribe.cpp's
   ggml 1.2.0 compatibility patch (backend registration filter and
   `device_uuid`), applied to the same llama.cpp tree.
@@ -75,7 +78,8 @@ The plugin is loaded with `RTLD_LOCAL` and retained for process lifetime so
 its `libggml*.so` / `libggml-htp-v69.so` dependencies and HTP callbacks stay
 alive; the Vulkan DSO keeps its own statically linked hidden GGML. The Whisper
 plugin and the Cohere NPU expansion DSO link the same shared `libggml*.so`
-family (one ggml-hexagon registry and one HTP session per process), and release
-the HTP session via `ggml_backend_hexagon_release_session("HTP0")` when their
-last HTP backend is freed. Both can be used in one process without soname or
-symbol clashes.
+family (one ggml-hexagon registry and one process-lifetime HTP session), which
+is created lazily and reused by later Whisper/Cohere engines. The adapters do
+not call `ggml_backend_hexagon_release_session("HTP0")` on destroy; doing so
+breaks the next fastrpc open in the same app process on Redmi K60 (item 111).
+Both can be used in one process without soname or symbol clashes.

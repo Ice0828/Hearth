@@ -703,14 +703,20 @@ Vulkan 4.68–4.83 s；turbo NPU 4.78–5.20 s / Vulkan 4.27–4.57 s。
    ggml-hexagon 注册表和一个 HTP0 会话；Cohere NPU 的 `libhearth_transcribe_cpp_npu.so`
    不再静态编译 ggml，而是 NEEDED 同一套 `libggml.so` / `libggml-base.so` /
    `libggml-cpu.so` / `libggml-hexagon.so`，两边引用同一个 `libggml-htp-v69.so` DSP
-   skeleton。Whisper 或 Cohere 释放最后一个 HTP backend/buffer 后（`whisper_free` /
-   Cohere 引擎销毁或 NPU→CPU 回退）会调用
-   `ggml_backend_hexagon_release_session("HTP0")` 释放 HTP 会话和 8 MB VTCM，下一次
-   创建 backend 时惰性重建；因此原生层不再把 HTP0 持有到进程退出，其他 app 或后续
-   重新初始化不再被已释放的会话阻塞。剩余限制在设备层：VTCM 由所有 HTP 使用方共享，
-   其他 app 占用时初始化仍可能报 `0x80000402`（AEE_ENOMEMORY）。app 层保留
-   `NpuHtpGuard` 作为兜底（避免并发双持时给出不可操作错误），其提示与切换限制仍以
-   app 逻辑为准。另注意 `whisper_hexagon_plugin.cpp` 在
+   skeleton。共享的 HTP0 会话（含 8 MB VTCM）在第一次创建 HTP backend 时建立并保持到
+   进程结束，之后的 Whisper/Cohere 引擎（同模型重启、语言切换、跨模型切换）直接复用，
+   不在引擎销毁时释放。`0002-hexagon-release-session.patch` 提供的
+   `ggml_backend_hexagon_release_session()` API 仍保留在运行时构建中，但
+   `whisper_hexagon_plugin.cpp` 的 `destroyContext` 与 `transcribe_cpp_backend.cpp`
+   的 `resetBackend`/`~Recognizer` 故意不调用它：在 Redmi K60 的 app 路径上，释放旧
+   会话后 vendor fastrpc 内核仍能看到该 app tgid 的旧 `fastrpc_file`，下一次 open 会
+   以 `apps_dev_init failed for domain 3, errno File exists` /
+   `ggml-hex: failed to open session` 失败（item 111）。因此不要把释放调用重新加回
+   引擎销毁路径。剩余限制：VTCM/HTP 在 Hearth 运行期间由本进程独占持有（与统一前
+   行为相同），其他 app 同时初始化可能报 `0x80000402`（AEE_ENOMEMORY），完全关闭
+   Hearth 后释放。app 层 `NpuHtpGuard` 在引擎释放（正常停止、暂停、shutdown、取消加载）
+   时清除归属，顺序切换 Whisper NPU ↔ Cohere NPU 不再被拦截；仅在真正并发重叠加载
+   时给出可操作错误。另注意 `whisper_hexagon_plugin.cpp` 在
    `describeDeviceInternal()` / 初始化时设置的 `GGML_HEXAGON_FA_M1_HVX=1` 现在作用于
    共享注册表（`setenv(..., 0)` 不覆盖已有值），Cohere 后续会话也会继承该环境变量，
    需在真机测量 Cohere 输出与性能。
