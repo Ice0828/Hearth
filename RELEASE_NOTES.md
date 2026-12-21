@@ -92,6 +92,17 @@ gone, so it cannot be updated in place:
   `-ffile-prefix-map`, so the shipped 1,751,144-byte
   `libggml-htp-v69.so` (sha256 `0c12c30f…`) carries no builder paths and both
   recipes produce the identical file.
+- Whisper Hexagon NPU and Cohere NPU now share one ggml-hexagon runtime
+  (llama.cpp `fe27d4cb` with the transcribe compatibility, HTP prefix-map and
+  session-release patches). The Cohere NPU adapter links the same staged
+  `libggml*.so` files and the same `libggml-htp-v69.so` DSP skeleton instead of
+  compiling its own copy, so the process has a single Hexagon registry and a
+  single HTP0 session. Both plugins release the HTP session and its 8 MB VTCM
+  when the last HTP backend is freed, and a later backend re-creates it lazily.
+  The app-level `NpuHtpGuard` stays as a safety net with actionable errors, and
+  a Whisper NPU start-up failure (for example `HTP0 failed to start session`)
+  is now reported in plain words instead of a raw error code.
+- CPU and Vulkan speech runtimes are unchanged by the unification.
 
 ## UI
 
