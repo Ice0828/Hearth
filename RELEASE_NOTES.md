@@ -114,6 +114,13 @@ gone, so it cannot be updated in place:
   does (the system choice cannot be remembered and device-audio capture needs
   audio from every app). The start screen also remembers the last
   Device audio / Microphone choice.
+- Installed speech models now have a 「删除已安装模型」 action on their library
+  card. After a confirmation that spells out the consequences, it deletes only
+  Hearth's verified private copy (and the publisher receipt) and frees that
+  storage, leaving the original imported or downloaded file untouched; the
+  matching download record drops back to downloaded so it can be installed
+  again, and the selection is cleared when the deleted model was current. The
+  action is refused while live captions or reading is running.
 
 ## Build and CI
 
