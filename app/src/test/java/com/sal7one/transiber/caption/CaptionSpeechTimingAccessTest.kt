@@ -44,6 +44,7 @@ class CaptionSpeechTimingAccessTest {
     private lateinit var previousConfig: CaptionOverlayConfig
     private lateinit var previousSetupMode: SetupMode
     private var previousTuning: SpeechTuning? = null
+    private var previousWhisperTuning: SpeechTuning? = null
     private lateinit var speechRoot: File
     private lateinit var speechId: String
     private var composed = false
@@ -54,6 +55,8 @@ class CaptionSpeechTimingAccessTest {
         previousSetupMode = SetupModeStore.current(context)
         previousTuning = SpeechTuningStore.tuning(context, profile.id).first()
         SpeechTuningStore.clear(context, profile.id)
+        previousWhisperTuning = SpeechTuningStore.tuning(context, SpeechTuning.WHISPER_PROFILE_ID).first()
+        SpeechTuningStore.clear(context, SpeechTuning.WHISPER_PROFILE_ID)
         SetupModeStore.setMode(context, SetupMode.BASIC)
         assertFalse("This host fixture must never replace a running overlay", CaptionCaptureService.running.value)
         speechId = "speech-${UUID.randomUUID()}"
@@ -69,6 +72,8 @@ class CaptionSpeechTimingAccessTest {
             if (::previousConfig.isInitialized) CaptionConfigStore.update(context) { previousConfig }
             previousTuning?.let { SpeechTuningStore.save(context, profile.id, it) }
                 ?: SpeechTuningStore.clear(context, profile.id)
+            previousWhisperTuning?.let { SpeechTuningStore.save(context, SpeechTuning.WHISPER_PROFILE_ID, it) }
+                ?: SpeechTuningStore.clear(context, SpeechTuning.WHISPER_PROFILE_ID)
         }
         if (::previousSetupMode.isInitialized) SetupModeStore.setMode(context, previousSetupMode)
         if (::speechRoot.isInitialized) speechRoot.deleteRecursively()
@@ -134,6 +139,55 @@ class CaptionSpeechTimingAccessTest {
         assertEquals(SetupMode.BASIC, SetupModeStore.current(context))
     }
 
+    @Test fun whisperTimingRendersInOverlaySavesUnderWhisperKeyAndRestartsSpeech() {
+        val config = MutableStateFlow(selectedWhisper())
+        val engine = MutableStateFlow(CaptionEngineController.State(status = CaptionEngineController.Status.RUNNING,
+            history = listOf(CaptionLine("Spoken words remain unchanged"))))
+        val timingChanges = AtomicInteger()
+        val otherBefore = runBlocking { SpeechTuningStore.current(context, profile.id) }
+        composed = true
+        compose.setContent {
+            MaterialTheme { UiLocaleProvider {
+                if (visible.value) CaptionOverlayWindow(config, engine, { transform ->
+                    val before = config.value
+                    val after = transform(before)
+                    if (after.speechSelectionRevision != before.speechSelectionRevision) timingChanges.incrementAndGet()
+                    config.value = after
+                }, onDrag = { _, _ -> }, onClose = {}, onClear = {}, availableHeightDp = 1000f)
+            } }
+        }
+        compose.onNodeWithContentDescription(context.getString(R.string.ui_caption_settings_da0c8)).assertIsDisplayed().performClick()
+        compose.onNodeWithText(context.getString(R.string.ui_cc_translation_508d4)).assertIsDisplayed().performClick()
+        compose.waitUntil(15_000) {
+            compose.onAllNodesWithTag(whisperTag(SpeechTuning.WHISPER_STANDARD)).fetchSemanticsNodes().any {
+                !it.config.contains(SemanticsProperties.Disabled)
+            }
+        }
+        compose.onNodeWithTag(whisperTag(SpeechTuning.WHISPER_STANDARD)).performScrollTo().assertIsDisplayed().assertIsSelected()
+        val before = config.value
+        compose.onNodeWithTag(whisperTag(SpeechTuning.RESPONSIVE)).performScrollTo().assertIsDisplayed().performClick()
+        compose.waitUntil(15_000) {
+            timingChanges.get() == 1 &&
+                runBlocking { SpeechTuningStore.current(context, SpeechTuning.WHISPER_PROFILE_ID) } == SpeechTuning.RESPONSIVE
+        }
+        compose.onNodeWithTag(whisperTag(SpeechTuning.RESPONSIVE)).assertIsSelected()
+        compose.runOnIdle {
+            assertEquals(before.copy(speechSelectionRevision = before.speechSelectionRevision + 1), config.value)
+            assertEquals(1, timingChanges.get())
+        }
+        assertEquals(SpeechTuning.RESPONSIVE,
+            runBlocking { SpeechTuningStore.tuning(context, SpeechTuning.WHISPER_PROFILE_ID).first() })
+        assertEquals(otherBefore, runBlocking { SpeechTuningStore.current(context, profile.id) })
+        assertEquals(SetupMode.BASIC, SetupModeStore.current(context))
+    }
+
+    private fun selectedWhisper() = CaptionOverlayConfig(engine = CaptionEngineChoice.WHISPER,
+        modelId = "whisper-model", source = CaptionSource.MIC, mode = CaptionMode.CAPTIONS,
+        streamLanguage = "en", speechSelectionRevision = 37, target = TranslationTarget.ARABIC,
+        localTranslationEnabled = false, textTranslationProviderId = "local",
+        localTranslationModelId = "ct2-small100-int8", theme = CaptionTheme.HIGH_CONTRAST,
+        widthPercent = 76, bubbleHeightDp = 222, backgroundOpacity = 64)
+
     private fun selected() = CaptionOverlayConfig(engine = CaptionEngineChoice.PHONON, modelId = speechId,
         source = CaptionSource.MIC, mode = CaptionMode.CAPTIONS, streamLanguage = "en",
         speechSelectionRevision = 37, target = TranslationTarget.ARABIC, localTranslationEnabled = false,
@@ -141,6 +195,7 @@ class CaptionSpeechTimingAccessTest {
         theme = CaptionTheme.HIGH_CONTRAST, widthPercent = 76, bubbleHeightDp = 222, backgroundOpacity = 64)
 
     private fun tag(tuning: SpeechTuning) = "speech-timing-${profile.id}-preset-${tuning.maxUtteranceMs}"
+    private fun whisperTag(tuning: SpeechTuning) = "speech-timing-whisper-preset-${tuning.maxUtteranceMs}"
     private fun persisted() = runBlocking { SpeechTuningStore.current(context, profile.id) }
     private fun awaitPreset() {
         compose.waitUntil(15_000) {

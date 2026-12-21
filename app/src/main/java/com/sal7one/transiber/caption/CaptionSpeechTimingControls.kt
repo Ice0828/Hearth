@@ -30,7 +30,20 @@ internal fun CaptionSpeechTimingControls(
 ) {
     val context = LocalContext.current
     val engine = config.effectiveEngine
-    if (engine.speechBackend == null || !LocalModelPolicy.allowed(context)) return
+    if (!LocalModelPolicy.allowed(context)) return
+    if (engine == CaptionEngineChoice.WHISPER) {
+        val modelId = config.modelId
+        SpeechWindowTuningSection(
+            profileId = SpeechTuning.WHISPER_PROFILE_ID,
+            profileLabel = "Whisper",
+            onApplied = {
+                update { it.afterSpeechTimingSaved(engine, modelId) }
+            },
+            enabled = enabled,
+        )
+        return
+    }
+    if (engine.speechBackend == null) return
     val bindings by ModelSourceBindings.checks.collectAsStateWithLifecycle()
     val resumed = rememberCaptionSetupResumeRevision()
     val modelId = config.modelId

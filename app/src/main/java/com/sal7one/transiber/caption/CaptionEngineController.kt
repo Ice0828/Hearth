@@ -804,7 +804,20 @@ class CaptionEngineController(
         } else {
             WhisperAccelerationPlan(requestedWhisperAcceleration, error = null, notice = null)
         }
-        val sttConfig = SttConfig.forStreaming().copy(
+        // Whisper pause-commit follows its own persisted SpeechTuning profile:
+        // max utterance window (forced commit) and pause duration. Other
+        // engines keep the streaming defaults.
+        val whisperTuning = if (isWhisper) {
+            SpeechTuningStore.current(context, SpeechTuning.WHISPER_PROFILE_ID)
+        } else {
+            null
+        }
+        val streamingConfig = if (whisperTuning != null) {
+            SttConfig.forStreaming().withWhisperTuning(whisperTuning)
+        } else {
+            SttConfig.forStreaming()
+        }
+        val sttConfig = streamingConfig.copy(
             // Matrix-driven default (docs/benchmarks.md → "Matrix-driven defaults",
             // benchmarks/matrix-whisper.md): the leading live-caption model is
             // ggml-base-q5_1 (under-budget fallback ggml-tiny-q8_0), run at 8 threads.

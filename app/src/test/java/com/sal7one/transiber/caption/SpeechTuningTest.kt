@@ -2,7 +2,7 @@ package com.sal7one.transiber.caption
 
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.mutablePreferencesOf
-import com.sal7one.common_jni.speech.SpeechProfile
+import com.sal7one.common_jni.model.SttConfig
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -64,6 +64,76 @@ class SpeechTuningTest {
             assertTrue("${preset.maxUtteranceMs} ms window needs more than the backlog",
                 speechQueueBudgetSamples(preset.maxUtteranceMs) >= preset.maxUtteranceMs * 16)
         }
+    }
+
+    @Test fun whisperDefaultsAndPresetsAreDistinctFromSpeechPackages() {
+        assertEquals(SpeechTuning.WHISPER_PROFILE_ID, "whisper")
+        assertEquals(SpeechTuning(8000, 400), SpeechTuning.defaultFor(SpeechTuning.WHISPER_PROFILE_ID))
+        assertEquals(SpeechTuning.STANDARD, SpeechTuning.defaultFor("phonon-2"))
+        assertEquals(
+            listOf(SpeechTuning(8000, 400), SpeechTuning(2000, 400), SpeechTuning(1200, 320)),
+            SpeechTuning.WHISPER_PRESETS,
+        )
+        assertEquals(SpeechTuning.WHISPER_STANDARD,
+            SpeechTuning.WHISPER_STANDARD.presetFor(SpeechTuning.WHISPER_PROFILE_ID))
+        assertEquals(SpeechTuning.RESPONSIVE,
+            SpeechTuning(2000, 400).presetFor(SpeechTuning.WHISPER_PROFILE_ID))
+        assertEquals(SpeechTuning.EAGER,
+            SpeechTuning(1200, 320).presetFor(SpeechTuning.WHISPER_PROFILE_ID))
+        assertNull(SpeechTuning(8000, 400).presetFor("phonon-2"))
+        assertNull(SpeechTuning(3000, 600).presetFor(SpeechTuning.WHISPER_PROFILE_ID))
+        SpeechTuning.WHISPER_PRESETS.forEach { preset ->
+            assertTrue("${preset.maxUtteranceMs}/${preset.silenceMs} must stay valid",
+                SpeechTuning.isValid(preset.maxUtteranceMs, preset.silenceMs))
+        }
+    }
+
+    @Test fun whisperPreferencesRoundTripUnderTheWhisperKeyAndDefaultIsStoredAsAbsent() {
+        val written = prefs()
+        SpeechTuning.writeInto(written, SpeechTuning.WHISPER_PROFILE_ID, SpeechTuning.WHISPER_STANDARD)
+        assertNull("whisper default is stored as absent",
+            SpeechTuning.fromPreferences(written, SpeechTuning.WHISPER_PROFILE_ID))
+
+        SpeechTuning.writeInto(written, SpeechTuning.WHISPER_PROFILE_ID, SpeechTuning.RESPONSIVE)
+        assertEquals(SpeechTuning.RESPONSIVE,
+            SpeechTuning.fromPreferences(written, SpeechTuning.WHISPER_PROFILE_ID))
+        assertNull(SpeechTuning.fromPreferences(written, "phonon-2"))
+
+        SpeechTuning.writeInto(written, SpeechTuning.WHISPER_PROFILE_ID, SpeechTuning.EAGER)
+        assertEquals(SpeechTuning.EAGER,
+            SpeechTuning.fromPreferences(written, SpeechTuning.WHISPER_PROFILE_ID))
+        SpeechTuning.writeInto(written, SpeechTuning.WHISPER_PROFILE_ID, null)
+        assertNull(SpeechTuning.fromPreferences(written, SpeechTuning.WHISPER_PROFILE_ID))
+    }
+
+    @Test fun streamingSttConfigDefaultsCarryWhisperPauseCommitTiming() {
+        val streaming = SttConfig.forStreaming()
+        assertEquals(8000, streaming.maxSegmentLengthMs)
+        assertEquals(-45.0f, streaming.silenceThresholdDb, 0.0f)
+        assertEquals(400, streaming.vadPauseMs)
+        val json = streaming.toJson()
+        assertTrue(json.contains("\"maxSegmentLengthMs\":8000"))
+        assertTrue(json.contains("\"silenceThresholdDb\":-45"))
+        assertTrue(json.contains("\"vadPauseMs\":400"))
+        assertFalse(runCatching { streaming.copy(vadPauseMs = 50).toJson() }.isSuccess)
+        assertFalse(runCatching { streaming.copy(vadPauseMs = 10_001).toJson() }.isSuccess)
+    }
+
+    @Test fun withWhisperTuningMapsTuningOntoStreamingConfigFields() {
+        val base = SttConfig.forStreaming()
+        val standard = base.withWhisperTuning(SpeechTuning.WHISPER_STANDARD)
+        assertEquals(8000, standard.maxSegmentLengthMs)
+        assertEquals(400, standard.vadPauseMs)
+        assertEquals(-45.0f, standard.silenceThresholdDb, 0.0f)
+        val responsive = base.withWhisperTuning(SpeechTuning.RESPONSIVE)
+        assertEquals(2000, responsive.maxSegmentLengthMs)
+        assertEquals(400, responsive.vadPauseMs)
+        val eager = base.withWhisperTuning(SpeechTuning.EAGER)
+        assertEquals(1200, eager.maxSegmentLengthMs)
+        assertEquals(320, eager.vadPauseMs)
+        val json = eager.toJson()
+        assertTrue(json.contains("\"maxSegmentLengthMs\":1200"))
+        assertTrue(json.contains("\"vadPauseMs\":320"))
     }
 
     @Test fun corruptOrOutOfRangeStoredValuesFallBackToDefault() {
