@@ -327,6 +327,18 @@ class FileDownloads(private val context: Context) {
   File(context.filesDir, "download-staging/$id.part").delete()
   File(context.filesDir, "download-staging/$id.part.aria2").delete()
  }
+ /** Clears a deleted app-private model from download records; the downloaded original stays. */
+ fun forgetInstalled(modelId: String) {
+  val ids = synchronized(lock) { newIds().mapNotNull(String::toLongOrNull) }
+  ids.forEach { id ->
+   update(id) { record ->
+    if (record.optString("installed") == modelId) {
+     record.remove("installed")
+     if (record.optString("phase") == "Installed") record.put("phase", "Complete")
+    }
+   }
+  }
+ }
  suspend fun installTranslation(id: Long, spec: TranslationModelSpec) = withContext(Dispatchers.IO) {
   check(ByokPolicy.FEATURE_BYOK) { "Downloads are unavailable in the offline build" }
   com.sal7one.transiber.runtime.LocalModelPolicy.requireAllowed(context, "model installation")

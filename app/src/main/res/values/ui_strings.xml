@@ -977,4 +977,11 @@
     <string name="service_silence_voice_7c1e9">Silence voice</string>
     <string name="service_controls_f3d21">Controls</string>
     <string name="caption_infer_speaker_names">Suggest speaker names from spoken introductions (English or Arabic)</string>
+    <string name="speech_model_delete_installed">Delete installed model</string>
+    <string name="speech_model_delete_title">Delete installed model?</string>
+    <string name="speech_model_delete_detail">This deletes the verified private copy kept by Hearth and frees app storage. Your original imported file and the downloaded file are not touched; remove downloads separately in the download queue. If this is the currently selected model, the selection is cleared and you must choose another model before captions work.</string>
+    <string name="speech_model_delete_selected">This is your currently selected model. Deleting it clears the selection until you choose another installed model.</string>
+    <string name="speech_model_delete_stop_first">Stop live captions or reading before deleting a model.</string>
+    <string name="speech_model_delete_confirm">Delete</string>
+    <string name="speech_model_deleted">Installed model deleted.</string>
 </resources>

@@ -17,6 +17,7 @@ import com.sal7one.transiber.downloads.*
 import com.sal7one.transiber.i18n.languageName
 import com.sal7one.transiber.i18n.rememberUiText
 import com.sal7one.transiber.models.*
+import com.sal7one.transiber.reading.ReadingOverlayService
 import com.sal7one.transiber.ui.components.*
 import kotlinx.coroutines.*
 import java.io.File
@@ -52,18 +53,26 @@ internal fun SpeechArtifactBrowser(
     var hardwareId by rememberModelBrowseString("speech-hardware", "all")
     val hardware = ModelHardwareFilter.fromKey(hardwareId)
     val catalog = SpeechArtifactCatalog.all
+    val captionsRunning by CaptionCaptureService.running.collectAsState()
+    val readingRunning by ReadingOverlayService.running.collectAsState()
+    val modelInUse = captionsRunning || readingRunning
+    var refreshGeneration by remember { mutableStateOf(0) }
+    suspend fun refreshState() {
+        val generation = ++refreshGeneration
+        val refreshed = withContext(Dispatchers.IO) {
+            val inspected = speechStore.inspect()
+            Triple(downloads.list(), installationScanner.scan(catalog, registry.registeredModels.value,
+                inspected.models, selectedModelId), inspected.issues)
+        }
+        if (generation != refreshGeneration) return
+        records = refreshed.first; installations = refreshed.second
+        verificationIssues = (refreshed.second.issues + refreshed.third).distinct()
+        installationsLoaded = true
+    }
     LaunchedEffect(Unit) {
         while (isActive) {
-            try {
-                val refreshed = withContext(Dispatchers.IO) {
-                    val inspected = speechStore.inspect()
-                    Triple(downloads.list(), installationScanner.scan(catalog, registry.registeredModels.value,
-                        inspected.models, selectedModelId), inspected.issues)
-                }
-                records = refreshed.first; installations = refreshed.second
-                verificationIssues = (refreshed.second.issues + refreshed.third).distinct()
-                installationsLoaded = true
-            } catch (e: CancellationException) { throw e }
+            try { refreshState() }
+            catch (e: CancellationException) { throw e }
             catch (e: Exception) { error = e.message ?: e.toString() }
             delay(1500)
         }
@@ -138,6 +147,8 @@ internal fun SpeechArtifactBrowser(
             val stage = if (record?.installed == true && !installed) DownloadStage.READY else componentState?.stage ?: record?.displayStage()
             val active = componentState?.active ?: (record?.active == true)
             val budget = DownloadBudget.estimate(item.bytes, item.installedBytes, componentState?.transferred ?: record?.bytes?.coerceIn(0, item.bytes) ?: 0)
+            val installedModelId = registered?.id ?: local?.id
+            var confirmDelete by remember(item.id) { mutableStateOf(false) }
             OutlinedCard(Modifier.fillMaxWidth(),
                 border = BorderStroke(1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
                 colors = CardDefaults.outlinedCardColors(containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.16f)
@@ -224,6 +235,51 @@ internal fun SpeechArtifactBrowser(
                     }) }
                     else if (!selected && !installed) OutlinedButton(onClick = { onManage(item.engine) }, enabled = compatibleAbi && busyArtifactId == null,
                         modifier = Modifier.fillMaxWidth()) { Text(uiText(UiR.string.library_import)) }
+                    if (installed && installationsLoaded && installedModelId != null) {
+                        TextButton(
+                            onClick = { confirmDelete = true },
+                            enabled = busyArtifactId == null && !active,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text(uiText(UiR.string.speech_model_delete_installed), color = MaterialTheme.colorScheme.error) }
+                    }
+                    if (confirmDelete && installedModelId != null) {
+                        AlertDialog(
+                            onDismissRequest = { confirmDelete = false },
+                            title = { Text(uiText(UiR.string.speech_model_delete_title)) },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(uiText(UiR.string.speech_model_delete_detail))
+                                    if (selected) Text(uiText(UiR.string.speech_model_delete_selected),
+                                        color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                                    if (modelInUse) Text(uiText(UiR.string.speech_model_delete_stop_first),
+                                        color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                                }
+                            },
+                            confirmButton = {
+                                TextButton(enabled = !modelInUse && busyArtifactId == null, onClick = {
+                                    if (modelInUse) {
+                                        error = uiText(UiR.string.speech_model_delete_stop_first)
+                                        confirmDelete = false
+                                        return@TextButton
+                                    }
+                                    confirmDelete = false
+                                    scope.launch {
+                                        busyArtifactId = item.id; error = null; message = null
+                                        try {
+                                            withContext(Dispatchers.IO) { SpeechModelDeletion.delete(context, installedModelId) }
+                                            refreshState()
+                                            message = uiText(UiR.string.speech_model_deleted)
+                                        } catch (e: CancellationException) { throw e }
+                                        catch (e: Exception) { error = e.message ?: e.toString() }
+                                        finally { busyArtifactId = null }
+                                    }
+                                }) { Text(uiText(UiR.string.speech_model_delete_confirm), color = MaterialTheme.colorScheme.error) }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { confirmDelete = false }) { Text(uiText(UiR.string.ui_cancel_77dfd)) }
+                            },
+                        )
+                    }
                     ModelLibraryDisclosure(uiText(UiR.string.library_details), details, { details = !details }) {
                         ModelSourceLinks(item.publisherUrl, item.filesUrl, item.licenseUrl, onError = { error = it })
                         if (variants.size > 1) ModelFilterPicker(uiText(UiR.string.model_browser_precision), item.id,

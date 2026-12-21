@@ -224,4 +224,26 @@ internal class LocalSpeechModels(private val root: File) {
     }
 
     private fun validId(id: String) = id.matches(Regex("speech-[0-9a-f-]{36}"))
+
+    /**
+     * Removes an installed package and its publisher receipt. Only a valid
+     * `speech-<uuid>` entry directly under [root] is ever touched; the
+     * original imported or downloaded archive is not part of this store.
+     */
+    fun delete(id: String): Boolean {
+        check(validId(id)) { "Invalid speech model identity: $id" }
+        val directory = File(root, id)
+        check(directory.parentFile?.canonicalFile == root.canonicalFile && ModelIntegrity.isContained(root, directory)) {
+            "Speech model path is outside the model store: $id"
+        }
+        val existed = directory.exists()
+        if (existed) check(directory.deleteRecursively()) { "Cannot delete installed speech model: $id" }
+        val receipts = File(root, ".publisher-receipts")
+        listOf(File(receipts, "$id.json"), File(receipts, "$id.pending")).forEach { receipt ->
+            if (receipt.isFile && ModelIntegrity.isContained(root, receipt)) {
+                check(receipt.delete()) { "Cannot delete speech model receipt: $id" }
+            }
+        }
+        return existed
+    }
 }

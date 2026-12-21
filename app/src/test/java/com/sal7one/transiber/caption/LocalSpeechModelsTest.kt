@@ -66,6 +66,41 @@ class LocalSpeechModelsTest {
         assertThrows(Exception::class.java) { store.importZip(validZip().inputStream()) { throw java.util.concurrent.CancellationException("cancelled") } }
         assertTrue(store.list().isEmpty())
     }
+    @Test fun deleteRejectsInvalidIdentitiesAndNeverLeavesTheStore() = inStore { store, root ->
+        val outside = Files.createTempDirectory("speech-outside").toFile()
+        try {
+            val victim = File(outside, "keep.gguf").apply { writeText("keep") }
+            assertThrows(IllegalStateException::class.java) { store.delete("") }
+            assertThrows(IllegalStateException::class.java) { store.delete("../outside") }
+            assertThrows(IllegalStateException::class.java) { store.delete("speech-not-a-uuid") }
+            assertThrows(IllegalStateException::class.java) {
+                store.delete("speech-00000000-0000-0000-0000-000000000000/../../outside")
+            }
+            assertTrue(victim.exists())
+            // A valid-looking id that is a symlink to an outside directory is refused.
+            val escaped = File(root, "speech-11111111-1111-1111-1111-111111111111")
+            Files.createSymbolicLink(escaped.toPath(), outside.toPath())
+            assertThrows(IllegalStateException::class.java) { store.delete(escaped.name) }
+            assertTrue(victim.exists())
+            assertFalse(store.delete("speech-22222222-2222-2222-2222-222222222222"))
+        } finally { outside.deleteRecursively() }
+    }
+    @Test fun deleteRemovesInstalledPackageAndPublisherReceiptOnly() = inStore { store, root ->
+        val installed = store.importZip(validZip().inputStream())
+        val keep = store.importZip(validZip().inputStream())
+        val receipts = File(root, ".publisher-receipts").apply { mkdirs() }
+        val receipt = File(receipts, "${installed.id}.json").apply { writeText("{}") }
+        val pending = File(receipts, "${installed.id}.pending").apply { writeText("{}") }
+        val otherReceipt = File(receipts, "${keep.id}.json").apply { writeText("{}") }
+        assertTrue(store.delete(installed.id))
+        assertFalse(installed.root.exists())
+        assertFalse(receipt.exists())
+        assertFalse(pending.exists())
+        assertTrue(keep.root.isDirectory)
+        assertTrue(otherReceipt.isFile)
+        assertEquals(listOf(keep.id), store.list().map { it.id })
+        assertFalse(store.delete(installed.id))
+    }
     @Test fun localRecognizersCannotAccidentallyUseWhisperTranslationTask() {
         for (engine in listOf(CaptionEngineChoice.QWEN, CaptionEngineChoice.NEMOTRON)) {
             for (target in listOf("en", "ar", "zh", "ja", "sv", "fr").map(TranslationTarget::of)) {

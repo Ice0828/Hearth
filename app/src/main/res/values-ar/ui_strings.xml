@@ -977,4 +977,11 @@
     <string name="service_silence_voice_7c1e9">إسكات الصوت</string>
     <string name="service_controls_f3d21">التحكم</string>
     <string name="caption_infer_speaker_names">اقتراح أسماء المتحدثين عند التعريف بأنفسهم بالعربية أو الإنجليزية</string>
+    <string name="speech_model_delete_installed">حذف النموذج المثبت</string>
+    <string name="speech_model_delete_title">حذف النموذج المثبت؟</string>
+    <string name="speech_model_delete_detail">سيؤدي هذا إلى حذف النسخة الخاصة الموثقة التي يحتفظ بها Hearth وتحرير مساحة التطبيق. لن يُمس ملفك الأصلي المستورد ولا الملف الذي تم تنزيله؛ أزل التنزيلات بشكل منفصل من قائمة التنزيلات. إذا كان هذا هو النموذج المحدد حاليًا، فسيتم مسح الاختيار ويجب اختيار نموذج آخر قبل عمل الترجمة النصية.</string>
+    <string name="speech_model_delete_selected">هذا هو النموذج المحدد حاليًا. سيؤدي حذفه إلى مسح الاختيار حتى تختار نموذجًا مثبتًا آخر.</string>
+    <string name="speech_model_delete_stop_first">أوقف الترجمة النصية المباشرة أو القراءة قبل حذف النموذج.</string>
+    <string name="speech_model_delete_confirm">حذف</string>
+    <string name="speech_model_deleted">تم حذف النموذج المثبت.</string>
 </resources>

@@ -977,4 +977,11 @@
     <string name="service_silence_voice_7c1e9">静音语音</string>
     <string name="service_controls_f3d21">控制</string>
     <string name="caption_infer_speaker_names">根据英语或阿拉伯语的自我介绍推测说话者姓名</string>
+    <string name="speech_model_delete_installed">删除已安装模型</string>
+    <string name="speech_model_delete_title">删除已安装的模型？</string>
+    <string name="speech_model_delete_detail">这会删除 Hearth 验证过的私有副本并释放应用存储空间。你导入的原始文件和下载的文件不会被删除；下载文件请在下载队列中单独移除。如果这是当前选中的模型，选择会被清除，需要先选择其他模型才能使用字幕。</string>
+    <string name="speech_model_delete_selected">这是当前选中的模型。删除后会清除选择，直到你选择另一个已安装的模型。</string>
+    <string name="speech_model_delete_stop_first">请先停止实时字幕或阅读，再删除模型。</string>
+    <string name="speech_model_delete_confirm">删除</string>
+    <string name="speech_model_deleted">已删除安装的模型。</string>
 </resources>
