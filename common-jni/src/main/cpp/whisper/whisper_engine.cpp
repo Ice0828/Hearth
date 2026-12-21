@@ -343,15 +343,22 @@ namespace stt {
         static constexpr int kMaxVadPauseMs = 10000;
         static constexpr int kDefaultVadPauseMs = 400;
         // Adaptive noise floor: effective threshold = max(config threshold,
-        // floor + margin), clamped to [-50, -25] dB. The first 500 ms warm up
-        // the floor so the very first pause is not missed; afterwards the floor
-        // follows quiet frames (and borderline sub-threshold-ceiling active
-        // frames slowly) so loud background music cannot hide pauses.
+        // floor + margin), clamped to [-50, -25] dB. The floor is calibrated
+        // from the opening ambient frames (without letting speech pollute the
+        // estimate, rounded up to a whole dB), and is held steady during
+        // utterances, so quiet-speech frames in [-45, -25] dB can never pull
+        // the pause threshold upward. Only a sustained quiet stretch may raise
+        // the floor later.
         static constexpr float kNoiseFloorMarginDb = 6.0f;
         static constexpr float kMinEffectiveThresholdDb = -50.0f;
         static constexpr float kMaxEffectiveThresholdDb = -25.0f;
-        static constexpr int kFloorWarmupFrames = 25; // 500 ms
-        static constexpr float kFloorWarmupIgnoreDb = -70.0f;
+        static constexpr int kNoiseCalibrationFrames = 25; // 500 ms max
+        static constexpr int kMinNoiseCalibrationFrames = 10; // 200 ms evidence
+        static constexpr float kNoiseCalibrationIgnoreDb = -70.0f;
+        static constexpr int kSustainedQuietFrames = 75; // 1.5 s
+        static constexpr float kSustainedQuietRiseDb = 0.5f;
+        static constexpr float kOnsetLookbackDb = 0.5f;
+        static constexpr int kOnsetLookbackFrames = 10; // 200 ms
         int vadPauseMs = kDefaultVadPauseMs;
         int vadPauseSamples = WHISPER_RATE * kDefaultVadPauseMs / 1000;
         int maxWindowMs = kDefaultMaxWindowMs;
@@ -359,9 +366,12 @@ namespace stt {
         int vadPreRollSamples = WHISPER_RATE * kVadPreRollMs / 1000;
         int vadPostContextSamples = WHISPER_RATE * kVadPostContextMs / 1000;
         float noiseFloorDb = -45.0f;
-        float floorWarmupPowerSum = 0.0f;
-        int floorWarmupPowerCount = 0;
-        int floorWarmupFramesSeen = 0;
+        float noiseCalibrationPowerSum = 0.0f;
+        int noiseCalibrationPowerCount = 0;
+        int noiseCalibrationFramesSeen = 0;
+        bool noiseCalibrating = false;
+        float quietAmbientPowerSum = 0.0f;
+        int quietAmbientPowerCount = 0;
         float lastLoggedThresholdDb = -45.0f;
         bool pauseCommitMode = false;
         struct UtteranceWindow {
@@ -376,6 +386,8 @@ namespace stt {
         size_t vadFrameFill = 0;
         int64_t vadProcessedSamples = 0;
         int64_t silenceRunSamples = 0;
+        bool pendingQuietOnset = false;
+        int64_t pendingQuietOnsetFrameStartSamples = 0;
 
         float effectivePauseThresholdDb() const {
             const float combined =
@@ -384,10 +396,16 @@ namespace stt {
         }
 
         void resetNoiseFloor() {
-            noiseFloorDb = config.silenceThresholdDb;
-            floorWarmupPowerSum = 0.0f;
-            floorWarmupPowerCount = 0;
-            floorWarmupFramesSeen = 0;
+            // Start at the configured floor (effective threshold == config);
+            // calibration then tracks the opening ambient level.
+            noiseFloorDb = std::clamp(
+                config.silenceThresholdDb - kNoiseFloorMarginDb, -90.0f, -10.0f);
+            noiseCalibrationPowerSum = 0.0f;
+            noiseCalibrationPowerCount = 0;
+            noiseCalibrationFramesSeen = 0;
+            noiseCalibrating = true;
+            quietAmbientPowerSum = 0.0f;
+            quietAmbientPowerCount = 0;
             lastLoggedThresholdDb = effectivePauseThresholdDb();
         }
 
@@ -611,6 +629,8 @@ namespace stt {
             vadFrameFill = 0;
             vadProcessedSamples = 0;
             silenceRunSamples = 0;
+            pendingQuietOnset = false;
+            pendingQuietOnsetFrameStartSamples = 0;
             pauseCommitMode = false;
             resetNoiseFloor();
             inferenceBuffer.clear();
@@ -675,6 +695,8 @@ namespace stt {
                 vadFrameFill = 0;
                 vadProcessedSamples = 0;
                 silenceRunSamples = 0;
+                pendingQuietOnset = false;
+                pendingQuietOnsetFrameStartSamples = 0;
                 totalSamples = 0;
                 silentFramesSkipped = 0;
                 lastVoiceAt = {};
@@ -837,36 +859,92 @@ namespace stt {
                 const float rms =
                     std::sqrt(sumSquares / static_cast<float>(kVadFrameSamples));
                 const float frameDb = rms > 0.0f ? 20.0f * std::log10(rms) : -100.0f;
+                const bool informative = frameDb > kNoiseCalibrationIgnoreDb;
 
-                const bool warmingUp = floorWarmupFramesSeen < kFloorWarmupFrames;
-                if (warmingUp) {
-                    if (frameDb > kFloorWarmupIgnoreDb) {
-                        floorWarmupPowerSum += rms * rms;
-                        ++floorWarmupPowerCount;
-                        if (floorWarmupPowerSum > 0.0f) {
-                            noiseFloorDb =
-                                10.0f * std::log10(floorWarmupPowerSum /
-                                                   static_cast<float>(floorWarmupPowerCount));
+                bool calibrationEnded = false;
+                if (noiseCalibrating) {
+                    const float currentEffective = effectivePauseThresholdDb();
+                    const bool speechLike = informative && frameDb >= currentEffective;
+                    const bool loudSpeech = frameDb > kMaxEffectiveThresholdDb;
+                    if (speechLike &&
+                        noiseCalibrationPowerCount >= kMinNoiseCalibrationFrames) {
+                        // Speech began after enough ambient evidence: keep the
+                        // noise-floor estimate gathered from those frames.
+                        noiseCalibrating = false;
+                        noiseFloorDb = std::clamp(
+                            std::ceil(noiseFloorDb), -90.0f, -10.0f);
+                        calibrationEnded = true;
+                    } else if (loudSpeech) {
+                        // Loud speech with no/too little ambient evidence: use
+                        // the conservative configured floor instead of pollution.
+                        noiseCalibrating = false;
+                        if (noiseCalibrationPowerCount < kMinNoiseCalibrationFrames) {
+                            noiseFloorDb = std::clamp(
+                                config.silenceThresholdDb - kNoiseFloorMarginDb,
+                                -90.0f, -10.0f);
+                        } else {
+                            noiseFloorDb = std::clamp(
+                                std::ceil(noiseFloorDb), -90.0f, -10.0f);
+                        }
+                        calibrationEnded = true;
+                    } else {
+                        if (informative) {
+                            noiseCalibrationPowerSum += rms * rms;
+                            ++noiseCalibrationPowerCount;
+                            if (noiseCalibrationPowerSum > 0.0f) {
+                                noiseFloorDb = std::clamp(
+                                    10.0f * std::log10(
+                                        noiseCalibrationPowerSum /
+                                        static_cast<float>(noiseCalibrationPowerCount)),
+                                    -90.0f, -10.0f);
+                            }
+                        }
+                        ++noiseCalibrationFramesSeen;
+                        if (noiseCalibrationFramesSeen >= kNoiseCalibrationFrames) {
+                            noiseCalibrating = false;
+                            noiseFloorDb = std::clamp(
+                                std::ceil(noiseFloorDb), -90.0f, -10.0f);
+                            calibrationEnded = true;
                         }
                     }
-                    ++floorWarmupFramesSeen;
                 }
-                const float effective = effectivePauseThresholdDb();
-                const bool speech = frameDb >= effective;
-                if (!warmingUp) {
-                    if (!speech) {
-                        const float alpha = frameDb < noiseFloorDb ? 0.25f : 0.10f;
-                        noiseFloorDb += alpha * (frameDb - noiseFloorDb);
-                    } else if (frameDb <= kMaxEffectiveThresholdDb) {
-                        // Borderline active energy below the absolute ceiling:
-                        // let sustained background noise lift the floor slowly
-                        // without letting normal speech pull it upward.
-                        noiseFloorDb += 0.05f * (frameDb - noiseFloorDb);
+                float effective = effectivePauseThresholdDb();
+                bool speech = frameDb >= effective;
+                if (!noiseCalibrating && !calibrationEnded) {
+                    if (!utteranceOpen && !speech) {
+                        if (informative) {
+                            quietAmbientPowerSum += rms * rms;
+                            ++quietAmbientPowerCount;
+                            if (quietAmbientPowerCount >= kSustainedQuietFrames) {
+                                if (quietAmbientPowerSum > 0.0f) {
+                                    const float ambientDb =
+                                        10.0f * std::log10(
+                                            quietAmbientPowerSum /
+                                            static_cast<float>(quietAmbientPowerCount));
+                                    if (ambientDb > noiseFloorDb + kSustainedQuietRiseDb) {
+                                        noiseFloorDb = std::clamp(
+                                            std::ceil(ambientDb), -90.0f, -10.0f);
+                                    }
+                                }
+                                quietAmbientPowerSum = 0.0f;
+                                quietAmbientPowerCount = 0;
+                            }
+                        } else {
+                            quietAmbientPowerSum = 0.0f;
+                            quietAmbientPowerCount = 0;
+                        }
+                    } else {
+                        quietAmbientPowerSum = 0.0f;
+                        quietAmbientPowerCount = 0;
                     }
-                    noiseFloorDb = std::clamp(noiseFloorDb, -90.0f, -10.0f);
+                    effective = effectivePauseThresholdDb();
+                    speech = frameDb >= effective;
                 }
                 const float updatedEffective = effectivePauseThresholdDb();
-                if (std::fabs(updatedEffective - lastLoggedThresholdDb) >= 1.0f) {
+                const bool thresholdChanged =
+                    std::fabs(updatedEffective - lastLoggedThresholdDb) >= 1.0f;
+                if (calibrationEnded ||
+                    (!noiseCalibrating && thresholdChanged)) {
                     lastLoggedThresholdDb = updatedEffective;
                     LOG_I(TAG_WHISPER,
                           "Streaming VAD adaptive threshold: floor=%.1fdB threshold=%.1fdB config=%.1fdB frame=%.1fdB",
@@ -881,8 +959,24 @@ namespace stt {
                         int64_t desired = frameStart - vadPreRollSamples;
                         if (desired < 0) desired = 0;
                         if (desired < streamedBaseSamples) desired = streamedBaseSamples;
+                        // Dual-threshold onset: a soft leading frame within
+                        // 0.5 dB of the sustain threshold can pull the window
+                        // start back when speech is confirmed within 200 ms.
+                        if (pendingQuietOnset &&
+                            frameStart - pendingQuietOnsetFrameStartSamples <=
+                                static_cast<int64_t>(kOnsetLookbackFrames) *
+                                    kVadFrameSamples) {
+                            int64_t candidate =
+                                pendingQuietOnsetFrameStartSamples - vadPreRollSamples;
+                            if (candidate < 0) candidate = 0;
+                            if (candidate < streamedBaseSamples) {
+                                candidate = streamedBaseSamples;
+                            }
+                            if (candidate < desired) desired = candidate;
+                        }
                         openStartSamples = desired;
                     }
+                    pendingQuietOnset = false;
                     voicedSamples = frameEnd;
                     lastVoiceAt = now;
                     if (utteranceOpen &&
@@ -897,6 +991,19 @@ namespace stt {
                     }
                 } else {
                     silenceRunSamples += kVadFrameSamples;
+                    if (pendingQuietOnset &&
+                        frameStart - pendingQuietOnsetFrameStartSamples >
+                            static_cast<int64_t>(kOnsetLookbackFrames) *
+                                kVadFrameSamples) {
+                        pendingQuietOnset = false;
+                    }
+                    if (!utteranceOpen && !noiseCalibrating && !calibrationEnded &&
+                        frameDb >= effective - kOnsetLookbackDb) {
+                        if (!pendingQuietOnset) {
+                            pendingQuietOnset = true;
+                            pendingQuietOnsetFrameStartSamples = frameStart;
+                        }
+                    }
                     if (utteranceOpen && silenceRunSamples >= vadPauseSamples) {
                         // Keep only 200 ms after the last voiced frame, not the
                         // whole detection silence; the next utterance's pre-roll
@@ -2179,6 +2286,8 @@ namespace stt {
                 impl_->vadFrameFill = 0;
                 impl_->vadProcessedSamples = impl_->totalSamples;
                 impl_->silenceRunSamples = 0;
+                impl_->pendingQuietOnset = false;
+                impl_->pendingQuietOnsetFrameStartSamples = 0;
                 impl_->resetNoiseFloor();
                 impl_->voicedSamples = impl_->streamedBaseSamples;
                 impl_->promotedThroughSamples = std::max(
