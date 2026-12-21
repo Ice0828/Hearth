@@ -522,8 +522,7 @@ class FileDownloads(private val context: Context) {
    require(item.installed && item.installedId.isNotBlank()) { "Whisper model is not installed" }
    val model = ModelRegistry.getInstance(context).getModel(item.installedId)
    require(model?.isValid == true && model.engineType == ModelEngineType.WHISPER) { "Installed Whisper model is unavailable" }
-   CaptionConfigStore.update(context) { it.copy(engine = com.sal7one.transiber.caption.CaptionEngineChoice.WHISPER,
-    modelId = item.installedId, streamLanguage = "auto") }
+   CaptionConfigStore.update(context) { it.activateWhisperModel(item.installedId, artifact?.languages.orEmpty()) }
    return
   }
   require(item.installed && item.installedId.isNotBlank()) { "Model is not installed" }
