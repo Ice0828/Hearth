@@ -984,4 +984,6 @@
     <string name="speech_model_delete_stop_first">Stop live captions or reading before deleting a model.</string>
     <string name="speech_model_delete_confirm">Delete</string>
     <string name="speech_model_deleted">Installed model deleted.</string>
+    <string name="speech_model_export_installed">Export installed model</string>
+    <string name="speech_model_exported">"Exported %1$s."</string>
 </resources>

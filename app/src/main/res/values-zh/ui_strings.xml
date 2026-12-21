@@ -984,4 +984,6 @@
     <string name="speech_model_delete_stop_first">请先停止实时字幕或阅读，再删除模型。</string>
     <string name="speech_model_delete_confirm">删除</string>
     <string name="speech_model_deleted">已删除安装的模型。</string>
+    <string name="speech_model_export_installed">导出已安装模型</string>
+    <string name="speech_model_exported">"已导出 %1$s。"</string>
 </resources>

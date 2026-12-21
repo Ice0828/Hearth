@@ -1,5 +1,7 @@
 package com.sal7one.transiber.settings
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -75,6 +77,22 @@ internal fun SpeechArtifactBrowser(
             catch (e: CancellationException) { throw e }
             catch (e: Exception) { error = e.message ?: e.toString() }
             delay(1500)
+        }
+    }
+    var pendingExport by remember { mutableStateOf<PendingModelExport?>(null) }
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        val target = pendingExport
+        pendingExport = null
+        if (uri != null && target != null) {
+            scope.launch {
+                busyArtifactId = target.itemId; error = null; message = null
+                try {
+                    withContext(Dispatchers.IO) { SpeechModelExport.export(context, target.installedId, uri) }
+                    message = uiText(UiR.string.speech_model_exported, target.fileName)
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) { error = e.message ?: e.toString() }
+                finally { busyArtifactId = null }
+            }
         }
     }
     val registryMatches = installations.registered
@@ -236,11 +254,25 @@ internal fun SpeechArtifactBrowser(
                     else if (!selected && !installed) OutlinedButton(onClick = { onManage(item.engine) }, enabled = compatibleAbi && busyArtifactId == null,
                         modifier = Modifier.fillMaxWidth()) { Text(uiText(UiR.string.library_import)) }
                     if (installed && installationsLoaded && installedModelId != null) {
-                        TextButton(
-                            onClick = { confirmDelete = true },
-                            enabled = busyArtifactId == null && !active,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) { Text(uiText(UiR.string.speech_model_delete_installed), color = MaterialTheme.colorScheme.error) }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(
+                                onClick = {
+                                    try {
+                                        val fileName = SpeechModelExport.suggestedName(context, installedModelId,
+                                            local?.installedLabel ?: item.label)
+                                        pendingExport = PendingModelExport(item.id, installedModelId, fileName)
+                                        exportLauncher.launch(fileName)
+                                    } catch (e: Exception) { error = e.message ?: e.toString() }
+                                },
+                                enabled = busyArtifactId == null && !active,
+                                modifier = Modifier.weight(1f),
+                            ) { Text(uiText(UiR.string.speech_model_export_installed)) }
+                            TextButton(
+                                onClick = { confirmDelete = true },
+                                enabled = busyArtifactId == null && !active,
+                                modifier = Modifier.weight(1f),
+                            ) { Text(uiText(UiR.string.speech_model_delete_installed), color = MaterialTheme.colorScheme.error) }
+                        }
                     }
                     if (confirmDelete && installedModelId != null) {
                         AlertDialog(
@@ -307,5 +339,7 @@ internal fun SpeechArtifactBrowser(
         } }
     }
 }
+
+private data class PendingModelExport(val itemId: String, val installedId: String, val fileName: String)
 
 private fun Long.toMiBString(locale: Locale): String = String.format(locale, "%,.1f", this / 1_048_576.0)

@@ -984,4 +984,6 @@
     <string name="speech_model_delete_stop_first">أوقف الترجمة النصية المباشرة أو القراءة قبل حذف النموذج.</string>
     <string name="speech_model_delete_confirm">حذف</string>
     <string name="speech_model_deleted">تم حذف النموذج المثبت.</string>
+    <string name="speech_model_export_installed">تصدير النموذج المثبت</string>
+    <string name="speech_model_exported">"تم تصدير %1$s."</string>
 </resources>
