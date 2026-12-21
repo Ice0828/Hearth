@@ -56,18 +56,27 @@ gone, so it cannot be updated in place:
   utterance is force-committed at the 8 s maximum window (configurable 1–15 s)
   instead of growing until the 60 s pending-queue failure guard, which remains
   only as a decoder-stall guard.
-- Whisper pause-commit VAD adapts to the background: after a 500 ms warm-up
-  the noise floor follows quiet frames (and slowly follows sustained borderline
-  noise), and the effective threshold is `max(configured, floor + 6 dB)`
-  clamped to −50…−25 dB, so loud background music cannot hide pauses and a
-  quiet room does not cut speech. Threshold changes are logged.
+- Whisper pause-commit VAD adapts to the background without letting speech
+  move the threshold: the noise floor is calibrated from the opening ambient
+  frames (up to 500 ms; if speech starts before 200 ms of evidence the
+  conservative configured floor is kept), held steady while an utterance is
+  open, and only raised by a sustained ≥1.5 s quiet stretch. The effective
+  threshold is `max(configured, floor + 6 dB)` clamped to −50…−25 dB, so a
+  quiet room stays at ≈−40 dB (item 98 baseline) and ≈−40 dB noise raises it to
+  ≈−33 dB so pauses are still detected. A 0.5 dB / 200 ms onset look-back keeps
+  soft leading speech in the utterance. Threshold calibration is logged once.
 - Whisper's utterance window and pause duration are now tuned through the same
   「响应速度」 presets as the speech packages (Standard · 8 s windows / 0.4 s,
   Responsive · 2 s, Eager · 1.2 s, plus custom sliders) on Home, the floating
   overlay's CAPTIONS tab and the Whisper manage sheet; saving persists under the
   `whisper` profile and restarts only a selected Whisper session.
-- Measured on the device with large-v3-turbo Q5_0 on the NPU: a 64 s clip
-  produced 15 utterances with WER 0.000 and about 0.5 s of queue latency.
+- Measured on the device (large-v3-turbo Q5_0, Hexagon NPU): the 64 s clip
+  produces 16 segments (13 pause commits + 2 forced 8 s windows + tail) with
+  WER 0.000 and about 0.5 s of queue latency; `sample_16k` is back to 4
+  segments, WER 0.000; a 70 s continuous-speech clip with no pauses commits at
+  every 8 s max window with no 60 s error and no false pauses; a −40 dB white
+  noise clip still splits pauses (19 pause commits); constant −40 dB noise
+  alone commits nothing.
 - Whisper's live partial preview now trims or withholds a repetition loop
   (a repeated n-gram or character run) instead of flashing it in the overlay;
   committed utterances, their text and their decoder parameters are unchanged.
