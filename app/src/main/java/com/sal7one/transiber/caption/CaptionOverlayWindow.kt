@@ -191,7 +191,7 @@ fun CaptionOverlayWindow(
         // A transient translation status must never push the caption text off the TV.
         val caption = tvCaptionText(content, cfg)
         val message = state.error ?: state.historyError?.let { uiText(UiR.string.caption_history_error, it) }
-            ?: caption.ifBlank { state.translationStatus ?: state.translationNotice ?: "" }
+            ?: caption.ifBlank { state.translationStatus ?: state.engineNotice ?: state.translationNotice ?: "" }
         TvOverlayText(message, cfg, Modifier.fillMaxWidth().height(availableHeightDp.coerceAtLeast(1f).dp))
         return
     }
@@ -560,6 +560,10 @@ private fun CaptionBody(
         }
         state.historyError?.let {
             Text(uiText(UiR.string.caption_history_error, it), color = palette.accent, fontSize = 12.sp)
+        }
+        state.engineNotice?.let {
+            Text(it, color = palette.accent, fontSize = 12.sp, maxLines = 3,
+                overflow = TextOverflow.Ellipsis)
         }
         state.translationNotice?.let {
             Text(it, color = palette.accent, fontSize = 12.sp, maxLines = 3,

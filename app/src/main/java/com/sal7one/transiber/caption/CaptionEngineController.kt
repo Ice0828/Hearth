@@ -8,6 +8,7 @@ import com.sal7one.transiber.byok.ApiKeyStore
 import com.sal7one.transiber.byok.ByokPolicy
 import com.sal7one.transiber.byok.RemoteWhisperEngine
 import com.sal7one.common_jni.engine.vosk.VoskEngine
+import com.sal7one.common_jni.engine.whisper.WhisperAcceleration
 import com.sal7one.common_jni.engine.whisper.WhisperEngine
 import com.sal7one.common_jni.model.LanguageConfig
 import com.sal7one.common_jni.model.SttConfig
@@ -233,6 +234,8 @@ class CaptionEngineController(
         val partialTranslation: String? = null,
         /** Configuration/actionable notice shown once below the captions. */
         val translationNotice: String? = null,
+        /** Actionable engine placement/conflict notice shown below the captions. */
+        val engineNotice: String? = null,
         /** Transient runtime translation status (rate limit, network, queue) shown in the metrics row. */
         val translationStatus: String? = null,
         val historyError: String? = null,
@@ -596,6 +599,12 @@ class CaptionEngineController(
             check(availability.available) { availability.error ?: "$installedLabel runtime unavailable" }
             val tuning = SpeechTuningStore.current(context, model.profile.id)
             val acceleration = SpeechAccelerationStore.current(context, config.effectiveEngine)
+            if (acceleration == "npu") {
+                cohereNpuConflictError(NpuHtpGuard.owner)?.let { message ->
+                    CaptionDiagnostics.record(context, "$installedLabel: $message")
+                    throw IllegalStateException(message)
+                }
+            }
             // A local CT2 worker can verify and open its own weights while ASR initializes.
             // Keep other providers and large generative translators on the serial startup path.
             if (activeRoute == CaptionTranslationRoute.TEXT_TRANSLATOR &&
@@ -615,16 +624,29 @@ class CaptionEngineController(
                 ),
                 onStage = { stage -> CaptionDiagnostics.record(context, "$installedLabel: $stage") },
             )
-            CaptionDiagnostics.record(context, "$installedLabel: ${session.executionInfo}")
+            val executionInfo = session.executionInfo
+            CaptionDiagnostics.record(context, "$installedLabel: $executionInfo")
+            val fallbackNotice = cohereFallbackNotice(acceleration, executionInfo)
             val processor = try {
                 check(session.profile == model.profile) { "Speech package profile changed during load" }
                 com.sal7one.common_jni.speech.LiveSpeechProcessor(
                     session, maxQueuedSamples = speechQueueBudgetSamples(tuning.maxUtteranceMs))
             } catch (e: Throwable) { session.close(); throw e }
+            cohereResolvedOwner(acceleration, executionInfo)?.let { NpuHtpGuard.owner = it }
+            if (fallbackNotice != null) {
+                CaptionDiagnostics.record(context, "$installedLabel: $fallbackNotice")
+                Log.i(TAG, "Speech engine notice: $fallbackNotice")
+            }
             _state.update { it.copy(
                 modelName = installedLabel,
                 supportsSpeakerLabels = model.profile == com.sal7one.common_jni.speech.SpeechProfile.COHERE_NEMOTRON_SPEAKERS,
-                engineLabel = installedLabel + when (acceleration) { "vulkan" -> " · Vulkan"; "opencl" -> " · OpenCL"; "npu" -> " · NPU"; else -> "" },
+                engineLabel = installedLabel + when (acceleration) {
+                    "vulkan" -> " · Vulkan"
+                    "opencl" -> " · OpenCL"
+                    "npu" -> if (fallbackNotice != null) " · CPU" else " · NPU"
+                    else -> ""
+                },
+                engineNotice = fallbackNotice,
                 availableModels = modelOptions,
             ) }
             return@withContext LoadedCaptionEngine(speech = processor)
@@ -767,6 +789,21 @@ class CaptionEngineController(
             ?: throw IllegalStateException("Model provider published no digest for ${model.id}")
 
         val isWhisper = engineType == ModelEngineType.WHISPER
+        val requestedWhisperAcceleration = if (isWhisper) {
+            whisperAcceleration(SpeechAccelerationStore.current(context, CaptionEngineChoice.WHISPER))
+        } else {
+            WhisperAcceleration.AUTO
+        }
+        val accelerationPlan = if (isWhisper) {
+            val plan = planWhisperAcceleration(requestedWhisperAcceleration, NpuHtpGuard.owner)
+            if (plan.error != null) {
+                CaptionDiagnostics.record(context, "${model.name}: ${plan.error}")
+                throw IllegalStateException(plan.error)
+            }
+            plan
+        } else {
+            WhisperAccelerationPlan(requestedWhisperAcceleration, error = null, notice = null)
+        }
         val sttConfig = SttConfig.forStreaming().copy(
             // Matrix-driven default (docs/benchmarks.md → "Matrix-driven defaults",
             // benchmarks/matrix-whisper.md): the leading live-caption model is
@@ -791,9 +828,7 @@ class CaptionEngineController(
             // the English pivot even when the source is Russian or Chinese.
             translateToEnglish = activeRoute.sttToEnglish,
             // Each chip is one backend: an explicit CPU choice must not run the NPU chain.
-            whisperAcceleration = if (isWhisper)
-                whisperAcceleration(SpeechAccelerationStore.current(context, CaptionEngineChoice.WHISPER))
-            else com.sal7one.common_jni.engine.whisper.WhisperAcceleration.AUTO,
+            whisperAcceleration = accelerationPlan.acceleration,
         )
 
         val created: SttEngine = if (isWhisper) WhisperEngine() else VoskEngine()
@@ -804,15 +839,28 @@ class CaptionEngineController(
         }
         val executionInfo = (created as? WhisperEngine)?.runtimeDescription ?: created.engineType.displayName
         CaptionDiagnostics.record(context, "${model.name}: $executionInfo")
+        val notice = if (isWhisper) {
+            accelerationPlan.notice ?: whisperAutoFallbackNotice(accelerationPlan.acceleration, executionInfo)
+        } else {
+            null
+        }
+        if (isWhisper) {
+            whisperResolvedOwner(executionInfo)?.let { NpuHtpGuard.owner = it }
+        }
+        if (notice != null) {
+            CaptionDiagnostics.record(context, "${model.name}: $notice")
+            Log.i(TAG, "Speech engine notice: $notice")
+        }
         _state.value = _state.value.copy(
             modelName = model.name,
             engineLabel = created.engineType.displayName + when {
                 !isWhisper -> ""
                 executionInfo.contains("Hexagon NPU", ignoreCase = true) -> " · NPU"
                 executionInfo.startsWith("Vulkan", ignoreCase = true) ||
-                    sttConfig.whisperAcceleration == com.sal7one.common_jni.engine.whisper.WhisperAcceleration.VULKAN -> " · Vulkan"
+                    accelerationPlan.acceleration == WhisperAcceleration.VULKAN -> " · Vulkan"
                 else -> ""
             },
+            engineNotice = notice,
             availableModels = candidates.map { ModelOption(it.id, it.name) },
         )
         LoadedCaptionEngine(legacy = created)
@@ -1270,6 +1318,7 @@ class CaptionEngineController(
             current.copy(
                 history = attachTranslationById(current.history, lineId, translated),
                 translationNotice = null,
+                engineNotice = null,
             )
         }
         if (currentConfig.speakCaptions) {
@@ -1437,8 +1486,8 @@ class CaptionEngineController(
         resetOpportunistic()
         releaseSpeaker()
         _state.update { it.copy(history = emptyList(), partial = "", partialTranslation = null,
-            partialRole = CaptionTextRole.SOURCE, translationNotice = null, translationStatus = null,
-            localTranslationMetrics = null) }
+            partialRole = CaptionTextRole.SOURCE, translationNotice = null, engineNotice = null,
+            translationStatus = null, localTranslationMetrics = null) }
         // Cloud reset() only clears its UI queue: old server audio can still return.
         // A new connection/request worker is the reliable boundary between videos.
         if (!currentConfig.paused && !stopping && _state.value.status != Status.ERROR &&

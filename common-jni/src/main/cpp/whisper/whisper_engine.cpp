@@ -1,4 +1,5 @@
 #include "whisper_engine.h"
+#include "whisper_error_text.h"
 #include "logging.h"
 #include "error_codes.h"
 #include "audio_utils.h"
@@ -1429,7 +1430,7 @@ namespace stt {
             try {
                 nextApi = openBackend(id);
             } catch (const std::exception& e) {
-                *error = e.what();
+                *error = whisperErrorText(id, e.what());
                 return false;
             }
             try {
@@ -1462,7 +1463,7 @@ namespace stt {
                 try {
                     newContext = nextApi->whisper_init_with_params(&loader, cp);
                 } catch (const std::exception& e) {
-                    *error = std::string("Whisper model initialization failed: ") + e.what();
+                    *error = whisperErrorText(id, std::string("Whisper model initialization failed: ") + e.what());
                     return false;
                 }
                 auto end = std::chrono::steady_clock::now();
@@ -1502,7 +1503,7 @@ namespace stt {
                       accelerationDisplay(id), static_cast<long long>(ms), runtimeDescription.c_str());
                 return true;
             } catch (const std::exception& e) {
-                *error = e.what();
+                *error = whisperErrorText(id, e.what());
                 return false;
             }
         }
@@ -1801,6 +1802,8 @@ namespace stt {
                 break;
             }
             lastError = error;
+            LOG_E(TAG_WHISPER, "Whisper %s unavailable or failed: %s",
+                  accelerationDisplay(impl_->candidateChain[idx]), error.c_str());
             if (mode != "auto") break;
             if (idx + 1 < impl_->candidateChain.size()) {
                 LOG_W(TAG_WHISPER, "Whisper %s unavailable or failed: %s; falling back to %s",

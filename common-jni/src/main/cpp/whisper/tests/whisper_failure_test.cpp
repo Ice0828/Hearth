@@ -1,4 +1,5 @@
 #include "../whisper_engine.h"
+#include "../whisper_error_text.h"
 #include "model_integrity.h"
 #include "json_utils.h"
 #include "whisper.h"
@@ -129,6 +130,34 @@ whisper_token whisper_token_lang(whisper_context*, int) { return 0; }
 
 int main() {
     const ModelFile model;
+    {
+        using stt::whisperErrorText;
+        const std::string htp = "ggml-hex: HTP0 failed to start session: 0x80000402";
+        const std::string mapped = whisperErrorText("npu", htp);
+        check(mapped.find("Whisper Hexagon NPU could not start HTP0: " + htp) == 0);
+        check(mapped.find("Cohere NPU") != std::string::npos);
+        check(mapped.find("Fully close and reopen Hearth") != std::string::npos);
+        const std::string iface = "ggml-hex: iface start failed (see log for details)";
+        const std::string ifaceMapped = whisperErrorText("npu", iface);
+        check(ifaceMapped.find(iface) != std::string::npos);
+        check(ifaceMapped.find("HTP/VTCM") != std::string::npos);
+        check(whisperErrorText("npu", "ggml-hex: failed to start session").find("could not start HTP0") != std::string::npos);
+        check(whisperErrorText("npu", "allocation failed ENOMEMORY").find("could not start HTP0") != std::string::npos);
+        // Missing/invalid DSO errors are already actionable and must stay unchanged.
+        const std::string unavailable = "Whisper Hexagon NPU runtime is unavailable: cannot open shared object file.";
+        check(whisperErrorText("npu", unavailable) == unavailable);
+        const std::string version = "Whisper Hexagon NPU runtime version or source revision mismatch.";
+        check(whisperErrorText("npu", version) == version);
+        // Other NPU failures get one prefix, never a duplicated one.
+        const std::string other = "Hexagon runtime rejected model";
+        const std::string prefixed = whisperErrorText("npu", other);
+        check(prefixed == "Whisper Hexagon NPU unavailable: " + other);
+        check(whisperErrorText("npu", prefixed) == prefixed);
+        // Vulkan/CPU messages pass through unchanged.
+        check(whisperErrorText("vulkan", "Whisper Vulkan runtime is unavailable: loader failed") ==
+              "Whisper Vulkan runtime is unavailable: loader failed");
+        check(whisperErrorText("cpu", "CPU initialization failed") == "CPU initialization failed");
+    }
     {
         auto api = hearthWhisperCpuApi();
         check(hearthWhisperApiValid(&api));
