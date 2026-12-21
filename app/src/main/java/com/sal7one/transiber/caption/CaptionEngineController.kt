@@ -305,14 +305,24 @@ class CaptionEngineController(
     )
 
     @Volatile private var engine: SttEngine? = null
+    @Volatile private var engineHtpOwner: NpuHtpOwner? = null
     private var engineCleanup: Job? = null
     @Volatile private var localSpeech: com.sal7one.common_jni.speech.LiveSpeechProcessor? = null
 
     private data class LoadedCaptionEngine(
         val legacy: SttEngine? = null,
         val speech: com.sal7one.common_jni.speech.LiveSpeechProcessor? = null,
+        val htpOwner: NpuHtpOwner? = null,
     ) {
-        suspend fun release() { legacy?.release(); speech?.close() }
+        suspend fun release() {
+            try {
+                try { legacy?.release() } finally { speech?.close() }
+            } finally {
+                // Releasing the engine frees its NPU claim; a later switch to the
+                // other NPU family must not see stale ownership.
+                NpuHtpGuard.release(htpOwner)
+            }
+        }
     }
 
 
@@ -408,6 +418,7 @@ class CaptionEngineController(
                     }
                     engine = loaded.legacy
                     localSpeech = loaded.speech
+                    engineHtpOwner = loaded.htpOwner
                     if (preparingTranslation) {
                         // Preserve a preparation error if the translator failed before ASR finished.
                         _state.update { it.copy(status = Status.RUNNING) }
@@ -632,7 +643,8 @@ class CaptionEngineController(
                 com.sal7one.common_jni.speech.LiveSpeechProcessor(
                     session, maxQueuedSamples = speechQueueBudgetSamples(tuning.maxUtteranceMs))
             } catch (e: Throwable) { session.close(); throw e }
-            cohereResolvedOwner(acceleration, executionInfo)?.let { NpuHtpGuard.owner = it }
+            val resolvedOwner = cohereResolvedOwner(acceleration, executionInfo)
+            resolvedOwner?.let { NpuHtpGuard.owner = it }
             if (fallbackNotice != null) {
                 CaptionDiagnostics.record(context, "$installedLabel: $fallbackNotice")
                 Log.i(TAG, "Speech engine notice: $fallbackNotice")
@@ -649,7 +661,7 @@ class CaptionEngineController(
                 engineNotice = fallbackNotice,
                 availableModels = modelOptions,
             ) }
-            return@withContext LoadedCaptionEngine(speech = processor)
+            return@withContext LoadedCaptionEngine(speech = processor, htpOwner = resolvedOwner)
         }
         // ── NETWORK PATH (BYOK) ──────────────────────────────────────────
         // Cloud whisper with the user's own key — play distribution only.
@@ -857,9 +869,8 @@ class CaptionEngineController(
         } else {
             null
         }
-        if (isWhisper) {
-            whisperResolvedOwner(executionInfo)?.let { NpuHtpGuard.owner = it }
-        }
+        val resolvedOwner = if (isWhisper) whisperResolvedOwner(executionInfo) else null
+        resolvedOwner?.let { NpuHtpGuard.owner = it }
         if (notice != null) {
             CaptionDiagnostics.record(context, "${model.name}: $notice")
             Log.i(TAG, "Speech engine notice: $notice")
@@ -876,7 +887,7 @@ class CaptionEngineController(
             engineNotice = notice,
             availableModels = candidates.map { ModelOption(it.id, it.name) },
         )
-        LoadedCaptionEngine(legacy = created)
+        LoadedCaptionEngine(legacy = created, htpOwner = resolvedOwner)
     }
 
     /**
@@ -1615,13 +1626,15 @@ class CaptionEngineController(
         audioJob?.cancel()
         audioJob = null
         audioQueue.cancel()
-        val stale = engine
-        val staleSpeech = localSpeech
+        val stale = LoadedCaptionEngine(engine, localSpeech, engineHtpOwner)
         engine = null
         localSpeech = null
+        engineHtpOwner = null
         if (promotePending) promotePartial()
-        if (stale != null || staleSpeech != null) {
-            engineCleanup = cleanupScope.launch { try { stale?.release() } finally { staleSpeech?.close() } }
+        if (stale.legacy != null || stale.speech != null) {
+            engineCleanup = cleanupScope.launch { stale.release() }
+        } else if (stale.htpOwner != null) {
+            NpuHtpGuard.release(stale.htpOwner)
         }
         // Release the ~120 MB translation engine when the session stops.
         // Off the caller thread (stop()/teardown can arrive on Main) and the

@@ -5,9 +5,6 @@
 #include "../utterance_segmenter.h"
 #include "transcribe.h"
 #include "transcribe/voxtral_realtime.h"
-#if defined(HEARTH_TRANSCRIBE_HEXAGON)
-#include "ggml-hexagon.h"
-#endif
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -152,17 +149,16 @@ struct Recognizer {
     }
 #endif
     void resetBackend() {
-#if defined(HEARTH_TRANSCRIBE_HEXAGON)
-        const bool hadBackend = model != nullptr || session != nullptr || speakers != nullptr;
-#endif
         speakers.reset();
         session.reset();
         model.reset();
-#if defined(HEARTH_TRANSCRIBE_HEXAGON)
-        // All transcribe backends/buffers are gone; release the shared HTP
-        // session + VTCM so another plugin or app can initialize HTP0.
-        if (hadBackend) ggml_backend_hexagon_release_session("HTP0");
-#endif
+        // Keep the process-wide HTP0 session alive so the next Whisper/Cohere
+        // engine reuses it. Releasing it here makes the next fastrpc open fail
+        // in this app process with `apps_dev_init ... File exists` /
+        // `ggml-hex: failed to open session` on Redmi K60 because the vendor
+        // fastrpc kernel still sees the previous session for the app tgid.
+        // Do not re-enable ggml_backend_hexagon_release_session("HTP0") here
+        // (item 111).
     }
     std::string resolvedBackend() const {
         const char* backend = transcribe_model_backend(model.get());

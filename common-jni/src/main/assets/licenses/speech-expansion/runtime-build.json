@@ -18,7 +18,7 @@
     "common-jni/src/main/cpp/speech/backends/backend_guard.h": "271f1d9d135b73835664614a67b3e0c676aa7aec992311986cb173a266172cbe",
     "common-jni/src/main/cpp/speech/expansion/exports.map": "b4958ba07643bb7c1a100b7a46665df4e38fb6b2ab82627a45fd76fc1bccaa51",
     "common-jni/src/main/cpp/speech/expansion/speaker_turns.h": "d5f60b27075c753d75f98c0318561e5f3df91bdce8ce7d51cfafdd7cdbb8b2b7",
-    "common-jni/src/main/cpp/speech/expansion/transcribe_cpp_backend.cpp": "101102bb554baeae004c3f3ed5d3d14cea46d29e07c4f90476413e0ad07e72d1",
+    "common-jni/src/main/cpp/speech/expansion/transcribe_cpp_backend.cpp": "9bf7ea203f6a83d2284fe937f5fc3d7f83a72bf816ca92c9a177420551de3f48",
     "common-jni/src/main/cpp/speech/expansion/versions.h": "5fec057047969cd2073583abb576510fc17119f0d4f657a0cb289a702933506a",
     "common-jni/src/main/cpp/speech/utterance_segmenter.h": "c7f9985392fc7a1ad7d59925ac69aa0b5832d3d2e65ec4cff87d47620b7bbdd3",
     "scripts/speech/build-expansion-runtimes.sh": "df2f1c6e976f027be6e839a073d8a62c92234cff738e5a3cacdce032636ee5dc",
@@ -41,7 +41,7 @@
       "abi": "arm64-v8a",
       "file": "libhearth_transcribe_cpp.so",
       "bytes": 3446120,
-      "sha256": "066e8160a0e43df420d93e0e51616a4d2222684f506159abd715788979927f26",
+      "sha256": "41edf956bd2231de9cd4ea54e2cc0935de7a6d6a51b411f8176660a1d8fc67cf",
       "acceleration": "cpu",
       "dependencies": [
         "liblog.so",
@@ -52,14 +52,14 @@
         "libc.so"
       ],
       "minPageAlignment": 16384,
-      "sourceSetSha256": "dc60c579a0f6d09629d6ef755c084db88e13de423a6a403422b8cf19c884e28f",
+      "sourceSetSha256": "10bb06d8537447fefb98982ee634641f32f04d994bd4592e7629443300c084ae",
       "ggmlRevision": "2ca32666e16586ff4e8008b8c92f2e534b8e4f51"
     },
     {
       "abi": "arm64-v8a",
       "file": "libhearth_transcribe_cpp_vulkan.so",
       "bytes": 42113976,
-      "sha256": "aed8729dca3ac342b48de575c76a46f97d622e7fdc3cbc7c9f10859befa8bade",
+      "sha256": "be4f58e09f24dd9c6c129d21da2ea795fa2238b2998101788cbd85b4b279ab7a",
       "acceleration": "vulkan",
       "dependencies": [
         "liblog.so",
@@ -71,14 +71,14 @@
         "libc.so"
       ],
       "minPageAlignment": 16384,
-      "sourceSetSha256": "dc60c579a0f6d09629d6ef755c084db88e13de423a6a403422b8cf19c884e28f",
+      "sourceSetSha256": "10bb06d8537447fefb98982ee634641f32f04d994bd4592e7629443300c084ae",
       "ggmlRevision": "2ca32666e16586ff4e8008b8c92f2e534b8e4f51"
     },
     {
       "abi": "arm64-v8a",
       "file": "libhearth_transcribe_cpp_npu.so",
-      "bytes": 2387120,
-      "sha256": "b99fb15c780d4d53613ab083a636b4aec27a5f82d0b409b4d7b1c382d150c076",
+      "bytes": 2386984,
+      "sha256": "b2225eedcb2937b3438f55392731ffd5146d8d44ecfe9ea6a1044780eb1828f4",
       "acceleration": "npu",
       "dependencies": [
         "liblog.so",
@@ -93,7 +93,7 @@
         "libc.so"
       ],
       "minPageAlignment": 16384,
-      "sourceSetSha256": "dc60c579a0f6d09629d6ef755c084db88e13de423a6a403422b8cf19c884e28f",
+      "sourceSetSha256": "10bb06d8537447fefb98982ee634641f32f04d994bd4592e7629443300c084ae",
       "ggmlRevision": "fe27d4cb406fb5a92b4cb9b243fdc4f4d09816ee"
     }
   ],

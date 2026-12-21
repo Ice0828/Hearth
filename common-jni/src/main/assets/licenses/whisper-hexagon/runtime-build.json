@@ -9,11 +9,11 @@
   "hexagonTools": "21.0.04",
   "toolchainImage": "ghcr.io/snapdragon-toolchain/arm64-android:v0.8",
   "toolchainImageManifestAmd64": "sha256:89a351c9e41e5ee1e227a76e42f3f2f20f997fe63fad861cc4c167319a5a1d5c",
-  "sourceSetSha256": "0fc35070c1bf7982d026140d177754f11beb77176226e9f988041258b6fc4f1f",
+  "sourceSetSha256": "c66d09a807acdeb037dc9c6180aeb18046272117b05bdd765c62f47bb2bebb0c",
   "sources": {
     "common-jni/src/main/cpp/whisper/hexagon/CMakeLists.txt": "9bbd82729794134c08b87fda7714e91cde4217c38ea5275520b0ff35a01a49a2",
     "common-jni/src/main/cpp/whisper/hexagon/exports.map": "1416001c16d8a94bee46676a9d0a0c02c336558aa1dc032bf49df1eee0fbc218",
-    "common-jni/src/main/cpp/whisper/hexagon/whisper_hexagon_plugin.cpp": "30c17654bc75d684a17a30fef20a26e3d3cb8470e9b54a18b7c9fa28107d8bec",
+    "common-jni/src/main/cpp/whisper/hexagon/whisper_hexagon_plugin.cpp": "4ea20dea7fd41ddcf54118c6928baf09c19d580ab8deba869d6c76a42501dd1b",
     "common-jni/src/main/cpp/whisper/upstream/ggml/include/ggml.h": "ed2dd6ec8d3c290c7a1c0dd8310804207c39d674fc070e18981196beb695cbca",
     "common-jni/src/main/cpp/whisper/upstream/include/whisper.h": "0525b758571ab71c00ddd8ea2845f74af7c62dfa5100c5586655f75bdc5ef4be",
     "common-jni/src/main/cpp/whisper/whisper_runtime.h": "8a8fcf80c6e43d3ffc03fc0e3ac9f6b9e7fca23fb96f4b3fbb528017033ed13a",
@@ -21,7 +21,7 @@
     "scripts/native_abis.py": "555995a8dfe38601a5b198fe95be9c4654f07a8a1d7e8071bdd050cc439b1652",
     "scripts/speech/patches/ggml-1.2.0-transcribe-compat.patch": "fec8ed38d5f573f87e761331dcea361e02782f8d79bce7cfc9c039277b07f066",
     "scripts/speech/patches/ggml-hexagon-htp-prefix-map.patch": "5a4480a3ac4c4908dbdb44f7c8760908ad1f5642cb5a338e300cebc7523de888",
-    "scripts/whisper/hexagon/README.md": "11c2d9bd270e1d652b02064f8c44e4bf6f4e6fc4df5068e3d5abb01314b0975c",
+    "scripts/whisper/hexagon/README.md": "f007a5b537548a82e5db6a042235f45e82647405a01fd254ab0a32e7269f629d",
     "scripts/whisper/hexagon/build-runtime.sh": "75221229f948acc3f80cc78ba20e54bc4fc9b50825cb115ed35d9a08559fae8a",
     "scripts/whisper/hexagon/patches/0001-hexagon-fa-m1-hvx.patch": "06d32ad9f442fb9871aa9fab6f226b9e52e1a03d2c137ac6d0a503dbbc8ba4c9",
     "scripts/whisper/hexagon/patches/0002-hexagon-release-session.patch": "95994fab7e1de5c1373eee202360527b0bf1835392d53fe7eba7b0ba8762f118",
@@ -32,9 +32,9 @@
       "name": "libhearth_whisper_hexagon.so",
       "file": "libhearth_whisper_hexagon.so",
       "abi": "arm64-v8a",
-      "bytes": 204064,
-      "sha256": "6a4975087a47f1b608eb2bc15a06b029e0d043465c1b3fc91d5a8b1d8d437efc",
-      "sourceSetSha256": "0fc35070c1bf7982d026140d177754f11beb77176226e9f988041258b6fc4f1f",
+      "bytes": 203928,
+      "sha256": "a6e3cd93ed792e4b2ac12e8a9e9dc97f0e62a2c9942588e00a0575b0563c59d1",
+      "sourceSetSha256": "c66d09a807acdeb037dc9c6180aeb18046272117b05bdd765c62f47bb2bebb0c",
       "role": "plugin",
       "note": "Hexagon NPU plugin exposing hearth_whisper_hexagon_api_v1"
     },
@@ -44,7 +44,7 @@
       "abi": "arm64-v8a",
       "bytes": 54504,
       "sha256": "5d8c4f184b7eefe34a6ebab7e3295425a3724b886aeb571d2ca4fe55f708b1f0",
-      "sourceSetSha256": "0fc35070c1bf7982d026140d177754f11beb77176226e9f988041258b6fc4f1f",
+      "sourceSetSha256": "c66d09a807acdeb037dc9c6180aeb18046272117b05bdd765c62f47bb2bebb0c",
       "role": "ggml",
       "note": "GGML shared dispatcher dependency"
     },
@@ -54,7 +54,7 @@
       "abi": "arm64-v8a",
       "bytes": 798920,
       "sha256": "0fe00e3c1a7fb266117d567b9e94c1518352f139a30cccc8dd665f3d29cac75f",
-      "sourceSetSha256": "0fc35070c1bf7982d026140d177754f11beb77176226e9f988041258b6fc4f1f",
+      "sourceSetSha256": "c66d09a807acdeb037dc9c6180aeb18046272117b05bdd765c62f47bb2bebb0c",
       "role": "ggml",
       "note": "GGML base shared dependency"
     },
@@ -64,7 +64,7 @@
       "abi": "arm64-v8a",
       "bytes": 848784,
       "sha256": "4fe772e096f3852e00aefc705c2004d2b87f4ef5f337095c383b72e43ed012a7",
-      "sourceSetSha256": "0fc35070c1bf7982d026140d177754f11beb77176226e9f988041258b6fc4f1f",
+      "sourceSetSha256": "c66d09a807acdeb037dc9c6180aeb18046272117b05bdd765c62f47bb2bebb0c",
       "role": "ggml",
       "note": "GGML CPU fallback shared dependency"
     },
@@ -74,7 +74,7 @@
       "abi": "arm64-v8a",
       "bytes": 574624,
       "sha256": "89bdc1c9654d5c6aaaf06c04216e276ecb98ac45437a1e7198f3952d853f083c",
-      "sourceSetSha256": "0fc35070c1bf7982d026140d177754f11beb77176226e9f988041258b6fc4f1f",
+      "sourceSetSha256": "c66d09a807acdeb037dc9c6180aeb18046272117b05bdd765c62f47bb2bebb0c",
       "role": "ggml",
       "note": "GGML Hexagon/HTP backend shared dependency"
     },
@@ -84,7 +84,7 @@
       "abi": "arm64-v8a",
       "bytes": 1751144,
       "sha256": "0c12c30fbefe443b8f4477d454faae462035292df0b10efa2bb562707d3520c5",
-      "sourceSetSha256": "0fc35070c1bf7982d026140d177754f11beb77176226e9f988041258b6fc4f1f",
+      "sourceSetSha256": "c66d09a807acdeb037dc9c6180aeb18046272117b05bdd765c62f47bb2bebb0c",
       "role": "htp-skeleton",
       "note": "Hexagon v69 FastRPC DSP skeleton loaded by libggml-hexagon.so via its file URI; never link with the Android linker"
     }

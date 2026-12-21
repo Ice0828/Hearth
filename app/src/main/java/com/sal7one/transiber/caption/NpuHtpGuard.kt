@@ -7,15 +7,22 @@ enum class NpuHtpOwner { WHISPER, COHERE }
 
 /**
  * Process-wide Hexagon NPU ownership guard, kept as an app-level safety net.
- * Whisper Hexagon and Cohere NPU now share one ggml-hexagon registry and one
- * HTP session (released when the last HTP backend is freed), but the app still
- * tracks which family currently owns HTP/VTCM so a conflicting request gets an
- * actionable error instead of a raw HTP init failure.
- * Set only after a successful engine load; tests can reset it.
+ * Whisper Hexagon and Cohere NPU share one ggml-hexagon registry and one
+ * process-lifetime HTP session, so sequential engine switches are allowed.
+ * The guard only tracks a materially overlapping load: the owner is claimed
+ * after a successful engine load and cleared when that engine is released
+ * (normal stop, pause, shutdown or a cancelled load), so a conflicting
+ * concurrent request still gets an actionable error instead of a raw HTP init
+ * failure.
  */
 object NpuHtpGuard {
     @Volatile var owner: NpuHtpOwner? = null
         internal set
+
+    /** Clear ownership claimed by [claimed] once its engine has been released. */
+    internal fun release(claimed: NpuHtpOwner?) {
+        if (claimed != null && owner == claimed) owner = null
+    }
 
     internal fun reset() {
         owner = null
