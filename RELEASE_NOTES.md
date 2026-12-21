@@ -48,12 +48,24 @@ gone, so it cannot be updated in place:
 - Dropped seconds, RTF and decode failures are surfaced in the metrics line.
 - `SpeechSession.skip` keeps the timeline contiguous.
 - Whisper live captions now commit on speech pauses instead of fixed windows:
-  an energy VAD on 20 ms frames (default −40 dB) closes an utterance after a
-  pause of 400 ms or more and decodes it whole, keeping 200 ms of audio on each
-  side. Partial text stays a preview only (up to 6 s); committed text reaches
-  history and translation exactly once through the new `takeCommittedFinal`
-  API. An utterance that never pauses for 60 s fails explicitly instead of
-  growing without bound.
+  an energy VAD on 20 ms frames (configured default −45 dB, raised by an
+  adaptive noise floor; see below) closes an utterance after a pause of 400 ms
+  or more and decodes it whole, keeping 200 ms of audio on each side. Partial
+  text stays a preview only (up to 6 s); committed text reaches history and
+  translation exactly once through the new `takeCommittedFinal` API. A single
+  utterance is force-committed at the 8 s maximum window (configurable 1–15 s)
+  instead of growing until the 60 s pending-queue failure guard, which remains
+  only as a decoder-stall guard.
+- Whisper pause-commit VAD adapts to the background: after a 500 ms warm-up
+  the noise floor follows quiet frames (and slowly follows sustained borderline
+  noise), and the effective threshold is `max(configured, floor + 6 dB)`
+  clamped to −50…−25 dB, so loud background music cannot hide pauses and a
+  quiet room does not cut speech. Threshold changes are logged.
+- Whisper's utterance window and pause duration are now tuned through the same
+  「响应速度」 presets as the speech packages (Standard · 8 s windows / 0.4 s,
+  Responsive · 2 s, Eager · 1.2 s, plus custom sliders) on Home, the floating
+  overlay's CAPTIONS tab and the Whisper manage sheet; saving persists under the
+  `whisper` profile and restarts only a selected Whisper session.
 - Measured on the device with large-v3-turbo Q5_0 on the NPU: a 64 s clip
   produced 15 utterances with WER 0.000 and about 0.5 s of queue latency.
 - Whisper's live partial preview now trims or withholds a repetition loop
