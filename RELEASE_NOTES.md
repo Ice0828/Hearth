@@ -56,6 +56,9 @@ gone, so it cannot be updated in place:
   growing without bound.
 - Measured on the device with large-v3-turbo Q5_0 on the NPU: a 64 s clip
   produced 15 utterances with WER 0.000 and about 0.5 s of queue latency.
+- Whisper's live partial preview now trims or withholds a repetition loop
+  (a repeated n-gram or character run) instead of flashing it in the overlay;
+  committed utterances, their text and their decoder parameters are unchanged.
 
 ## Speech runtime
 
@@ -102,6 +105,15 @@ gone, so it cannot be updated in place:
   hint, so cards whose runtime supports NPU (Whisper, Cohere Transcribe 2)
   can be filtered directly; Cohere Arabic still lists CPU/Vulkan only because
   its runtime has no NPU path.
+- The speech-acceleration chips (`Automatic (NPU → Vulkan → CPU)`,
+  `Hexagon NPU`, `Vulkan GPU`, `CPU`, …) now sit directly on each model card
+  in the speech library, sharing the same per-engine preference as the
+  「引擎调节」 sheet, so the choice no longer hides behind the manage sheet.
+- Starting live captions no longer asks Single app vs Entire screen: on
+  Android 14+ captions request whole-display capture like reading already
+  does (the system choice cannot be remembered and device-audio capture needs
+  audio from every app). The start screen also remembers the last
+  Device audio / Microphone choice.
 
 ## Build and CI
 
