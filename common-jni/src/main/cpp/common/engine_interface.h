@@ -113,8 +113,14 @@ struct EngineConfig {
     
     // Legacy fields (kept for compatibility)
     bool enableVad = true;
-    int maxSegmentLengthMs = 30000;
-    float silenceThresholdDb = -40.0f;
+    // Whisper pause-commit forced-commit window (clamped to [1000, 15000] ms
+    // in whisper_engine.cpp) and the configured pause threshold.
+    int maxSegmentLengthMs = 8000;
+    int vadPauseMs = 400;
+    // Streaming VAD energy threshold. Whisper pause-commit combines this
+    // floor with its adaptive noise estimate; speech packages carry their
+    // own silenceThresholdDb in SpeechOptions.
+    float silenceThresholdDb = -45.0f;
     bool verbose = false;
 };
 
