@@ -998,5 +998,130 @@ int main() {
         engine.release();
     }
 
+    // 20. Quiet-speech frame statistics: frames in [-45, -25] dB during
+    //     speech must not raise the calibrated floor. Ambient -46 dB lead-in
+    //     calibrates threshold to -40 dB; alternating quiet syllables and a
+    //     continuous 600 ms -35 dB stretch stay above it, so only the real
+    //     500 ms digital-silence pause closes the utterance. A floor that
+    //     chased active quiet speech would drift to the -25 dB ceiling and
+    //     cut the 600 ms stretch into a false pause.
+    {
+        resetStub();
+        stt::WhisperEngine engine;
+        check(engine.initialize(model.pauseConfig()));
+        queueUtterance({{0, 80, "quiet speech"}});
+        const float ambient = 0.0050118723f; // -46 dB
+        const float below = 0.0070794578f;   // -43 dB
+        const float mid = 0.0223872114f;     // -33 dB
+        const float low = 0.0125892541f;     // -38 dB
+        const float raised = 0.0398107171f;  // -28 dB
+        const float quiet = 0.0177827941f;   // -35 dB
+        std::vector<float> audio;
+        append(audio, tone(400, ambient));
+        append(audio, tone(100, 0.1f));      // opens the utterance at 400 ms
+        for (int i = 0; i < 9; ++i) {
+            append(audio, tone(40, below));
+            append(audio, tone(40, mid));
+            append(audio, tone(40, low));
+            append(audio, tone(40, raised));
+        }
+        append(audio, tone(600, quiet));
+        append(audio, tone(500, 0.0f));
+        check(engine.pushAudioFloat(audio.data(), audio.size(), 16000) == 0);
+        const auto finals = collectCommitted(engine, 1);
+        check(finals.size() == 1);
+        if (finals.size() == 1) check(finals[0] == "quiet speech");
+        check(waitForKind(CallRecord::Utterance, 1));
+        check(countCalls(CallRecord::Utterance) == 1);
+        check(nthCall(CallRecord::Utterance, 0).nSamples == 16000 * 2540 / 1000);
+        const auto parsed = parseTranscript(engine.finalize());
+        check(parsed.text == "quiet speech");
+        check(parsed.segments.size() == 1);
+        if (parsed.segments.size() == 1) {
+            check(parsed.segments[0].startMs == 200);
+            check(parsed.segments[0].endMs == 1000);
+        }
+        check(engine.takeCommittedFinal().empty());
+        check(engine.getLastError().empty());
+        engine.release();
+    }
+
+    // 21. Noisy lead-in shorter than the 500 ms calibration window still
+    //     calibrates from its first 300 ms of noise (-40 dB), so -28 dB quiet
+    //     speech stays active and the -40 dB pauses split at 400 ms. This also
+    //     exercises quiet-speech frames inside [-45, -25] dB without drifting
+    //     the floor: two utterances, no max-window or false-pause events.
+    {
+        resetStub();
+        stt::WhisperEngine engine;
+        check(engine.initialize(model.pauseConfig()));
+        queueUtterance({{0, 80, "noisy quiet one"}});
+        queueUtterance({{0, 80, "noisy quiet two"}});
+        std::vector<float> audio;
+        append(audio, tone(300, 0.01f)); // -40 dB noise lead-in
+        append(audio, tone(500, 0.1f));
+        append(audio, tone(400, 0.0398107171f)); // -28 dB quiet speech
+        append(audio, tone(100, 0.1f));
+        append(audio, tone(500, 0.01f));
+        append(audio, tone(800, 0.1f));
+        append(audio, tone(500, 0.01f));
+        check(engine.pushAudioFloat(audio.data(), audio.size(), 16000) == 0);
+        const auto finals = collectCommitted(engine, 2);
+        check(finals.size() == 2);
+        if (finals.size() == 2) {
+            check(finals[0] == "noisy quiet one");
+            check(finals[1] == "noisy quiet two");
+        }
+        check(waitForKind(CallRecord::Utterance, 2));
+        check(countCalls(CallRecord::Utterance) == 2);
+        check(nthCall(CallRecord::Utterance, 0).nSamples == 16000 * 1400 / 1000);
+        check(nthCall(CallRecord::Utterance, 1).nSamples == 16000 * 1200 / 1000);
+        const auto parsed = parseTranscript(engine.finalize());
+        check(parsed.text == "noisy quiet one noisy quiet two");
+        check(parsed.segments.size() == 2);
+        if (parsed.segments.size() == 2) {
+            check(parsed.segments[0].startMs == 100);
+            check(parsed.segments[0].endMs == 900);
+            check(parsed.segments[1].startMs == 1600);
+            check(parsed.segments[1].endMs == 2400);
+        }
+        check(engine.getLastError().empty());
+        engine.release();
+    }
+
+    // 22. Dual-threshold onset lookback: a quiet leading frame within 0.5 dB
+    //     of the -40 dB sustain threshold pulls the utterance start back to
+    //     its pre-roll once loud speech confirms the onset within 200 ms.
+    //     Without lookback the window would start at 480 ms instead of 400 ms;
+    //     the soft frame is also inside [-45, -25] dB and must not move floor.
+    {
+        resetStub();
+        stt::WhisperEngine engine;
+        check(engine.initialize(model.pauseConfig()));
+        queueUtterance({{0, 50, "soft onset"}});
+        std::vector<float> audio;
+        append(audio, tone(600, 0.0050118723f)); // -46 dB ambient, calibrates
+        append(audio, tone(80, 0.0096604864f));  // -40.3 dB soft onset frame
+        append(audio, tone(200, 0.1f));
+        append(audio, tone(500, 0.0f));
+        check(engine.pushAudioFloat(audio.data(), audio.size(), 16000) == 0);
+        const auto finals = collectCommitted(engine, 1);
+        check(finals.size() == 1);
+        if (finals.size() == 1) check(finals[0] == "soft onset");
+        check(waitForKind(CallRecord::Utterance, 1));
+        check(countCalls(CallRecord::Utterance) == 1);
+        check(nthCall(CallRecord::Utterance, 0).nSamples == 16000 * 680 / 1000);
+        const auto parsed = parseTranscript(engine.finalize());
+        check(parsed.text == "soft onset");
+        check(parsed.segments.size() == 1);
+        if (parsed.segments.size() == 1) {
+            check(parsed.segments[0].startMs == 400);
+            check(parsed.segments[0].endMs == 900);
+        }
+        check(engine.takeCommittedFinal().empty());
+        check(engine.getLastError().empty());
+        engine.release();
+    }
+
     std::cout << "whisper_streaming_test: " << checks << " checks PASS\n";
 }

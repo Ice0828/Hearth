@@ -38,8 +38,9 @@ Android 15；HTP0，hvx 4 / hmx 1 / vtcm 8 MB）。
   VAD on/off 与 overlap 2 s 也未通过（§6.4）。
 - **owner 已选定方案 1「VAD 停顿提交」并落地（item 98 续，§6.6）**：引擎流式路径
   （`enableVad && STREAMING`）用 20 ms 能量帧 VAD（item 98 默认 -40 dB、≥400 ms
-  停顿、200 ms pre-roll / 200 ms post-context；item 108 起改为 -45 dB + 自适应
-  底噪、≤8 s 最大窗口与 SpeechTuning 接线，见 §6.6）在自然停顿整段解码提交；新增
+  停顿、200 ms pre-roll / 200 ms post-context；item 108 起改为默认 -45 dB + 启动
+  环境底噪标定（安静房有效阈值 ≈-40 dB）、≤8 s 最大窗口与 SpeechTuning 接线，
+  见 §6.6）在自然停顿整段解码提交；新增
   `takeCommittedFinal()` → JNI → Kotlin → `CaptionEngineController` 接入，partial
   仅作预览，stop 时 flush 尾句。batch/离线与固定窗口路径行为不变。NPU 1× 实时
   turbo Q5_0：`long_64s` WER 0.000 / 15 段、`sample_16k` WER 0.000 / 4 段，无重复/
@@ -371,7 +372,8 @@ partial。本轮按 owner 规则不引入新依赖，直接复用仓库已有能
 需要 token 级对齐/更大重叠且不解决句尾长度，留作 `>60 s` 无停顿长句的后续候选。
 
 **VAD 参数与依据**（20 ms 帧 RMS dB，阈值取 `SttConfig.silenceThresholdDb`，
-item 98 默认 -40 dB，item 108 起默认 -45 dB + 自适应底噪并见下文更新；
+item 98 默认 -40 dB，item 108 起默认配置 -45 dB + 启动环境底噪标定，安静房有效
+阈值 ≈-40 dB，与 item 98 基线对齐，详见下文更新；
 `AudioGateConfig` 设 `zeroCrossingMax=1, smoothingAlpha=1,
 attackAlpha=1, minActive=minSilence=320`）：
 
@@ -437,17 +439,32 @@ config.audioProcessingMode == AudioProcessingMode::STREAMING` 生效；否则保
   防止 worker 先解码时丢掉下一句的 pre-roll）。日志
   `Streaming max window reached: start=.. end=.. queued=.. maxWindowMs=..` 与停顿
   日志可区分。
-- **自适应底噪阈值**：流式默认 `silenceThresholdDb` 由 -40 改为 -45 dB
-  （`SttTypes.kt` 默认和 `forStreaming()`、`EngineConfig` 默认；Cohere/SpeechOptions
-  保持 -45 不变）。`whisper_engine.cpp` 逐 20 ms 帧算 RMS dB 跟踪噪声底噪：前
-  25 帧（500 ms）做功率平均初始化（忽略低于 -70 dB 的数字静音帧），之后仅在
-  静音帧（低于当前有效阈值）慢跟随（下降 α=0.25、上升 α=0.10），低于 -25 dB 的
-  临界活动帧以 0.05 系数缓慢上移；有效阈值
-  `effective = clamp(max(config.silenceThresholdDb, floor + 6 dB), -50, -25)`；
-  阈值变化 ≥1 dB 时记录 `Streaming VAD adaptive threshold: ...`。安静 fixture 保持
-  -45 dB 行为不变；≈-40 dB 背景噪声/音乐会把有效阈值抬到 ≈-34 dB 从而仍能识别
-  400 ms 停顿；恒定噪声单独输入不会开 utterance；有效阈值上限 -25 dB 与只对低于
-  -25 dB 帧做底噪上移保证底噪变化不会切分正常语音。
+- **自适应底噪阈值（含真机 QA 回归修正）**：流式默认 `silenceThresholdDb` 由 -40
+  改为 -45 dB（`SttTypes.kt` 默认和 `forStreaming()`、`EngineConfig` 默认；
+  Cohere/SpeechOptions 保持 -45 不变）。`whisper_engine.cpp` 逐 20 ms 帧算 RMS dB
+  标定噪声底噪：启动后的前 25 帧（500 ms）对高于 -70 dB 的环境帧做功率平均，忽略
+  数字静音；若语音在标定结束前出现，先停止计入该帧，用此前已积累的 ≥10 帧
+  （200 ms）环境均值定标；若环境帧不足 10 帧就遇到语音，则退回保守值
+  `config.silenceThresholdDb - 6 dB`（有效阈值即配置值，避免用语音初始化底噪）。
+  标定完成时把底噪向上取整到整数 dB，之后再按
+  `effective = clamp(max(config.silenceThresholdDb, floor + 6 dB), -50, -25)` 计算
+  有效阈值。底噪在 utterance 打开期间及所有高于有效阈值的活动帧上**冻结**，
+  不会追踪 -45…-25 dB 的安静语音帧（旧实现 α=0.05 上移会在数秒内把阈值推到 -25 dB
+  上限，导致 `sample_16k` 5 段 `*sniff*`、`long_64s` 24 段重复/零长碎片）；只有
+  连续 ≥1.5 s 静音（无 open utterance）且该段环境功率均值高于当前 floor + 0.5 dB
+  时，才把底噪上抬到该均值的整数 dB，避免持续噪声/音乐环境永久卡在低阈值。安静
+  房间（约 -46 dB 底噪）标定 floor=-46 dB、有效阈值 -40 dB，与 item 98 基线窗口
+  一致（`sample_16k` 4 段黄金文本、`long_64s` 15 段且 WER 0.000，无 `*sniff*`/
+  重复）；≈-40 dB 白噪声标定 floor=-39 dB、有效阈值 -33 dB，400 ms 停顿仍切分
+  （`noisy_64s` 19 个停顿窗口）；`noise_20s` 恒定噪声 0 提交；`continuous_70s`
+  标定后有效阈值保持 -45 dB，无假停顿，仅 8 个 max-window + 尾窗 = 9 次提交。
+  起始帧另有 0.5 dB / 200 ms 双阈值回看：低于 sustain 阈值但 ≥ 有效阈值 - 0.5 dB
+  的静音帧若在后续 200 ms 内确认语音，则把窗口起点提前到该帧 pre-roll，补偿软起音
+  （`long_64s` 在 8 s 强制窗口下仍为 15 个提交窗口/15 段、WER 0.000、无重复；8 s
+  切分后的 `21860–27220` 窗口一次解出 `Ask what... Do not send...`，不再多拆一段）。
+  标定结束及标定后有效阈值变化 ≥1 dB 时记录
+  `Streaming VAD adaptive threshold: floor=... threshold=... config=... frame=...`
+  （校准期间的瞬时均值不刷日志，日志只保留稳定标定值/后续持续变化）。
 - **SpeechTuning 接线**：新增 `SpeechTuning.WHISPER_PROFILE_ID = "whisper"`、
   `WHISPER_STANDARD = (8000 ms, 400 ms)` 与 Whisper presets
   `8000/400、2000/400、1200/320`（新增三语 "Standard · 8 s windows" 标签）；
@@ -534,10 +551,13 @@ chunk_ms=200 → 生产 pause-commit；turbo Q5_0；黄金为同模型同音频 
 
 - 400 ms 停顿会把长句内的停顿当句边界：`long_64s` 中 `And so my fellow Americans,`
   与随后 `Ask not...` 分成两段（下一句首字母大写），归一化 WER 仍 0；若需要更少切分
-  可调高停顿但会牺牲 0.5 s 停顿触发。自适应底噪（默认 -45 dB + floor + 6 dB，夹
-  -50..-25 dB）在 background music/≈-40 dB 噪声下会自动抬高有效阈值，但强噪声
-  （>-25 dB）仍可能与语音混淆；阈值上限 -25 dB 意味着持续语音/恒定噪声 ≤-25 dB
-  之外的区分仍依赖能量 VAD 的固有局限。真机噪声 fixture 复验待 coordinator 执行。
+  可调高停顿但会牺牲 0.5 s 停顿触发。自适应底噪（默认配置 -45 dB，启动环境标定
+  floor 向上取整 + 6 dB，夹 -50..-25 dB，utterance 期间冻结，仅 ≥1.5 s 持续静音
+  可上抬）在 background music/≈-40 dB 噪声下会按环境抬高有效阈值，但强噪声
+  （>-25 dB）仍可能与语音混淆；若环境噪声在说话前不足 200 ms 就出现语音，会退回
+  保守的 -51 dB 底噪（有效阈值 -45 dB），此时噪声停顿可能切不开，只能依赖 8 s
+  最大窗口；阈值上限 -25 dB 意味着持续语音/强噪声的区分仍依赖能量 VAD 的固有
+  局限。真机噪声/安静 fixture 复验待 coordinator 执行。
 - 连续无停顿长句不再依赖 60 s 显式失败：达到 maxWindowMs（默认 8 s，1–15 s 可调）
   会在 `frameEnd` 强制提交并带 200 ms 重叠 pre-roll；12 s 以上长句被切成多个窗口，
   跨窗 >50% 重叠段去重仍沿用 `commitSegments`，但窗口边界可能切断句子/标点。
@@ -646,11 +666,13 @@ Vulkan 4.68–4.83 s；turbo NPU 4.78–5.20 s / Vulkan 4.27–4.57 s。
    VAD 停顿提交并落地（§6.6），`enableVad && STREAMING` 时默认启用，NPU turbo 两个
    fixture 实测 WER 0、无重复/幻觉/截断、时间戳单调。item 108 起：最大话语窗口复用
    `maxSegmentLengthMs`（默认 8 s，夹 1–15 s）强制提交；流式默认阈值改为 -45 dB +
-   自适应底噪（floor+6 dB，夹 -50..-25 dB），400 ms 停顿默认不变；SpeechTuning 的
+   启动环境标定底噪（floor 向上取整 +6 dB，夹 -50..-25 dB，utterance 期间冻结），
+   400 ms 停顿默认不变；SpeechTuning 的
    Whisper profile（8000/400 默认，2000/400、1200/320 presets）经
    `maxSegmentLengthMs`/`vadPauseMs` 接到 native，UI 可调；60 s 队列上限仅保留为
-   worker 停滞/单次推送过长兜底。剩余风险：能量 VAD 阈值在强噪声下仍依赖自适应
-   底噪（>-25 dB 会与语音混淆）；400 ms 停顿可能切分长句内停顿（标点/大小写变化）；
+   worker 停滞/单次推送过长兜底。剩余风险：能量 VAD 阈值在强噪声下仍依赖启动环境
+   标定与持续静音上抬（>-25 dB 会与语音混淆，环境噪声不足 200 ms 就出现语音时退回
+   保守阈值）；400 ms 停顿可能切分长句内停顿（标点/大小写变化）；
    LocalAgreement 未实现；停顿提交延迟约 0.9–1.0 s（400 ms 停顿 + ~0.5 s NPU 解码，
    长窗 max ~1.5 s），partial 仍是 ≤6 s 尾窗预览；NPU greedy-only 需 utterance
    `audio_ctx≥512` 且失败时 full-context 重试；medium/Vulkan/CPU 未重跑 pause-commit；
