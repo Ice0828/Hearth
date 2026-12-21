@@ -24,6 +24,7 @@ assert subprocess.check_output(['git', '-C', str(source), 'rev-parse', 'HEAD'], 
 assert not subprocess.check_output(['git', '-C', str(source), 'status', '--porcelain', '--untracked-files=no'], text=True).strip()
 expected_exports = {'hearth_cohere_backend_v1', 'hearth_cohere_v2_backend_v1', 'hearth_funasr_backend_v1', 'hearth_voxtral_backend_v1', 'hearth_speech_backlog_stats_v1'}
 allowed = {'libc++_shared.so','libc.so','libm.so','libdl.so','liblog.so','libandroid.so'}
+shared_ggml = {'libggml.so','libggml-base.so','libggml-cpu.so','libggml-hexagon.so'}
 artifacts, snapshots, ggml_revisions = [], [], {}
 DSP_MACHINE = 164  # EM_QDSP6
 
@@ -46,7 +47,13 @@ for compute in ('cpu', 'vulkan', 'npu'):
     def read(*args): return subprocess.check_output([str(tools / 'llvm-readelf'), *args, str(binary)], text=True)
     dynamic = read('-d')
     dependencies = re.findall(r'\(NEEDED\).*?\[(.*?)\]', dynamic)
-    assert not set(dependencies) - (allowed | ({'libvulkan.so'} if compute == 'vulkan' else set())), dependencies
+    assert not set(dependencies) - (allowed
+        | ({'libvulkan.so'} if compute == 'vulkan' else set())
+        | (shared_ggml if compute == 'npu' else set())), dependencies
+    if compute == 'npu':
+        assert shared_ggml <= set(dependencies), dependencies
+    else:
+        assert not (set(dependencies) & shared_ggml), dependencies
     assert re.findall(r'\(SONAME\).*?\[(.*?)\]', dynamic) == [name]
     symbols = subprocess.check_output([str(tools / 'llvm-nm'), '-D', '--defined-only', str(binary)], text=True)
     assert {line.split()[-1] for line in symbols.splitlines() if line.split()} == expected_exports
@@ -87,7 +94,7 @@ metadata = {'abi':2,'architectures':['arm64-v8a'],'sourceRepo':'https://github.c
     'sourceRevision':pin,'vendoredGgmlUpstreamRevision':ggml_revision,'ggmlRevisions':ggml_revisions,
     'adapterSources':snapshots[0],'artifacts':artifacts,'dspSkeleton':dsp_skeleton,'publicExports':sorted(expected_exports),
     'backends':['cohere_asr','cohere_v2','funasr_mlt_nano','voxtral_realtime'],
-    'selection':'CPU default never loads GPU plugin; explicit Vulkan verifies primary backend, frontend remains CPU; explicit Cohere Transcribe 2 NPU uses ggml 1.2.0 Hexagon HTP (CPU fallback named in execution info); Voxtral bounded windowed partials',
+    'selection':'CPU default never loads GPU plugin; explicit Vulkan verifies primary backend, frontend remains CPU; explicit Cohere Transcribe 2 NPU links the shared unified ggml 1.2.0 Hexagon HTP libraries (one registry and HTP session per process, CPU fallback named in execution info); Voxtral bounded windowed partials',
     'shaderCompiler':{'sha256':hashlib.sha256(glslc.read_bytes()).hexdigest(),'version':subprocess.check_output([str(glslc),'--version'],text=True).strip()},
     'dependencies':{'Vulkan-Headers':'19725e4d48082fe78e26622b15d3080ccd54112b','SPIRV-Headers':'01e0577914a75a2569c846778c2f93aa8e6feddd'},
     'ndk':(ndk / 'source.properties').read_text(),'deviceMeasured':False}
@@ -98,6 +105,7 @@ for artifact in artifacts:
 shutil.copy2(skeleton, libroot / dsp_skeleton['abi'] / dsp_skeleton['file'])
 (assets / 'runtime-build.json').write_text(json.dumps(metadata,indent=2)+'\n')
 (assets / 'README.txt').write_text('Hearth multilingual native speech. No model weights or network clients. ARM64 CPU, optional explicit Vulkan and Cohere Transcribe 2 NPU.\n'
+    'The NPU runtime links the shared unified libggml*.so family from the whisper-hexagon build (one ggml-hexagon registry and one HTP session per process; it shares the single staged libggml-htp-v69.so DSP skeleton).\n'
     'Cohere Arabic, Transcribe 2 (Nano or full), and Fun-ASR: bounded finals. Optional NVIDIA Nemotron 3 speaker labels with Nano. Voxtral: bounded windowed partials.\n'
     'Primary runtime backend is checked; this does not claim every graph operation executes on GPU. Frontends remain CPU.\n'
     'Not measured on the owner phone. Exact source, recipe, compiler, ABI and artifact hashes: runtime-build.json.\n')

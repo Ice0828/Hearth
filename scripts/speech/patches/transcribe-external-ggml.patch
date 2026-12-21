@@ -1,0 +1,99 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -275,11 +275,13 @@
+ # onto ggml's GGML_* options BEFORE add_subdirectory() so ggml's option()
+ # calls become no-ops and our defaults win.
+ 
++if(NOT HEARTH_EXTERNAL_GGML)
+ set(GGML_METAL    ${TRANSCRIBE_METAL}  CACHE BOOL "" FORCE)
+ set(GGML_VULKAN   ${TRANSCRIBE_VULKAN} CACHE BOOL "" FORCE)
+ set(GGML_CUDA     ${TRANSCRIBE_CUDA}   CACHE BOOL "" FORCE)
+ set(GGML_HIP      ${TRANSCRIBE_HIP}    CACHE BOOL "" FORCE)
+ set(GGML_BLAS OFF CACHE BOOL "" FORCE)
++endif()
+ 
+ # HIP needs position-independent code even in the default static posture.
+ # hipcc does not pick up the distro toolchain's default-PIE codegen the way the
+@@ -294,13 +296,16 @@
+ 
+ # tinyBLAS (Justine Tunney's llamafile_sgemm CPU kernels): ~29% faster encoder on
+ # CPU (q8_0 GEMM), numerically WER-equivalent. On by default; CPU-backend only.
++if(NOT HEARTH_EXTERNAL_GGML)
+ set(GGML_LLAMAFILE ON CACHE BOOL "" FORCE)
++endif()
+ 
+ # Conservative x86 floor (see the option's comment above): one switch fans
+ # out to GGML_NATIVE plus the full x86 SIMD tier list. Placed BEFORE
+ # add_subdirectory(ggml) so ggml's own option() defaults never win — but
+ # NOT forced: a flag the user already put in the cache (-DGGML_AVX2=ON) is
+ # left alone, so the floor stays selectively tunable per machine.
++if(NOT HEARTH_EXTERNAL_GGML)
+ if(TRANSCRIBE_X86_CONSERVATIVE)
+     foreach(_simd_flag
+             GGML_NATIVE
+@@ -312,15 +317,18 @@
+         endif()
+     endforeach()
+ endif()
++endif()
+ 
+ # Apple Silicon defaults GGML_NATIVE to OFF, the posture of the macOS wheel,
+ # the XCFramework and the Rust crate. Native tuning on an M2 or newer turns on
+ # i8mm, and ggml compiles tinyBLAS out under __ARM_FEATURE_MATMUL_INT8, so a
+ # native build runs F32 / F16 / Q8_0 CPU inference 1.2-2.1x slower (#194).
+ # A default, not a clamp: -DGGML_NATIVE=ON still wins.
++if(NOT HEARTH_EXTERNAL_GGML)
+ if(TRANSCRIBE_IS_APPLE_SILICON AND NOT DEFINED CACHE{GGML_NATIVE})
+     set(GGML_NATIVE OFF CACHE BOOL "")
+ endif()
++endif()
+ 
+ # OpenMP — CENTRAL POLICY.
+ #
+@@ -352,15 +360,19 @@
+ #     transcribe-batch-util (default_n_threads) to avoid needless oversubscription.
+ #
+ # So: honor an explicit -DGGML_OPENMP=... (opt-in); otherwise force OFF.
++if(NOT HEARTH_EXTERNAL_GGML)
+ if(NOT TRANSCRIBE_USE_OPENMP AND NOT DEFINED CACHE{GGML_OPENMP})
+     set(GGML_OPENMP OFF CACHE BOOL "" FORCE)
+ endif()
++endif()
+ 
+ # We don't want ggml's tests / examples leaking into our build tree. They
+ # default to OFF when ggml is added as a subdirectory (GGML_STANDALONE OFF),
+ # but pin them anyway so the contract is explicit.
++if(NOT HEARTH_EXTERNAL_GGML)
+ set(GGML_BUILD_TESTS    OFF CACHE BOOL "" FORCE)
+ set(GGML_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
++endif()
+ 
+ # Library link mode. Default OFF (static) keeps the self-contained CLI/test/
+ # bench build with no libtranscribe/libggml to chase at runtime; the Python
+@@ -374,6 +386,7 @@
+ # Dynamic backend modules (see the option's comment above). ggml requires
+ # shared libs for GGML_BACKEND_DL, so gate it on TRANSCRIBE_BUILD_SHARED
+ # here for a clear configure-time error.
++if(NOT HEARTH_EXTERNAL_GGML)
+ if(TRANSCRIBE_GGML_BACKEND_DL)
+     if(NOT TRANSCRIBE_BUILD_SHARED)
+         message(FATAL_ERROR
+@@ -410,6 +423,7 @@
+     set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
+ endif()
+ 
++endif()
+ # MSVC: use /EHs so exceptions thrown by ggml's C-ABI frames unwind to
+ # transcribe.cpp's public-entry guards. Apply before ggml and src are added.
+ if(MSVC)
+@@ -448,7 +462,9 @@
+ endif()
+ 
+ # ggml's CMake declares its own warning flags; let it.
+-add_subdirectory(ggml)
++if(NOT HEARTH_EXTERNAL_GGML)
++    add_subdirectory(ggml)
++endif()
+ 
+ # -----------------------------------------------------------------------------
+ # Subdirs

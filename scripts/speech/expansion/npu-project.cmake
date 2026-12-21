@@ -14,11 +14,35 @@ foreach(option BUILD_SHARED BUILD_TESTS BUILD_EXAMPLES BUILD_TOOLS ENABLE_VALIDA
 endforeach()
 set(GGML_CCACHE OFF CACHE BOOL "" FORCE)
 set(HEARTH_SPEECH_ACCELERATION "cpu" CACHE STRING "Explicit compute backend")
+set(HEARTH_GGML_DIR "" CACHE PATH "Prebuilt unified ggml shared library directory")
+set(HEARTH_GGML_INCLUDE_DIR "" CACHE PATH "Unified ggml public include directory")
 set(HEARTH_TARGET hearth_transcribe_cpp)
 if(HEARTH_SPEECH_ACCELERATION STREQUAL "vulkan")
   set(TRANSCRIBE_VULKAN ON CACHE BOOL "" FORCE)
   set(HEARTH_TARGET hearth_transcribe_cpp_vulkan)
 elseif(HEARTH_SPEECH_ACCELERATION STREQUAL "npu")
+  # Consume the unified prebuilt ggml shared libraries (built once by
+  # scripts/whisper/hexagon/build-runtime.sh) instead of compiling ggml inside
+  # the transcribe tree. Both NPU plugins then share one ggml-hexagon registry
+  # and one HTP session per process.
+  set(HEARTH_EXTERNAL_GGML ON CACHE BOOL "" FORCE)
+  if(NOT HEARTH_GGML_DIR OR NOT IS_DIRECTORY "${HEARTH_GGML_DIR}")
+    message(FATAL_ERROR "HEARTH_GGML_DIR must point at the unified ggml shared library directory for NPU builds")
+  endif()
+  if(NOT HEARTH_GGML_INCLUDE_DIR OR NOT IS_DIRECTORY "${HEARTH_GGML_INCLUDE_DIR}")
+    message(FATAL_ERROR "HEARTH_GGML_INCLUDE_DIR must point at the unified ggml include directory for NPU builds")
+  endif()
+  foreach(HEARTH_GGML_LIB ggml-base ggml-cpu ggml-hexagon ggml)
+    if(NOT EXISTS "${HEARTH_GGML_DIR}/lib${HEARTH_GGML_LIB}.so")
+      message(FATAL_ERROR "Missing unified ggml shared library: ${HEARTH_GGML_DIR}/lib${HEARTH_GGML_LIB}.so")
+    endif()
+    add_library(${HEARTH_GGML_LIB} SHARED IMPORTED GLOBAL)
+    set_target_properties(${HEARTH_GGML_LIB} PROPERTIES
+      IMPORTED_LOCATION "${HEARTH_GGML_DIR}/lib${HEARTH_GGML_LIB}.so"
+      INTERFACE_INCLUDE_DIRECTORIES "${HEARTH_GGML_INCLUDE_DIR}"
+      INTERFACE_COMPILE_DEFINITIONS "GGML_SHARED;GGML_BACKEND_SHARED")
+  endforeach()
+  set_target_properties(ggml PROPERTIES INTERFACE_LINK_LIBRARIES "ggml-base;ggml-cpu;ggml-hexagon")
   # Generic GGML Hexagon/HTP host backend; capability detection happens in
   # libggml-hexagon (CDSP arch query for libggml-htp-v<arch>.so) at runtime.
   set(GGML_HEXAGON ON CACHE BOOL "" FORCE)
@@ -84,25 +108,13 @@ if(HEARTH_SPEECH_ACCELERATION STREQUAL "npu")
   if(NOT DEFINED HEXAGON_TOOLS_ROOT OR NOT IS_DIRECTORY "${HEXAGON_TOOLS_ROOT}")
     message(FATAL_ERROR "HEXAGON_TOOLS_ROOT must point to the Hexagon Tools installation for NPU builds")
   endif()
-  # The generated HTP stub records __FILE__ in diagnostics; map build/source
-  # roots so the packaged plugin never embeds an absolute build path.
-  if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
-    foreach(HEARTH_HEX_TARGET ggml-hexagon htp_iface)
-      if(TARGET ${HEARTH_HEX_TARGET})
-        target_compile_options(${HEARTH_HEX_TARGET} PRIVATE
-          "-ffile-prefix-map=${CMAKE_BINARY_DIR}=build"
-          "-ffile-prefix-map=${TRANSCRIBE_SOURCE}=transcribe.cpp")
-      endif()
-    endforeach()
-  endif()
 endif()
 add_library(${HEARTH_TARGET} SHARED "${HEARTH_CPP}/speech/expansion/transcribe_cpp_backend.cpp")
-if(HEARTH_SPEECH_ACCELERATION STREQUAL "npu" AND TARGET htp-v69)
-  # libggml-htp-v69.so is a DSP ELF built by an ExternalProject; build it with
-  # the host plugin so the skel exists next to it for staging.
-  add_dependencies(${HEARTH_TARGET} htp-v69)
-endif()
 target_compile_definitions(${HEARTH_TARGET} PRIVATE HEARTH_TRANSCRIBE_ACCELERATION="${HEARTH_SPEECH_ACCELERATION}")
+if(HEARTH_SPEECH_ACCELERATION STREQUAL "npu")
+  target_compile_definitions(${HEARTH_TARGET} PRIVATE HEARTH_TRANSCRIBE_HEXAGON=1)
+  target_link_libraries(${HEARTH_TARGET} PRIVATE ggml)
+endif()
 target_link_libraries(${HEARTH_TARGET} PRIVATE transcribe)
 if(ANDROID)
   target_link_libraries(${HEARTH_TARGET} PRIVATE log android)

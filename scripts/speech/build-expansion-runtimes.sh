@@ -11,6 +11,8 @@ case "$COMPUTE" in cpu|vulkan|npu) ;; *) echo 'Expected cpu, vulkan or npu' >&2;
 if [ "$PLATFORM" != android ] && [ "$COMPUTE" != cpu ]; then echo 'Vulkan and NPU publication are Android ARM64 only' >&2; exit 2; fi
 PIN="$(sed -n 's/^#define HEARTH_TRANSCRIBE_CPP_REVISION "\(.*\)"/\1/p' "$REPO/common-jni/src/main/cpp/speech/expansion/versions.h")"
 SOURCE="${HEARTH_TRANSCRIBE_SOURCE:-$WORK/src/transcribe.cpp}"
+LLAMA_SRC="${HEARTH_LLAMA_SOURCE:-${LLAMA_SRC:-$WORK/src/llama.cpp}}"
+HEXAGON_OUT="${HEARTH_HEXAGON_OUT:-${HEARTH_HEXAGON_ROOT:-$REPO/build/whisper-hexagon-toolchain}/out}"
 if [ ! -d "$SOURCE/.git" ]; then git clone --filter=blob:none --no-checkout https://github.com/handy-computer/transcribe.cpp.git "$SOURCE"; fi
 if ! git -C "$SOURCE" cat-file -e "$PIN^{commit}"; then git -C "$SOURCE" fetch --depth 1 origin "$PIN"; fi
 git -C "$SOURCE" checkout --detach "$PIN"
@@ -40,7 +42,15 @@ python3 "$REPO/scripts/speech/expansion-runtime-sources.py" > "$OUTPUT/build-sou
 USED_SOURCE="$SOURCE"
 if [ "$COMPUTE" = npu ]; then
   USED_SOURCE="$WORK/src/transcribe-1.2.0"
-  python3 "$REPO/scripts/speech/prepare-ggml-1.2.0.py" --source "$SOURCE" --dest "$USED_SOURCE"     --llama "${HEARTH_LLAMA_SOURCE:-$WORK/src/llama.cpp}" --patches "$REPO/scripts/speech/patches"
+  # The NPU adapter links the unified shared ggml staged by the whisper-hexagon
+  # build; the transcribe tree's vendored ggml is neither replaced nor built.
+  test -d "$HEXAGON_OUT/lib" || { echo "Missing unified ggml staging dir: $HEXAGON_OUT/lib" >&2; exit 2; }
+  test -f "$HEXAGON_OUT/lib/libggml.so" && test -f "$HEXAGON_OUT/lib/libggml-base.so" \
+    && test -f "$HEXAGON_OUT/lib/libggml-cpu.so" && test -f "$HEXAGON_OUT/lib/libggml-hexagon.so" \
+    && test -f "$HEXAGON_OUT/lib/libggml-htp-v69.so" || {
+      echo "Missing staged unified ggml binaries in $HEXAGON_OUT/lib; run scripts/whisper/hexagon/build-runtime.sh first" >&2; exit 2; }
+  test -d "$LLAMA_SRC/ggml/include" || { echo "Missing llama.cpp ggml include dir: $LLAMA_SRC/ggml/include" >&2; exit 2; }
+  python3 "$REPO/scripts/speech/prepare-ggml-1.2.0.py" --source "$SOURCE" --dest "$USED_SOURCE"     --llama "$LLAMA_SRC" --patches "$REPO/scripts/speech/patches" --external-ggml
   : "${HEXAGON_SDK_ROOT:?HEXAGON_SDK_ROOT must point at the Hexagon SDK for NPU builds}"
   : "${HEXAGON_TOOLS_ROOT:?HEXAGON_TOOLS_ROOT must point at the Hexagon Tools for NPU builds}"
   test -d "$HEXAGON_SDK_ROOT" && test -d "$HEXAGON_TOOLS_ROOT"
@@ -54,7 +64,8 @@ if [ "$PLATFORM" = android ]; then
     -DANDROID_PLATFORM=android-28 -DANDROID_STL=c++_shared -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON)
 fi
 if [ "$COMPUTE" = npu ]; then
-  FLAGS+=(-DHEXAGON_SDK_ROOT="$HEXAGON_SDK_ROOT" -DHEXAGON_TOOLS_ROOT="$HEXAGON_TOOLS_ROOT")
+  FLAGS+=(-DHEXAGON_SDK_ROOT="$HEXAGON_SDK_ROOT" -DHEXAGON_TOOLS_ROOT="$HEXAGON_TOOLS_ROOT"
+    -DHEARTH_GGML_DIR="$HEXAGON_OUT/lib" -DHEARTH_GGML_INCLUDE_DIR="$LLAMA_SRC/ggml/include")
 fi
 if [ "$COMPUTE" = vulkan ]; then
   DEPS="$REPO/build/translation-runtime"
@@ -81,11 +92,14 @@ if [ "$PLATFORM" = android ]; then
 else LIB="$(find "$OUTPUT/cmake" -name "lib$TARGET.dylib" -o -name "lib$TARGET.so" | head -1)"; fi
 cp "$LIB" "$OUTPUT/lib/"
 if [ "$COMPUTE" = npu ]; then
-  SKEL="$(find "$OUTPUT/cmake" -name libggml-htp-v69.so -type f | head -1)"
-  test -n "$SKEL"
+  # The DSP skeleton is the single staged copy from the unified ggml build.
+  SKEL="$HEXAGON_OUT/lib/libggml-htp-v69.so"
+  test -f "$SKEL"
   cp "$SKEL" "$OUTPUT/lib/"
+  git -C "$LLAMA_SRC" rev-parse HEAD > "$OUTPUT/ggml-revision.txt"
+else
+  sed -n 's/^sha:[[:space:]]*\([0-9a-f]\{40\}\)$/\1/p' "$USED_SOURCE/ggml/UPSTREAM" | head -1 > "$OUTPUT/ggml-revision.txt"
 fi
-sed -n 's/^sha:[[:space:]]*\([0-9a-f]\{40\}\)$/\1/p' "$USED_SOURCE/ggml/UPSTREAM" | head -1 > "$OUTPUT/ggml-revision.txt"
 test -s "$OUTPUT/ggml-revision.txt"
 python3 "$REPO/scripts/speech/expansion-runtime-sources.py" > "$OUTPUT/build-sources.final.json"
 cmp "$OUTPUT/build-sources.pending.json" "$OUTPUT/build-sources.final.json"

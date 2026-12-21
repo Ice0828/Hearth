@@ -1,0 +1,18 @@
+--- a/ggml/src/ggml-hexagon/CMakeLists.txt
++++ b/ggml/src/ggml-hexagon/CMakeLists.txt
+@@ -110,7 +110,14 @@
+             -DHEXAGON_HTP_DEBUG=${GGML_HEXAGON_HTP_DEBUG}
+             -DDSP_VERSION=${V}
+             -DPython3_EXECUTABLE=${Python3_EXECUTABLE}
+-            -DPREBUILT_LIB_DIR="toolv21_${V}")
++            -DPREBUILT_LIB_DIR="toolv21_${V}"
++            # The DSP skeleton is a shipped binary, so its .rodata must not embed
++            # the builder's absolute paths. An ExternalProject sub-build has its
++            # own cache and does not inherit the parent's -ffile-prefix-map, and
++            # __FILE__ reaches .rodata through the HTP assertions, so map both
++            # roots into the sub-build. The map targets are relative, which keeps
++            # the skeleton identical across checkouts and build recipes.
++            "-DCMAKE_C_FLAGS=-ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}=ggml/src/ggml-hexagon -ffile-prefix-map=${CMAKE_CURRENT_BINARY_DIR}=build/ggml-hexagon")
+     list(APPEND HTP_SKELS ${CMAKE_CURRENT_BINARY_DIR}/libggml-htp-${V}.so)
+     list(APPEND HTP_PROJECTS htp-${V})
+     set(HTP_SKELS ${HTP_SKELS} PARENT_SCOPE)

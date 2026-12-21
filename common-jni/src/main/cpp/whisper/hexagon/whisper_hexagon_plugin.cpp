@@ -9,6 +9,7 @@
 #include "ggml-alloc.h"
 #include "ggml-backend.h"
 #include "ggml-cpu.h"
+#include "ggml-hexagon.h"
 #include "whisper_runtime_api.h"
 
 #include <algorithm>
@@ -1932,8 +1933,12 @@ void destroyContext(whisper_context * ctx) {
     if (ctx->m.w_ctx) { ggml_free(ctx->m.w_ctx); ctx->m.w_ctx = nullptr; }
     if (ctx->m.te_cpu_buf) { ggml_backend_buffer_free(ctx->m.te_cpu_buf); ctx->m.te_cpu_buf = nullptr; }
     if (ctx->m.te_cpu_ctx) { ggml_free(ctx->m.te_cpu_ctx); ctx->m.te_cpu_ctx = nullptr; }
+    const bool had_htp = ctx->htp_backend != nullptr;
     if (ctx->htp_backend) { ggml_backend_free(ctx->htp_backend); ctx->htp_backend = nullptr; }
     if (ctx->cpu_backend) { ggml_backend_free(ctx->cpu_backend); ctx->cpu_backend = nullptr; }
+    // All HTP backends/buffers for this context are gone; release the shared
+    // HTP session + VTCM so another plugin or app can initialize HTP0.
+    if (had_htp) ggml_backend_hexagon_release_session("HTP0");
     delete ctx;
 }
 

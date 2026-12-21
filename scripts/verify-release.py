@@ -137,8 +137,28 @@ assert speech_expansion['backends'] == ['cohere_asr', 'cohere_v2', 'funasr_mlt_n
 assert speech_expansion['publicExports'] == ['hearth_cohere_backend_v1', 'hearth_cohere_v2_backend_v1', 'hearth_funasr_backend_v1', 'hearth_speech_backlog_stats_v1', 'hearth_voxtral_backend_v1']
 verify_optional_snapshot(speech_expansion, 'adapterSources', {'libhearth_transcribe_cpp.so': False,
     'libhearth_transcribe_cpp_vulkan.so': True, 'libhearth_transcribe_cpp_npu.so': False})
+shared_ggml = {'libggml.so', 'libggml-base.so', 'libggml-cpu.so', 'libggml-hexagon.so'}
+expansion_platform = {'libc++_shared.so', 'libc.so', 'libm.so', 'libdl.so', 'liblog.so', 'libandroid.so'}
+for artifact in speech_expansion['artifacts']:
+    dso = libroot / artifact['abi'] / artifact['file']
+    needed = set(re.findall(r'\(NEEDED\).*?\[(.*?)\]',
+        subprocess.check_output([readelf, '-d', dso], text=True)))
+    assert needed == set(artifact['dependencies']), (artifact['file'], needed)
+    allowed = expansion_platform
+    if artifact['acceleration'] == 'npu':
+        assert shared_ggml <= needed, (artifact['file'], needed)
+        allowed = allowed | shared_ggml
+    elif artifact['acceleration'] == 'vulkan':
+        assert 'libvulkan.so' in needed, (artifact['file'], needed)
+        allowed = allowed | {'libvulkan.so'}
+    else:
+        assert not (needed & shared_ggml), (artifact['file'], needed)
+    assert not needed - allowed, (artifact['file'], needed)
 assert speech_expansion['ggmlRevisions']['cpu'] == speech_expansion['vendoredGgmlUpstreamRevision']
-assert speech_expansion['ggmlRevisions']['npu'] == 'fe27d4cb406fb5a92b4cb9b243fdc4f4d09816ee', 'NPU runtime must use ggml 1.2.0 Hexagon'
+# One pin drives both runtimes: the NPU artifact links the same unified ggml
+# built for the Whisper Hexagon plugin.
+whisper_hexagon_pin = json.loads((root/'common-jni/src/main/assets/licenses/whisper-hexagon/runtime-build.json').read_text())['llamaRevision']
+assert speech_expansion['ggmlRevisions']['npu'] == whisper_hexagon_pin, 'NPU runtime must use the shared whisper-hexagon ggml revision'
 assert {item['acceleration'] for item in speech_expansion['artifacts']} == {'cpu', 'vulkan', 'npu'}
 assert all(item['ggmlRevision'] == speech_expansion['ggmlRevisions'][item['acceleration']] for item in speech_expansion['artifacts'])
 skeleton = speech_expansion['dspSkeleton']
@@ -273,13 +293,19 @@ assert whisper_hexagon['abi'] == 'arm64-v8a' and whisper_hexagon['apiVersion'] =
 assert whisper_hexagon['ndk'] == '27.0.12077973' and whisper_hexagon['androidPlatform'] == 'android-28'
 assert whisper_hexagon['llamaRevision'] == 'fe27d4cb406fb5a92b4cb9b243fdc4f4d09816ee'
 assert whisper_hexagon['sourceSetSha256'] == source_set_digest(whisper_hexagon['sources'])
+assert 'scripts/speech/patches/ggml-1.2.0-transcribe-compat.patch' in whisper_hexagon['sources']
+assert 'scripts/whisper/hexagon/patches/0002-hexagon-release-session.patch' in whisper_hexagon['sources']
 hexagon_expected = {
     'libhearth_whisper_hexagon.so': False, 'libggml.so': False, 'libggml-base.so': False,
     'libggml-cpu.so': False, 'libggml-hexagon.so': False, 'libggml-htp-v69.so': False,
 }
 verify_optional_snapshot(whisper_hexagon, 'sources', hexagon_expected)
-assert whisper_hexagon['dspSkeleton']['sha256'] == hashlib.sha256(
+whisper_dsp = whisper_hexagon['dspSkeleton']
+assert whisper_dsp['name'] == skeleton['file'] == 'libggml-htp-v69.so'
+assert whisper_dsp['machine'] == skeleton['machine'] == 164
+assert whisper_dsp['sha256'] == skeleton['sha256'] == hashlib.sha256(
     (libroot/'arm64-v8a/libggml-htp-v69.so').read_bytes()).hexdigest()
+assert skeleton_path.stat().st_size == skeleton['bytes']
 # The DSP skeleton is built by an ExternalProject sub-build, which does not
 # inherit the parent -ffile-prefix-map. Guard the shipped binary against a
 # builder-absolute path leaking back into .rodata via __FILE__.
