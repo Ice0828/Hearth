@@ -139,6 +139,17 @@ gone, so it cannot be updated in place:
   archive root, so they can be imported again on another device). Because it
   reads the installed copy, exporting still works after the original download
   or imported archive is gone.
+- The spoken-language choice is remembered across speech model and engine
+  switches: a new model keeps the current language when it accepts it,
+  otherwise restores the last explicitly chosen language, and only then falls
+  back to the model default or Auto. Auto, fixed-model placeholders and
+  undetermined codes are never remembered as a choice.
+- Translation setup now tells the user exactly what blocks it: the Home
+  readiness line and its button distinguish a missing spoken language (the
+  button becomes 「选择口语语言」 and opens the spoken-language picker directly)
+  from a translator that is not installed, an unsupported language pair or an
+  unsupported speech path. The 「设置翻译」 sheet on Home now holds the
+  spoken/target language fields and the translator chooser in one place.
 
 ## Build and CI
 
