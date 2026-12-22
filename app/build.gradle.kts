@@ -82,7 +82,7 @@ android {
    )
   }
  }
- packaging { jniLibs.useLegacyPackaging = true; jniLibs.keepDebugSymbols += setOf("**/libming_jni.so", "**/libming_jni_scalar.so", "**/libonnxruntime.so", "**/libvosk.so", "**/libhearth_qwen.so", "**/libhearth_nemotron.so", "**/libhearth_transcribepsy.so", "**/libtransiber_translation.so", "**/libtransiber_translation_vulkan.so", "**/libtransiber_translation_opencl.so", "**/libhearth_transcribepsy_vulkan.so", "**/libhearth_transcribepsy_opencl.so", "**/libhearth_whisper_vulkan.so", "**/libhearth_whisper_hexagon.so", "**/libggml.so", "**/libggml-base.so", "**/libggml-cpu.so", "**/libggml-hexagon.so", "**/libggml-htp-v69.so"); resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
+ packaging { jniLibs.useLegacyPackaging = true; jniLibs.keepDebugSymbols += setOf("**/libming_jni.so", "**/libming_jni_scalar.so", "**/libonnxruntime.so", "**/libvosk.so", "**/libhearth_qwen.so", "**/libhearth_nemotron.so", "**/libhearth_transcribepsy.so", "**/libtransiber_translation.so", "**/libtransiber_translation_vulkan.so", "**/libtransiber_translation_opencl.so", "**/libhearth_transcribepsy_vulkan.so", "**/libhearth_transcribepsy_opencl.so", "**/libhearth_whisper_vulkan.so", "**/libhearth_whisper_hexagon.so", "**/libggml.so", "**/libggml-base.so", "**/libggml-cpu.so", "**/libggml-hexagon.so", "**/libggml-htp-v69.so", "**/libggml-htp-v73.so", "**/libggml-htp-v75.so", "**/libggml-htp-v79.so", "**/libggml-htp-v81.so", "**/libggml-htp-v85.so"); resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
 }
 tasks.configureEach {
  if (name.startsWith("mergePlay") && (name.endsWith("JniLibFolders") || name.endsWith("Assets"))) dependsOn(stageAria2Runtime)

@@ -9,7 +9,7 @@
   "hexagonTools": "21.0.04",
   "toolchainImage": "ghcr.io/snapdragon-toolchain/arm64-android:v0.8",
   "toolchainImageManifestAmd64": "sha256:89a351c9e41e5ee1e227a76e42f3f2f20f997fe63fad861cc4c167319a5a1d5c",
-  "sourceSetSha256": "c66d09a807acdeb037dc9c6180aeb18046272117b05bdd765c62f47bb2bebb0c",
+  "sourceSetSha256": "12d04dc7306829451fef962a5a7558a80e4e07cb3fa23b2ae2633fa37fe40bc1",
   "sources": {
     "common-jni/src/main/cpp/whisper/hexagon/CMakeLists.txt": "9bbd82729794134c08b87fda7714e91cde4217c38ea5275520b0ff35a01a49a2",
     "common-jni/src/main/cpp/whisper/hexagon/exports.map": "1416001c16d8a94bee46676a9d0a0c02c336558aa1dc032bf49df1eee0fbc218",
@@ -18,14 +18,15 @@
     "common-jni/src/main/cpp/whisper/upstream/include/whisper.h": "0525b758571ab71c00ddd8ea2845f74af7c62dfa5100c5586655f75bdc5ef4be",
     "common-jni/src/main/cpp/whisper/whisper_runtime.h": "8a8fcf80c6e43d3ffc03fc0e3ac9f6b9e7fca23fb96f4b3fbb528017033ed13a",
     "common-jni/src/main/cpp/whisper/whisper_runtime_api.h": "37b718a59f3e7e774146d4ac30473d94111c79e55fc06e0009a83b5ffc8951d3",
+    "scripts/htp_skeletons.py": "38870cebdf9939dfff7c21756211b2cd70bb7bbb463767a1038b43d59706faf4",
     "scripts/native_abis.py": "555995a8dfe38601a5b198fe95be9c4654f07a8a1d7e8071bdd050cc439b1652",
     "scripts/speech/patches/ggml-1.2.0-transcribe-compat.patch": "fec8ed38d5f573f87e761331dcea361e02782f8d79bce7cfc9c039277b07f066",
     "scripts/speech/patches/ggml-hexagon-htp-prefix-map.patch": "5a4480a3ac4c4908dbdb44f7c8760908ad1f5642cb5a338e300cebc7523de888",
-    "scripts/whisper/hexagon/README.md": "f007a5b537548a82e5db6a042235f45e82647405a01fd254ab0a32e7269f629d",
-    "scripts/whisper/hexagon/build-runtime.sh": "75221229f948acc3f80cc78ba20e54bc4fc9b50825cb115ed35d9a08559fae8a",
+    "scripts/whisper/hexagon/README.md": "ab8d07ada5ea0957da8843054bb31b1d9ec6c0f9898f419644c44a3c263300c8",
+    "scripts/whisper/hexagon/build-runtime.sh": "4b7a3aca8dbc07aecc62406b888af44e0ef270ecdca0e6ef593fe847c4fcbc3a",
     "scripts/whisper/hexagon/patches/0001-hexagon-fa-m1-hvx.patch": "06d32ad9f442fb9871aa9fab6f226b9e52e1a03d2c137ac6d0a503dbbc8ba4c9",
     "scripts/whisper/hexagon/patches/0002-hexagon-release-session.patch": "95994fab7e1de5c1373eee202360527b0bf1835392d53fe7eba7b0ba8762f118",
-    "scripts/whisper/hexagon/stage-runtime.py": "b53f9dc6803a23d9b5164871841724796f57d1f2293fc955971c738975a23eb4"
+    "scripts/whisper/hexagon/stage-runtime.py": "fcd1718b0a2c7131b7c54e400da8a0c1c523da758794df0227b3acf495560717"
   },
   "binaries": [
     {
@@ -33,8 +34,8 @@
       "file": "libhearth_whisper_hexagon.so",
       "abi": "arm64-v8a",
       "bytes": 203928,
-      "sha256": "a6e3cd93ed792e4b2ac12e8a9e9dc97f0e62a2c9942588e00a0575b0563c59d1",
-      "sourceSetSha256": "c66d09a807acdeb037dc9c6180aeb18046272117b05bdd765c62f47bb2bebb0c",
+      "sha256": "1bd7c9f96319fcb42e239e3db3bf3f5172ae3e70c591726e89f70f68274dfda6",
+      "sourceSetSha256": "12d04dc7306829451fef962a5a7558a80e4e07cb3fa23b2ae2633fa37fe40bc1",
       "role": "plugin",
       "note": "Hexagon NPU plugin exposing hearth_whisper_hexagon_api_v1"
     },
@@ -43,8 +44,8 @@
       "file": "libggml.so",
       "abi": "arm64-v8a",
       "bytes": 54504,
-      "sha256": "5d8c4f184b7eefe34a6ebab7e3295425a3724b886aeb571d2ca4fe55f708b1f0",
-      "sourceSetSha256": "c66d09a807acdeb037dc9c6180aeb18046272117b05bdd765c62f47bb2bebb0c",
+      "sha256": "9f6324c88d51517d9f36a244ab092230249ee75d85849d22117248e7e1654afc",
+      "sourceSetSha256": "12d04dc7306829451fef962a5a7558a80e4e07cb3fa23b2ae2633fa37fe40bc1",
       "role": "ggml",
       "note": "GGML shared dispatcher dependency"
     },
@@ -53,8 +54,8 @@
       "file": "libggml-base.so",
       "abi": "arm64-v8a",
       "bytes": 798920,
-      "sha256": "0fe00e3c1a7fb266117d567b9e94c1518352f139a30cccc8dd665f3d29cac75f",
-      "sourceSetSha256": "c66d09a807acdeb037dc9c6180aeb18046272117b05bdd765c62f47bb2bebb0c",
+      "sha256": "2ba5bde91035b6634d1b8d4bd5693484899cd6f80c4c896c3f811976b9230a5d",
+      "sourceSetSha256": "12d04dc7306829451fef962a5a7558a80e4e07cb3fa23b2ae2633fa37fe40bc1",
       "role": "ggml",
       "note": "GGML base shared dependency"
     },
@@ -63,8 +64,8 @@
       "file": "libggml-cpu.so",
       "abi": "arm64-v8a",
       "bytes": 848784,
-      "sha256": "4fe772e096f3852e00aefc705c2004d2b87f4ef5f337095c383b72e43ed012a7",
-      "sourceSetSha256": "c66d09a807acdeb037dc9c6180aeb18046272117b05bdd765c62f47bb2bebb0c",
+      "sha256": "db0f225f61c74c36a468549223e8d272817a9849133556196367be1184f69f8c",
+      "sourceSetSha256": "12d04dc7306829451fef962a5a7558a80e4e07cb3fa23b2ae2633fa37fe40bc1",
       "role": "ggml",
       "note": "GGML CPU fallback shared dependency"
     },
@@ -73,8 +74,8 @@
       "file": "libggml-hexagon.so",
       "abi": "arm64-v8a",
       "bytes": 574624,
-      "sha256": "89bdc1c9654d5c6aaaf06c04216e276ecb98ac45437a1e7198f3952d853f083c",
-      "sourceSetSha256": "c66d09a807acdeb037dc9c6180aeb18046272117b05bdd765c62f47bb2bebb0c",
+      "sha256": "d943a5b5d58bb2177f3db5c37869de8c90e593f304772eb694944d501f832a80",
+      "sourceSetSha256": "12d04dc7306829451fef962a5a7558a80e4e07cb3fa23b2ae2633fa37fe40bc1",
       "role": "ggml",
       "note": "GGML Hexagon/HTP backend shared dependency"
     },
@@ -84,16 +85,140 @@
       "abi": "arm64-v8a",
       "bytes": 1751144,
       "sha256": "0c12c30fbefe443b8f4477d454faae462035292df0b10efa2bb562707d3520c5",
-      "sourceSetSha256": "c66d09a807acdeb037dc9c6180aeb18046272117b05bdd765c62f47bb2bebb0c",
+      "sourceSetSha256": "12d04dc7306829451fef962a5a7558a80e4e07cb3fa23b2ae2633fa37fe40bc1",
       "role": "htp-skeleton",
-      "note": "Hexagon v69 FastRPC DSP skeleton loaded by libggml-hexagon.so via its file URI; never link with the Android linker"
+      "note": "Hexagon v69 FastRPC DSP skeleton loaded by libggml-hexagon.so via its file URI when the device HTP arch is 69; never link with the Android linker"
+    },
+    {
+      "name": "libggml-htp-v73.so",
+      "file": "libggml-htp-v73.so",
+      "abi": "arm64-v8a",
+      "bytes": 2049992,
+      "sha256": "62eb932eea1ca713a528a61bbdc8381d4d40c566f5fd8c42adac094a523896ee",
+      "sourceSetSha256": "12d04dc7306829451fef962a5a7558a80e4e07cb3fa23b2ae2633fa37fe40bc1",
+      "role": "htp-skeleton",
+      "note": "Hexagon v73 FastRPC DSP skeleton loaded by libggml-hexagon.so via its file URI when the device HTP arch is 73; never link with the Android linker"
+    },
+    {
+      "name": "libggml-htp-v75.so",
+      "file": "libggml-htp-v75.so",
+      "abi": "arm64-v8a",
+      "bytes": 2054440,
+      "sha256": "85f3dbf4665ebe0a9ed04d87a85c64d4f3d9a3d0aa6de2ffc7838c532fe170e7",
+      "sourceSetSha256": "12d04dc7306829451fef962a5a7558a80e4e07cb3fa23b2ae2633fa37fe40bc1",
+      "role": "htp-skeleton",
+      "note": "Hexagon v75 FastRPC DSP skeleton loaded by libggml-hexagon.so via its file URI when the device HTP arch is 75; never link with the Android linker"
+    },
+    {
+      "name": "libggml-htp-v79.so",
+      "file": "libggml-htp-v79.so",
+      "abi": "arm64-v8a",
+      "bytes": 2050472,
+      "sha256": "940f27aa84bbcd9dac3d63bc70e5d93875e5f469100a159ef1b6a698af98ee54",
+      "sourceSetSha256": "12d04dc7306829451fef962a5a7558a80e4e07cb3fa23b2ae2633fa37fe40bc1",
+      "role": "htp-skeleton",
+      "note": "Hexagon v79 FastRPC DSP skeleton loaded by libggml-hexagon.so via its file URI when the device HTP arch is 79; never link with the Android linker"
+    },
+    {
+      "name": "libggml-htp-v81.so",
+      "file": "libggml-htp-v81.so",
+      "abi": "arm64-v8a",
+      "bytes": 2078856,
+      "sha256": "08e8aaad9f805edad389f33baf4a62287b56de060a75bc8486c88eeec2d50810",
+      "sourceSetSha256": "12d04dc7306829451fef962a5a7558a80e4e07cb3fa23b2ae2633fa37fe40bc1",
+      "role": "htp-skeleton",
+      "note": "Hexagon v81 FastRPC DSP skeleton loaded by libggml-hexagon.so via its file URI when the device HTP arch is 81; never link with the Android linker"
+    },
+    {
+      "name": "libggml-htp-v85.so",
+      "file": "libggml-htp-v85.so",
+      "abi": "arm64-v8a",
+      "bytes": 2078856,
+      "sha256": "e2464bfc786ce9ba2e986238c06142ee985ec9e7437fc2e1fa9044ea9b7c83b0",
+      "sourceSetSha256": "12d04dc7306829451fef962a5a7558a80e4e07cb3fa23b2ae2633fa37fe40bc1",
+      "role": "htp-skeleton",
+      "note": "Hexagon v85 FastRPC DSP skeleton loaded by libggml-hexagon.so via its file URI when the device HTP arch is 85; never link with the Android linker"
     }
   ],
+  "htpArchitectures": [
+    "v69",
+    "v73",
+    "v75",
+    "v79",
+    "v81",
+    "v85"
+  ],
   "dspSkeleton": {
+    "arch": "v69",
     "name": "libggml-htp-v69.so",
+    "file": "libggml-htp-v69.so",
+    "abi": "arm64-v8a",
+    "bytes": 1751144,
     "sha256": "0c12c30fbefe443b8f4477d454faae462035292df0b10efa2bb562707d3520c5",
     "format": "ELF32 little-endian DYN EM_QDSP6",
     "machine": 164
+  },
+  "dspSkeletons": {
+    "v69": {
+      "arch": "v69",
+      "name": "libggml-htp-v69.so",
+      "file": "libggml-htp-v69.so",
+      "abi": "arm64-v8a",
+      "bytes": 1751144,
+      "sha256": "0c12c30fbefe443b8f4477d454faae462035292df0b10efa2bb562707d3520c5",
+      "format": "ELF32 little-endian DYN EM_QDSP6",
+      "machine": 164
+    },
+    "v73": {
+      "arch": "v73",
+      "name": "libggml-htp-v73.so",
+      "file": "libggml-htp-v73.so",
+      "abi": "arm64-v8a",
+      "bytes": 2049992,
+      "sha256": "62eb932eea1ca713a528a61bbdc8381d4d40c566f5fd8c42adac094a523896ee",
+      "format": "ELF32 little-endian DYN EM_QDSP6",
+      "machine": 164
+    },
+    "v75": {
+      "arch": "v75",
+      "name": "libggml-htp-v75.so",
+      "file": "libggml-htp-v75.so",
+      "abi": "arm64-v8a",
+      "bytes": 2054440,
+      "sha256": "85f3dbf4665ebe0a9ed04d87a85c64d4f3d9a3d0aa6de2ffc7838c532fe170e7",
+      "format": "ELF32 little-endian DYN EM_QDSP6",
+      "machine": 164
+    },
+    "v79": {
+      "arch": "v79",
+      "name": "libggml-htp-v79.so",
+      "file": "libggml-htp-v79.so",
+      "abi": "arm64-v8a",
+      "bytes": 2050472,
+      "sha256": "940f27aa84bbcd9dac3d63bc70e5d93875e5f469100a159ef1b6a698af98ee54",
+      "format": "ELF32 little-endian DYN EM_QDSP6",
+      "machine": 164
+    },
+    "v81": {
+      "arch": "v81",
+      "name": "libggml-htp-v81.so",
+      "file": "libggml-htp-v81.so",
+      "abi": "arm64-v8a",
+      "bytes": 2078856,
+      "sha256": "08e8aaad9f805edad389f33baf4a62287b56de060a75bc8486c88eeec2d50810",
+      "format": "ELF32 little-endian DYN EM_QDSP6",
+      "machine": 164
+    },
+    "v85": {
+      "arch": "v85",
+      "name": "libggml-htp-v85.so",
+      "file": "libggml-htp-v85.so",
+      "abi": "arm64-v8a",
+      "bytes": 2078856,
+      "sha256": "e2464bfc786ce9ba2e986238c06142ee985ec9e7437fc2e1fa9044ea9b7c83b0",
+      "format": "ELF32 little-endian DYN EM_QDSP6",
+      "machine": 164
+    }
   },
   "selection": "AUTO tries Hexagon NPU -> Vulkan -> CPU on ARM64; missing library, failed initialization or failed inference falls back; explicit npu/vulkan/cpu keep force semantics; test-only HEARTH_WHISPER_ACCELERATION env or debug.hearth.whisper_acceleration property overrides.",
   "coexistence": "One shared libggml*.so family (llama.cpp Hexagon tree with transcribe compat + session-release patches) is linked by both Whisper Hexagon and Cohere NPU, so one ggml-hexagon registry and one HTP session/VTCM exist per process; the HTP session is released when the last HTP backend is freed. Loaded RTLD_LOCAL; plugin exports only hearth_whisper_hexagon_api_v1; libggml*.so have unique SONAMEs and are never linked by the statically linked Vulkan DSO."

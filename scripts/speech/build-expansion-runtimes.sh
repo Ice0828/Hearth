@@ -13,6 +13,7 @@ PIN="$(sed -n 's/^#define HEARTH_TRANSCRIBE_CPP_REVISION "\(.*\)"/\1/p' "$REPO/c
 SOURCE="${HEARTH_TRANSCRIBE_SOURCE:-$WORK/src/transcribe.cpp}"
 LLAMA_SRC="${HEARTH_LLAMA_SOURCE:-${LLAMA_SRC:-$WORK/src/llama.cpp}}"
 HEXAGON_OUT="${HEARTH_HEXAGON_OUT:-${HEARTH_HEXAGON_ROOT:-$REPO/build/whisper-hexagon-toolchain}/out}"
+HTP_ARCHS=(v69 v73 v75 v79 v81 v85)
 if [ ! -d "$SOURCE/.git" ]; then git clone --filter=blob:none --no-checkout https://github.com/handy-computer/transcribe.cpp.git "$SOURCE"; fi
 if ! git -C "$SOURCE" cat-file -e "$PIN^{commit}"; then git -C "$SOURCE" fetch --depth 1 origin "$PIN"; fi
 git -C "$SOURCE" checkout --detach "$PIN"
@@ -46,9 +47,12 @@ if [ "$COMPUTE" = npu ]; then
   # build; the transcribe tree's vendored ggml is neither replaced nor built.
   test -d "$HEXAGON_OUT/lib" || { echo "Missing unified ggml staging dir: $HEXAGON_OUT/lib" >&2; exit 2; }
   test -f "$HEXAGON_OUT/lib/libggml.so" && test -f "$HEXAGON_OUT/lib/libggml-base.so" \
-    && test -f "$HEXAGON_OUT/lib/libggml-cpu.so" && test -f "$HEXAGON_OUT/lib/libggml-hexagon.so" \
-    && test -f "$HEXAGON_OUT/lib/libggml-htp-v69.so" || {
+    && test -f "$HEXAGON_OUT/lib/libggml-cpu.so" && test -f "$HEXAGON_OUT/lib/libggml-hexagon.so" || {
       echo "Missing staged unified ggml binaries in $HEXAGON_OUT/lib; run scripts/whisper/hexagon/build-runtime.sh first" >&2; exit 2; }
+  for arch in "${HTP_ARCHS[@]}"; do
+    test -f "$HEXAGON_OUT/lib/libggml-htp-$arch.so" || {
+      echo "Missing staged HTP skeleton $HEXAGON_OUT/lib/libggml-htp-$arch.so; run scripts/whisper/hexagon/build-runtime.sh first" >&2; exit 2; }
+  done
   test -d "$LLAMA_SRC/ggml/include" || { echo "Missing llama.cpp ggml include dir: $LLAMA_SRC/ggml/include" >&2; exit 2; }
   python3 "$REPO/scripts/speech/prepare-ggml-1.2.0.py" --source "$SOURCE" --dest "$USED_SOURCE"     --llama "$LLAMA_SRC" --patches "$REPO/scripts/speech/patches" --external-ggml
   : "${HEXAGON_SDK_ROOT:?HEXAGON_SDK_ROOT must point at the Hexagon SDK for NPU builds}"
@@ -92,10 +96,12 @@ if [ "$PLATFORM" = android ]; then
 else LIB="$(find "$OUTPUT/cmake" -name "lib$TARGET.dylib" -o -name "lib$TARGET.so" | head -1)"; fi
 cp "$LIB" "$OUTPUT/lib/"
 if [ "$COMPUTE" = npu ]; then
-  # The DSP skeleton is the single staged copy from the unified ggml build.
-  SKEL="$HEXAGON_OUT/lib/libggml-htp-v69.so"
-  test -f "$SKEL"
-  cp "$SKEL" "$OUTPUT/lib/"
+  # The DSP skeletons are the staged copies from the unified ggml build.
+  for arch in "${HTP_ARCHS[@]}"; do
+    SKEL="$HEXAGON_OUT/lib/libggml-htp-$arch.so"
+    test -f "$SKEL"
+    cp "$SKEL" "$OUTPUT/lib/"
+  done
   git -C "$LLAMA_SRC" rev-parse HEAD > "$OUTPUT/ggml-revision.txt"
 else
   sed -n 's/^sha:[[:space:]]*\([0-9a-f]\{40\}\)$/\1/p' "$USED_SOURCE/ggml/UPSTREAM" | head -1 > "$OUTPUT/ggml-revision.txt"

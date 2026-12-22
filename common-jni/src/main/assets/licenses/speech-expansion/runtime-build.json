@@ -21,10 +21,11 @@
     "common-jni/src/main/cpp/speech/expansion/transcribe_cpp_backend.cpp": "9bf7ea203f6a83d2284fe937f5fc3d7f83a72bf816ca92c9a177420551de3f48",
     "common-jni/src/main/cpp/speech/expansion/versions.h": "5fec057047969cd2073583abb576510fc17119f0d4f657a0cb289a702933506a",
     "common-jni/src/main/cpp/speech/utterance_segmenter.h": "c7f9985392fc7a1ad7d59925ac69aa0b5832d3d2e65ec4cff87d47620b7bbdd3",
-    "scripts/speech/build-expansion-runtimes.sh": "df2f1c6e976f027be6e839a073d8a62c92234cff738e5a3cacdce032636ee5dc",
+    "scripts/htp_skeletons.py": "38870cebdf9939dfff7c21756211b2cd70bb7bbb463767a1038b43d59706faf4",
+    "scripts/speech/build-expansion-runtimes.sh": "2afebfdf880018ad94cf8801512eed6c03ecab06c9374aa9fe0d4b640813c957",
     "scripts/speech/expansion/adapter.cmake": "72fb164b4b9bcf877373df7616fb6626d81b31ed89f79c286f600c7711424f67",
     "scripts/speech/expansion/npu-project.cmake": "a9f5dd14c0c76d9bb8d2a9d0524beae63a2f912ba7429564b28130a613e25795",
-    "scripts/speech/expansion-runtime-sources.py": "f9d2bf59db91efd163d4cf9a4b90df626bb1a833a36d461dd9be17b5a6b3bdcc",
+    "scripts/speech/expansion-runtime-sources.py": "2395cc82b98062be6733daaef499eaeb1974a2496c8d197d68364d461aef0111",
     "scripts/speech/patches/ggml-1.2.0-transcribe-compat.patch": "fec8ed38d5f573f87e761331dcea361e02782f8d79bce7cfc9c039277b07f066",
     "scripts/speech/patches/ggml-hexagon-htp-prefix-map.patch": "5a4480a3ac4c4908dbdb44f7c8760908ad1f5642cb5a338e300cebc7523de888",
     "scripts/speech/patches/ggml-vulkan-bda-guard.patch": "27453e06ee243e7c603a916b9cad1d4580935eca3b43da60b9e33fadc1f139b4",
@@ -33,7 +34,7 @@
     "scripts/speech/patches/transcribe-cohere-v2-profile.patch": "3e458d7b8859b860cca812a360efab2be1569fc6cdba9b67b5c1b1a9bd9a8f11",
     "scripts/speech/patches/transcribe-external-ggml.patch": "28764dbc8f4878fccf18cdaf7a700061463a6d693371b2bc4759c8a80350a9b6",
     "scripts/speech/prepare-ggml-1.2.0.py": "ed071acb704c40fb9b934e0a6c5090e2b6c2773e4737e424fdd02dd8499cee67",
-    "scripts/speech/stage-expansion-runtimes.py": "6df9d42795046402f5b1832a79943fcf44efd2d7fafdb1e1a16e2ec1c84e37f5",
+    "scripts/speech/stage-expansion-runtimes.py": "2c46e710ca3e03373d513bc45fa9d6b70e5e93b8324cc346ad51a8d68191814a",
     "scripts/speech/transcribe-cpp.cmake": "0e7f9185a3296203e640d3005d87c065288c7e22f3829f44381e443d54c7d825"
   },
   "artifacts": [
@@ -52,7 +53,7 @@
         "libc.so"
       ],
       "minPageAlignment": 16384,
-      "sourceSetSha256": "10bb06d8537447fefb98982ee634641f32f04d994bd4592e7629443300c084ae",
+      "sourceSetSha256": "8719f2dad07e08f5e85032a7f4220e024fff2b48fa790b8e75f0ae00333f17fc",
       "ggmlRevision": "2ca32666e16586ff4e8008b8c92f2e534b8e4f51"
     },
     {
@@ -71,7 +72,7 @@
         "libc.so"
       ],
       "minPageAlignment": 16384,
-      "sourceSetSha256": "10bb06d8537447fefb98982ee634641f32f04d994bd4592e7629443300c084ae",
+      "sourceSetSha256": "8719f2dad07e08f5e85032a7f4220e024fff2b48fa790b8e75f0ae00333f17fc",
       "ggmlRevision": "2ca32666e16586ff4e8008b8c92f2e534b8e4f51"
     },
     {
@@ -93,16 +94,89 @@
         "libc.so"
       ],
       "minPageAlignment": 16384,
-      "sourceSetSha256": "10bb06d8537447fefb98982ee634641f32f04d994bd4592e7629443300c084ae",
+      "sourceSetSha256": "8719f2dad07e08f5e85032a7f4220e024fff2b48fa790b8e75f0ae00333f17fc",
       "ggmlRevision": "fe27d4cb406fb5a92b4cb9b243fdc4f4d09816ee"
     }
   ],
+  "htpArchitectures": [
+    "v69",
+    "v73",
+    "v75",
+    "v79",
+    "v81",
+    "v85"
+  ],
   "dspSkeleton": {
-    "abi": "arm64-v8a",
+    "arch": "v69",
+    "name": "libggml-htp-v69.so",
     "file": "libggml-htp-v69.so",
-    "machine": 164,
+    "abi": "arm64-v8a",
     "bytes": 1751144,
-    "sha256": "0c12c30fbefe443b8f4477d454faae462035292df0b10efa2bb562707d3520c5"
+    "sha256": "0c12c30fbefe443b8f4477d454faae462035292df0b10efa2bb562707d3520c5",
+    "format": "ELF32 little-endian DYN EM_QDSP6",
+    "machine": 164
+  },
+  "dspSkeletons": {
+    "v69": {
+      "arch": "v69",
+      "name": "libggml-htp-v69.so",
+      "file": "libggml-htp-v69.so",
+      "abi": "arm64-v8a",
+      "bytes": 1751144,
+      "sha256": "0c12c30fbefe443b8f4477d454faae462035292df0b10efa2bb562707d3520c5",
+      "format": "ELF32 little-endian DYN EM_QDSP6",
+      "machine": 164
+    },
+    "v73": {
+      "arch": "v73",
+      "name": "libggml-htp-v73.so",
+      "file": "libggml-htp-v73.so",
+      "abi": "arm64-v8a",
+      "bytes": 2049992,
+      "sha256": "62eb932eea1ca713a528a61bbdc8381d4d40c566f5fd8c42adac094a523896ee",
+      "format": "ELF32 little-endian DYN EM_QDSP6",
+      "machine": 164
+    },
+    "v75": {
+      "arch": "v75",
+      "name": "libggml-htp-v75.so",
+      "file": "libggml-htp-v75.so",
+      "abi": "arm64-v8a",
+      "bytes": 2054440,
+      "sha256": "85f3dbf4665ebe0a9ed04d87a85c64d4f3d9a3d0aa6de2ffc7838c532fe170e7",
+      "format": "ELF32 little-endian DYN EM_QDSP6",
+      "machine": 164
+    },
+    "v79": {
+      "arch": "v79",
+      "name": "libggml-htp-v79.so",
+      "file": "libggml-htp-v79.so",
+      "abi": "arm64-v8a",
+      "bytes": 2050472,
+      "sha256": "940f27aa84bbcd9dac3d63bc70e5d93875e5f469100a159ef1b6a698af98ee54",
+      "format": "ELF32 little-endian DYN EM_QDSP6",
+      "machine": 164
+    },
+    "v81": {
+      "arch": "v81",
+      "name": "libggml-htp-v81.so",
+      "file": "libggml-htp-v81.so",
+      "abi": "arm64-v8a",
+      "bytes": 2078856,
+      "sha256": "08e8aaad9f805edad389f33baf4a62287b56de060a75bc8486c88eeec2d50810",
+      "format": "ELF32 little-endian DYN EM_QDSP6",
+      "machine": 164
+    },
+    "v85": {
+      "arch": "v85",
+      "name": "libggml-htp-v85.so",
+      "file": "libggml-htp-v85.so",
+      "abi": "arm64-v8a",
+      "bytes": 2078856,
+      "sha256": "e2464bfc786ce9ba2e986238c06142ee985ec9e7437fc2e1fa9044ea9b7c83b0",
+      "format": "ELF32 little-endian DYN EM_QDSP6",
+      "machine": 164
+    }
   },
   "publicExports": [
     "hearth_cohere_backend_v1",
