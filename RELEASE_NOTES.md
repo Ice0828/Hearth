@@ -108,17 +108,23 @@ gone, so it cannot be updated in place:
   1.8 s against 16.5 s on Vulkan; Cohere nano on 15.6 s of audio took 2.8 s
   against 6.3 s on Vulkan and 3.0 s on CPU. Transcripts match the CPU/Vulkan
   output word for word.
-- Both NPU lines now build one reproducible DSP skeleton: the pinned llama.cpp
-  checkout and the generated stub directory are mapped with
-  `-ffile-prefix-map`, so the shipped 1,751,144-byte
-  `libggml-htp-v69.so` (sha256 `0c12c30f…`) carries no builder paths and both
-  recipes produce the identical file.
+- Both NPU lines now build one reproducible DSP skeleton per Hexagon HTP
+  architecture: `libggml-htp-v69.so` (1,751,144 B, sha256 `0c12c30f…`), `v73`
+  (2,049,992 B), `v75` (2,054,440 B), `v79` (2,050,472 B), `v81` (2,078,856 B)
+  and `v85` (2,078,856 B). The pinned llama.cpp checkout and the generated stub
+  directory are mapped with `-ffile-prefix-map`, so every skeleton carries no
+  builder paths and both recipes produce identical files. At runtime
+  `libggml-hexagon.so` detects the device's Hexagon HTP version and loads the
+  matching `libggml-htp-v<arch>.so` from the same directory; all six are
+  packaged in the APK. Only v69 has been device-verified so far (Redmi K60,
+  Snapdragon 8 Gen 1 class); v73–v85 ship for newer Snapdragon HTP generations
+  (8 Gen 2/3/Elite class) but are not device-tested in this build.
 - Whisper Hexagon NPU and Cohere NPU now share one ggml-hexagon runtime
   (llama.cpp `fe27d4cb` with the transcribe compatibility, HTP prefix-map and
   session-release patches). The Cohere NPU adapter links the same staged
-  `libggml*.so` files and the same `libggml-htp-v69.so` DSP skeleton instead of
-  compiling its own copy, so the process has a single Hexagon registry and a
-  single HTP0 session. The shared HTP0 session stays open for the life of the
+  `libggml*.so` files and the same `libggml-htp-v<arch>.so` DSP skeletons
+  instead of compiling its own copies, so the process has a single Hexagon
+  registry and a single HTP0 session. The shared HTP0 session stays open for the life of the
   Hearth process and is reused by every later Whisper or Cohere engine load;
   its 8 MB VTCM stays claimed while Hearth runs. Reloading or switching
   languages no longer fails with `ggml-hex: failed to open session` /
