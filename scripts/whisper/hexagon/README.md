@@ -1,10 +1,18 @@
 # Optional Hexagon Whisper runtime
 
-`libhearth_whisper_hexagon.so` lets Hearth run Whisper on Qualcomm Hexagon HTP v69
-NPUs (Snapdragon 8 Gen 1 / SM8450-class, Android arm64). It is optional: `auto`
-falls back to the Vulkan runtime and then CPU when the plugin or DSP library is
-missing, initialization fails, or inference returns an error. The explicit
-`npu`, `vulkan` and `cpu` modes stay available for tests and diagnostics.
+`libhearth_whisper_hexagon.so` lets Hearth run Whisper on Qualcomm Hexagon HTP
+NPUs (Snapdragon 8 Gen 1 / SM8450-class and later, Android arm64). The host
+`libggml-hexagon.so` detects the device HTP architecture at runtime and loads the
+matching DSP skeleton `libggml-htp-v<arch>.so` from its own directory. All HTP
+architectures the pinned llama.cpp ggml-hexagon builds are shipped: `v69`, `v73`,
+`v75`, `v79`, `v81` and `v85`. Only v69 has been device-verified so far (Redmi
+K60 / SM8475); the newer skeletons are shipped for runtime auto-detect but are
+not device-tested here.
+
+The runtime is optional: `auto` falls back to the Vulkan runtime and then CPU
+when the plugin or the matching DSP skeleton is missing, initialization fails,
+or inference returns an error. The explicit `npu`, `vulkan` and `cpu` modes stay
+available for tests and diagnostics.
 
 ## Components
 
@@ -27,12 +35,11 @@ missing, initialization fails, or inference returns an error. The explicit
 - Staged files in `common-jni/src/main/jniLibs/arm64-v8a/`:
   `libhearth_whisper_hexagon.so`, `libggml.so`, `libggml-base.so`,
   `libggml-cpu.so`, `libggml-hexagon.so` (Android ELF64, 16 KiB aligned), and
-  `libggml-htp-v69.so` (ELF32 Qualcomm DSP6 FastRPC skeleton, never linked by the
-  Android linker; it must sit beside `libggml-hexagon.so`). The same
-  `libggml*.so` family is linked by the Cohere NPU expansion DSO
+  `libggml-htp-v{69,73,75,79,81,85}.so` (ELF32 Qualcomm DSP6 FastRPC skeletons,
+  never linked by the Android linker; they must sit beside `libggml-hexagon.so`).
+  The same `libggml*.so` family is linked by the Cohere NPU expansion DSO
   (`libhearth_transcribe_cpp_npu.so`) so the process has one ggml-hexagon
-  registry and one HTP session; both plugins share the single staged
-  `libggml-htp-v69.so`.
+  registry and one HTP session; both plugins share the staged skeletons.
 - `common-jni/src/main/assets/licenses/whisper-hexagon/runtime-build.json` —
   upstream revision, source-set digest, binary hashes, toolchain and selection.
 
@@ -56,11 +63,20 @@ scripts/whisper/hexagon/build-runtime.sh
 scripts/whisper/hexagon/stage-runtime.py
 ```
 
-`stage-runtime.py` verifies the pinned llama.cpp commit, ELF machines/page
-alignment/exports, strips the Android libraries with the NDK `llvm-strip`,
-updates `common-jni/src/main/jniLibs/SHA256SUMS`, and writes the provenance
-record. The build uses `android-28`, `c++_shared`, and the Hexagon SDK flags
-`-march=armv8.7a+fp16+dotprod+i8mm` and LTO; see `build-runtime.sh`.
+`build-runtime.sh` builds every skeleton in `HTP_ARCHS` (default
+`v69 v73 v75 v79 v81 v85`; override with `HEARTH_HTP_ARCHS`) plus
+`ggml-hexagon` and the plugin. The pinned Hexagon SDK 6.7.0.0 rootfs provides
+the qurt/toolchain libraries for all six architectures. Keep
+`HEARTH_HTP_ARCHS` at the full list for shipped builds.
+
+`stage-runtime.py` verifies the pinned llama.cpp commit, all six DSP ELF
+machines and the Android ELF machines/page alignment/exports, strips the
+Android libraries with the NDK `llvm-strip`, updates
+`common-jni/src/main/jniLibs/SHA256SUMS`, and writes the provenance record with
+each skeleton's size, SHA-256 and arch in `dspSkeletons` (the legacy
+`dspSkeleton` key stays as the v69 entry). The build uses `android-28`,
+`c++_shared`, and the Hexagon SDK flags `-march=armv8.7a+fp16+dotprod+i8mm` and
+LTO; see `build-runtime.sh`.
 
 ## Runtime selection and test switch
 
@@ -75,10 +91,11 @@ value with `auto`, `npu`, `force-npu`, `vulkan`, `force-vulkan`, `cpu` or
 `force-cpu`.
 
 The plugin is loaded with `RTLD_LOCAL` and retained for process lifetime so
-its `libggml*.so` / `libggml-htp-v69.so` dependencies and HTP callbacks stay
-alive; the Vulkan DSO keeps its own statically linked hidden GGML. The Whisper
-plugin and the Cohere NPU expansion DSO link the same shared `libggml*.so`
-family (one ggml-hexagon registry and one process-lifetime HTP session), which
+its `libggml*.so` / `libggml-htp-v<arch>.so` dependencies and HTP callbacks
+stay alive; the Vulkan DSO keeps its own statically linked hidden GGML. The
+Whisper plugin and the Cohere NPU expansion DSO link the same shared
+`libggml*.so` family (one ggml-hexagon registry and one process-lifetime HTP
+session), which
 is created lazily and reused by later Whisper/Cohere engines. The adapters do
 not call `ggml_backend_hexagon_release_session("HTP0")` on destroy; doing so
 breaks the next fastrpc open in the same app process on Redmi K60 (item 111).

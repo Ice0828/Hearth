@@ -3,9 +3,17 @@
 from pathlib import Path
 import argparse, hashlib, json, os, re, struct, subprocess, tempfile, zipfile
 from native_abis import ABIS, source_set_digest, verify_elf
+from htp_skeletons import HTP_ARCHS, dsp_skeleton_name
 from apk_delivery import configured_identity, verify_delivery
 if not __debug__:
     raise SystemExit("Verification requires Python assertions enabled; remove -O or PYTHONOPTIMIZE")
+HTP_SKELETONS = tuple(dsp_skeleton_name(arch) for arch in HTP_ARCHS)
+
+
+def verify_dsp_skeleton(data):
+    assert len(data) >= 52 and data[:4] == b'\x7fELF' and data[4] == 1 and data[5] == 1, 'HTP skeleton must be ELF32 LE'
+    kind, machine = struct.unpack_from('<HH', data, 16)
+    assert kind == 3 and machine == 164, ('HTP skeleton must be EM_QDSP6 shared object', kind, machine)
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--build-type", choices=["qa", "release"], default="qa")
@@ -161,17 +169,24 @@ whisper_hexagon_pin = json.loads((root/'common-jni/src/main/assets/licenses/whis
 assert speech_expansion['ggmlRevisions']['npu'] == whisper_hexagon_pin, 'NPU runtime must use the shared whisper-hexagon ggml revision'
 assert {item['acceleration'] for item in speech_expansion['artifacts']} == {'cpu', 'vulkan', 'npu'}
 assert all(item['ggmlRevision'] == speech_expansion['ggmlRevisions'][item['acceleration']] for item in speech_expansion['artifacts'])
-skeleton = speech_expansion['dspSkeleton']
-assert skeleton['file'] == 'libggml-htp-v69.so' and skeleton['abi'] == 'arm64-v8a' and skeleton['machine'] == 164
-skeleton_path = libroot / skeleton['abi'] / skeleton['file']
-assert skeleton_path.stat().st_size == skeleton['bytes']
-assert hashlib.sha256(skeleton_path.read_bytes()).hexdigest() == skeleton['sha256']
-gpu_artifacts[skeleton['file']] = (skeleton['abi'], False)
-
-def verify_dsp_skeleton(data):
-    assert len(data) >= 52 and data[:4] == b'\x7fELF' and data[4] == 1 and data[5] == 1, 'HTP skeleton must be ELF32 LE'
-    kind, machine = struct.unpack_from('<HH', data, 16)
-    assert kind == 3 and machine == 164, ('HTP skeleton must be EM_QDSP6 shared object', kind, machine)
+skeletons = speech_expansion['dspSkeletons']
+assert speech_expansion['htpArchitectures'] == list(HTP_ARCHS), 'Speech expansion HTP arch list mismatch'
+assert set(skeletons) == set(HTP_ARCHS), f'Speech expansion HTP skeletons must be {HTP_ARCHS}, got {sorted(skeletons)}'
+assert {item['file'] for item in skeletons.values()} == set(HTP_SKELETONS)
+assert speech_expansion['dspSkeleton'] == skeletons['v69'], 'Legacy dspSkeleton must remain the v69 entry'
+staged_skeletons = {p.name for p in (libroot/'arm64-v8a').glob('libggml-htp-v*.so')}
+assert staged_skeletons == set(HTP_SKELETONS), f'Staged HTP skeletons mismatch: {sorted(staged_skeletons)}'
+for arch, item in skeletons.items():
+    name = dsp_skeleton_name(arch)
+    assert item['arch'] == arch and item['name'] == item['file'] == name, (arch, item)
+    assert item['abi'] == 'arm64-v8a' and item['machine'] == 164
+    path = libroot / item['abi'] / item['file']
+    assert path.is_file(), f'Missing staged HTP skeleton: {path}'
+    data = path.read_bytes()
+    verify_dsp_skeleton(data)
+    assert path.stat().st_size == item['bytes'], name
+    assert hashlib.sha256(data).hexdigest() == item['sha256'], name
+    gpu_artifacts[name] = (item['abi'], False)
 
 # OWSM and Audar are isolated CPU-only speech plugins, each with its own build snapshot.
 speech_modern = json.loads((root/'common-jni/src/main/assets/licenses/speech-modern-cpu/runtime-build.json').read_text())
@@ -297,19 +312,28 @@ assert 'scripts/speech/patches/ggml-1.2.0-transcribe-compat.patch' in whisper_he
 assert 'scripts/whisper/hexagon/patches/0002-hexagon-release-session.patch' in whisper_hexagon['sources']
 hexagon_expected = {
     'libhearth_whisper_hexagon.so': False, 'libggml.so': False, 'libggml-base.so': False,
-    'libggml-cpu.so': False, 'libggml-hexagon.so': False, 'libggml-htp-v69.so': False,
+    'libggml-cpu.so': False, 'libggml-hexagon.so': False,
+    **{name: False for name in HTP_SKELETONS},
 }
 verify_optional_snapshot(whisper_hexagon, 'sources', hexagon_expected)
-whisper_dsp = whisper_hexagon['dspSkeleton']
-assert whisper_dsp['name'] == skeleton['file'] == 'libggml-htp-v69.so'
-assert whisper_dsp['machine'] == skeleton['machine'] == 164
-assert whisper_dsp['sha256'] == skeleton['sha256'] == hashlib.sha256(
-    (libroot/'arm64-v8a/libggml-htp-v69.so').read_bytes()).hexdigest()
-assert skeleton_path.stat().st_size == skeleton['bytes']
-# The DSP skeleton is built by an ExternalProject sub-build, which does not
-# inherit the parent -ffile-prefix-map. Guard the shipped binary against a
+whisper_dsp = whisper_hexagon['dspSkeletons']
+assert whisper_hexagon['htpArchitectures'] == list(HTP_ARCHS), 'Whisper HTP arch list mismatch'
+assert set(whisper_dsp) == set(HTP_ARCHS) and {item['file'] for item in whisper_dsp.values()} == set(HTP_SKELETONS)
+assert whisper_hexagon['dspSkeleton'] == whisper_dsp['v69'], 'Legacy dspSkeleton must remain the v69 entry'
+assert whisper_dsp == speech_expansion['dspSkeletons'], 'Whisper and expansion HTP skeleton manifests differ'
+for arch, item in whisper_dsp.items():
+    name = dsp_skeleton_name(arch)
+    assert item['arch'] == arch and item['name'] == item['file'] == name, (arch, item)
+    assert item['abi'] == 'arm64-v8a' and item['machine'] == 164
+    path = libroot / item['abi'] / item['file']
+    assert path.is_file(), f'Missing staged HTP skeleton: {path}'
+    data = path.read_bytes()
+    verify_dsp_skeleton(data)
+    assert path.stat().st_size == item['bytes'] and hashlib.sha256(data).hexdigest() == item['sha256'], name
+# The DSP skeletons are built by ExternalProject sub-builds, which do not
+# inherit the parent -ffile-prefix-map. Guard every shipped binary against a
 # builder-absolute path leaking back into .rodata via __FILE__.
-for name in ('libggml-htp-v69.so', 'libggml-hexagon.so', 'libggml.so', 'libggml-base.so',
+for name in (*HTP_SKELETONS, 'libggml-hexagon.so', 'libggml.so', 'libggml-base.so',
              'libggml-cpu.so', 'libhearth_whisper_hexagon.so'):
     blob = (libroot/'arm64-v8a'/name).read_bytes()
     assert b'/home/' not in blob and b'/tmp/' not in blob, f'{name} embeds a builder-absolute path'
@@ -355,10 +379,6 @@ arm64_only_libs = {
 platform = {'liblog.so','libandroid.so','libjnigraphics.so','libm.so','libdl.so','libc.so','libz.so'}
 delivery_signers = None
 unsigned_inputs = 0
-def verify_dsp_skeleton(data):
-    assert len(data) >= 52 and data[:4] == b'\x7fELF' and data[4] == 1 and data[5] == 1, 'HTP skeleton must be ELF32 LE'
-    kind, machine = struct.unpack_from('<HH', data, 16)
-    assert kind == 3 and machine == 164, ('HTP skeleton must be EM_QDSP6 shared object', kind, machine)
 
 # Gradle emits a universal APK even when a single ABI is selected, but with one
 # ABI there is nothing to split, so it duplicates the filtered APK instead of
@@ -412,6 +432,14 @@ for flavor, architecture in [(f, a) for f in flavors for a in architectures]:
                         | (arm64_only_libs if 'arm64-v8a' in packaged_abis else set()))
         assert {Path(n).name for n in native} == all_expected, native
         assert {n.split('/')[1] for n in native} == packaged_abis
+        packaged_skeletons = {Path(n).name for n in native if Path(n).name.startswith('libggml-htp-')}
+        if 'arm64-v8a' in packaged_abis:
+            assert packaged_skeletons == set(HTP_SKELETONS), (
+                f'{apk.name}: HTP skeletons {sorted(packaged_skeletons)} != expected {sorted(HTP_SKELETONS)}')
+            hexagon_siblings = {Path(n).name for n in native if n.startswith('lib/arm64-v8a/')}
+            assert 'libggml-hexagon.so' in hexagon_siblings and packaged_skeletons <= hexagon_siblings
+        else:
+            assert not packaged_skeletons, f'{apk.name}: unexpected HTP skeletons {sorted(packaged_skeletons)}'
         assert all({Path(n).name for n in native if n.startswith('lib/' + abi + '/')}
                    == flavor_libs
                    | {name for name, (target_abi, _) in gpu_artifacts.items() if abi == target_abi}
@@ -422,7 +450,7 @@ for flavor, architecture in [(f, a) for f in flavors for a in architectures]:
             file = Path(tmp)/abi/Path(name).name
             file.parent.mkdir(exist_ok=True)
             data = archive.read(name)
-            dsp_skeleton = Path(name).name == 'libggml-htp-v69.so'
+            dsp_skeleton = Path(name).name in HTP_SKELETONS
             if dsp_skeleton:
                 assert abi == 'arm64-v8a'
                 verify_dsp_skeleton(data)

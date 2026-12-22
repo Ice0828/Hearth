@@ -9,8 +9,13 @@ Android 15；HTP0，hvx 4 / hmx 1 / vtcm 8 MB）。
 
 - 产品 Whisper 后端新增可选 ARM64 Hexagon NPU 运行时：`libhearth_whisper_hexagon.so`
   + `libggml*.so`（`libggml.so`、`libggml-base.so`、`libggml-cpu.so`、
-  `libggml-hexagon.so`）+ DSP skeleton `libggml-htp-v69.so`，全部作为真实文件随 APK
-  的 ARM64 `jniLibs` 交付（`useLegacyPackaging = true`）。
+  `libggml-hexagon.so`）+ DSP skeletons `libggml-htp-v69.so`、`v73`、`v75`、`v79`、
+  `v81`、`v85`（pinned llama.cpp ggml-hexagon 支持、Hexagon SDK 6.7.0.0 有 qurt 库的
+  全部代际），全部作为真实文件随 APK 的 ARM64 `jniLibs` 交付
+  （`useLegacyPackaging = true`）。`libggml-hexagon.so` 运行时查询设备 HTP 版本并从
+  自身目录加载对应 `libggml-htp-v<arch>.so`（`opt_arch`，支持范围 v69–v85）。
+  **设备兼容性限制**：目前只有 v69 在 Redmi K60（SM8475）上实测验证；v73/v75/v79/
+  v81/v85 已随包交付供运行时自动发现，但未在对应设备上验证。
 - 默认 `AUTO`：**NPU → Vulkan → CPU** 自动回退；显式 `npu` / `vulkan` / `cpu`
   保留强制语义（失败时显式报错，不静默换后端）。测试/诊断强制开关：
   `HEARTH_WHISPER_ACCELERATION` 环境变量或
@@ -24,8 +29,8 @@ Android 15；HTP0，hvx 4 / hmx 1 / vtcm 8 MB）。
   - large-v3-turbo 四 fixture：NPU 1.54–1.57 s vs Vulkan 27.56–27.77 s（**约 17.8×**）；
   - >60 s 多窗（64.77 s）：NPU 9.81 s 正确输出 18 段（30 s 窗口逻辑）；
   - 模型加载：NPU 4.55–5.20 s，Vulkan 4.27–4.83 s；
-  - 回退：缺 Hexagon 插件 → Vulkan；缺 `libggml-htp-v69.so` → NPU 初始化报错后
-    Vulkan；显式 `npu` 缺 HTP → `INIT=failed` + 明确错误（不静默成功）。
+  - 回退：缺 Hexagon 插件 → Vulkan；缺对应 `libggml-htp-v<arch>.so` → NPU 初始化
+    报错后 Vulkan；显式 `npu` 缺 HTP → `INIT=failed` + 明确错误（不静默成功）。
 - 4 s 短窗（`audio_ctx≈224`）的流式质量现象**不是 NPU 数值退化**：同窗同参数下
   NPU/CPU/Vulkan 文本一致（详见第 6 节）；短窗截断本身会让三个后端产生相同的截断/
   hallucination。Hearth 既有 streaming 引擎的拼装 bug（finalize 缺
@@ -133,16 +138,18 @@ HEARTH_HEXAGON_OUT=.../out-hearth-hexagon-product \
 python3 scripts/whisper/hexagon/stage-runtime.py
 ```
 
-- 构建目标：`htp-v69 ggml-hexagon hearth_whisper_hexagon`；CMAKE 参数包含
+- 构建目标：`htp-v69 htp-v73 htp-v75 htp-v79 htp-v81 htp-v85 ggml-hexagon
+  hearth_whisper_hexagon`（`HEARTH_HTP_ARCHS` 可覆盖列表，默认全部六代）；CMAKE 参数包含
   `GGML_HEXAGON=ON`、`-DPREBUILT_LIB_DIR=android_aarch64`、关闭 OpenMP/OpenCL/
   LLAMAFILE/CURL；主工程与 DSP 子工程分离 CFLAGS（DSP 不能继承 armv8.7a+fp16 主机
-  选项）。
-- `stage-runtime.py` 校验：pinned llama.cpp revision、NDK revision、arm64 ELF / DSP
-  ELF32 `EM_QDSP6`（machine 164）、16 KiB 页对齐、`libhearth_whisper_hexagon.so` 仅导出
-  `hearth_whisper_hexagon_api_v1`、禁止 NEEDED `libvulkan.so`/`libOpenCL.so`/
+  选项）。全部 skel 用同一 prefix-map，重建 v69 与已交付文件字节一致。
+- `stage-runtime.py` 校验：pinned llama.cpp revision、NDK revision、arm64 ELF / 全部
+  六个 DSP ELF32 `EM_QDSP6`（machine 164）、16 KiB 页对齐、`libhearth_whisper_hexagon.so`
+  仅导出 `hearth_whisper_hexagon_api_v1`、禁止 NEEDED `libvulkan.so`/`libOpenCL.so`/
   `libcommon_jni.so`；输出 `common-jni/src/main/jniLibs/arm64-v8a/` 与
   `common-jni/src/main/assets/licenses/whisper-hexagon/runtime-build.json`（含源文件
-  SHA-256 快照、`sourceSetSha256`、所有二进制哈希、DSP skeleton、选择/共存说明），
+  SHA-256 快照、`sourceSetSha256`、所有二进制哈希、`htpArchitectures` / `dspSkeletons`
+  （每代 skeleton 的大小/SHA-256/arch；`dspSkeleton` 保留 v69 条目）、选择/共存说明），
   并更新 `common-jni/src/main/jniLibs/SHA256SUMS` 与许可文件（whisper.cpp LICENSE、
   llama.cpp LICENSE、FA M1 补丁副本）。
 - **部署约束**：DSP skeleton 必须与 `libggml-hexagon.so` 同目录（`htp_lib_dir()` 先看
@@ -150,8 +157,9 @@ python3 scripts/whisper/hexagon/stage-runtime.py
   `libggml-htp-*`）；APK 以真实文件打包，不能用 `extractNativeLibs=false` 的压缩加载。
   已验证不设环境变量时设备端自动发现同目录 skeleton。
 - `scripts/verify-release.py`：ARM64-only 与全量（4 ABI × play/foss）均通过；校验
-  APK 签名/版本/ABI/ELF/页对齐/权限、runtime-build.json 源快照与哈希、DSP ELF、
-  禁止 Vulkan/OpenCL/JNI 依赖。
+  APK 签名/版本/ABI/ELF/页对齐/权限、runtime-build.json 源快照与哈希、全部六个 DSP
+  ELF skeleton（ELF32 `EM_QDSP6`、hash/大小、无 builder 路径、缺失/多余 arch 拒绝、
+  与 `libggml-hexagon.so` 同目录打包）、禁止 Vulkan/OpenCL/JNI 依赖。
 
 ## 5. 模型兼容性
 
@@ -606,7 +614,7 @@ Vulkan 4.68–4.83 s；turbo NPU 4.78–5.20 s / Vulkan 4.27–4.57 s。
   - 工作目录仅含 `libhearth_whisper_vulkan.so`（无 hexagon 插件），`auto` →
     `INIT_MS=4848.3`、`RUNTIME=Vulkan GPU: Adreno (TM) 730 + CPU`、
     `ELAPSED_MS=17135.2`，黄金文本；
-  - 目录含插件和依赖但缺 `libggml-htp-v69.so`，`auto` → 日志
+  - 目录含插件和依赖但缺对应 `libggml-htp-v<arch>.so`，`auto` → 日志
     `HTP0 failed to open session ... error 0x80000406`，随后
     `RUNTIME=Vulkan ...`、`ELAPSED_MS=17220.8`，黄金文本；
   - 同一目录强制 `npu` → `INIT=failed INIT_MS=62.2 RUNTIME=`，
@@ -679,8 +687,9 @@ Vulkan 4.68–4.83 s；turbo NPU 4.78–5.20 s / Vulkan 4.27–4.57 s。
    item 108 的设备端 NPU 复验待 coordinator 执行（未上机前不要把 host 测试当作设备
    结论）。batch/离线 NPU 不受影响；固定窗口旧路径保留在 `enableVad=false` 回退使用。
    不要把旧短窗结果当作 NPU 数值缺陷。
-2. **原生库体积**：NPU 运行时共约 3.3 MB（6 个 SO），其中 DSP skeleton 1.75 MB；
-   `libggml-htp-v69.so` 是 ELF32 DSP 文件，绝不能交给 Android linker 链接。
+2. **原生库体积**：NPU 运行时共约 15 MB（5 个 Android SO + 6 个 DSP skeleton），
+   其中 v69 skeleton 1.75 MB、v73/v75/v79/v81/v85 各约 2.0–2.1 MB（合计约 12.1 MB）；
+   所有 `libggml-htp-v*.so` 都是 ELF32 DSP 文件，绝不能交给 Android linker 链接。
 3. **共存**：Vulkan DSO 静态链接 ggml 0.9.2，Hexagon 使用 ggml 1.2；二者只靠
    `RTLD_LOCAL` + 隐藏符号 + 不同 SONAME（`libggml.so` 等仅属于 Hexagon 侧）共存；
    不可把 Hexagon 的 `libggml*.so` 作为 Vulkan DSO 的 NEEDED，也不要 `dlclose`。
@@ -702,8 +711,8 @@ Vulkan 4.68–4.83 s；turbo NPU 4.78–5.20 s / Vulkan 4.27–4.57 s。
    HTP prefix-map 补丁、FA M1 HVX 补丁与 HTP session 释放补丁），进程内只有一个
    ggml-hexagon 注册表和一个 HTP0 会话；Cohere NPU 的 `libhearth_transcribe_cpp_npu.so`
    不再静态编译 ggml，而是 NEEDED 同一套 `libggml.so` / `libggml-base.so` /
-   `libggml-cpu.so` / `libggml-hexagon.so`，两边引用同一个 `libggml-htp-v69.so` DSP
-   skeleton。共享的 HTP0 会话（含 8 MB VTCM）在第一次创建 HTP backend 时建立并保持到
+   `libggml-cpu.so` / `libggml-hexagon.so`，两边引用同一组 `libggml-htp-v<arch>.so`
+   DSP skeletons。共享的 HTP0 会话（含 8 MB VTCM）在第一次创建 HTP backend 时建立并保持到
    进程结束，之后的 Whisper/Cohere 引擎（同模型重启、语言切换、跨模型切换）直接复用，
    不在引擎销毁时释放。`0002-hexagon-release-session.patch` 提供的
    `ggml_backend_hexagon_release_session()` API 仍保留在运行时构建中，但

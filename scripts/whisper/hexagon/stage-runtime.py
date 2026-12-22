@@ -6,6 +6,7 @@ import hashlib, json, os, re, shutil, struct, subprocess, sys
 root = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(root / 'scripts'))
 from native_abis import ELF_IDENTITY, source_set_digest, update_checksums
+from htp_skeletons import HTP_ARCHS, HTP_SKELETON_FORMAT, dsp_skeleton_name
 
 ABI = 'arm64-v8a'
 LLAMA_PIN = 'fe27d4cb406fb5a92b4cb9b243fdc4f4d09816ee'
@@ -42,9 +43,9 @@ def verify_android_elf(name, data):
     assert cls == width and kind == 3 and actual == machine, (name, cls, kind, actual)
 
 
-def verify_dsp_elf(data):
+def verify_dsp_elf(name, data):
     cls, kind, machine = elf_header(data)
-    assert cls == 1 and kind == 3 and machine == DSP_MACHINE, ('libggml-htp-v69.so', cls, kind, machine)
+    assert cls == 1 and kind == 3 and machine == DSP_MACHINE, (name, cls, kind, machine)
 
 
 def load_sources():
@@ -64,6 +65,7 @@ def load_sources():
         'scripts/speech/patches/ggml-hexagon-htp-prefix-map.patch',
         'scripts/whisper/hexagon/README.md',
         'scripts/native_abis.py',
+        'scripts/htp_skeletons.py',
     ]
     return {name: sha(root / name) for name in sorted(candidates)}
 
@@ -84,14 +86,23 @@ for name in android_names:
     subprocess.run([str(strip), '--strip-unneeded', str(target)], check=True)
     verify_android_elf(name, target.read_bytes())
 
-htp_source = out_dir / 'lib' / 'libggml-htp-v69.so'
-if not htp_source.is_file():
-    htp_source = build_dir / 'ggml/src/ggml-hexagon/libggml-htp-v69.so'
-assert htp_source.is_file(), f'Missing HTP DSP skeleton: {htp_source}'
-htp_data = htp_source.read_bytes()
-verify_dsp_elf(htp_data)
-htp_target = target_dir / 'libggml-htp-v69.so'
-htp_target.write_bytes(htp_data)
+dsp_skeletons = {}
+for arch in HTP_ARCHS:
+    skeleton_name = dsp_skeleton_name(arch)
+    htp_source = out_dir / 'lib' / skeleton_name
+    if not htp_source.is_file():
+        htp_source = build_dir / 'ggml/src/ggml-hexagon' / skeleton_name
+    assert htp_source.is_file(), f'Missing HTP DSP skeleton: {htp_source}'
+    htp_data = htp_source.read_bytes()
+    verify_dsp_elf(skeleton_name, htp_data)
+    htp_target = target_dir / skeleton_name
+    htp_target.write_bytes(htp_data)
+    htp_target.chmod(0o755)
+    dsp_skeletons[arch] = {
+        'arch': arch, 'name': skeleton_name, 'file': skeleton_name, 'abi': ABI,
+        'bytes': htp_target.stat().st_size, 'sha256': sha(htp_target),
+        'format': HTP_SKELETON_FORMAT, 'machine': DSP_MACHINE,
+    }
 
 # The plugin must export only its versioned API table, never JNI or GGML symbols.
 symbols = subprocess.check_output([str(readelf), '--dyn-syms', '-W', str(target_dir / 'libhearth_whisper_hexagon.so')], text=True)
@@ -143,11 +154,14 @@ for name in android_names:
     binaries.append({'name': name, 'file': name, 'abi': ABI, 'bytes': path.stat().st_size,
                      'sha256': sha(path), 'sourceSetSha256': source_digest,
                      'role': role, 'note': note})
-# HTP skeleton is a DSP ELF not loadable by the Android linker; hashes and role are explicit.
-binaries.append({'name': 'libggml-htp-v69.so', 'file': 'libggml-htp-v69.so', 'abi': ABI,
-                 'bytes': htp_target.stat().st_size, 'sha256': sha(htp_target),
-                 'sourceSetSha256': source_digest,
-                 'role': 'htp-skeleton', 'note': 'Hexagon v69 FastRPC DSP skeleton loaded by libggml-hexagon.so via its file URI; never link with the Android linker'})
+# HTP skeletons are DSP ELFs not loadable by the Android linker; hashes and role are explicit.
+for arch in HTP_ARCHS:
+    item = dsp_skeletons[arch]
+    binaries.append({'name': item['name'], 'file': item['file'], 'abi': ABI,
+                     'bytes': item['bytes'], 'sha256': item['sha256'],
+                     'sourceSetSha256': source_digest,
+                     'role': 'htp-skeleton',
+                     'note': f"Hexagon {arch} FastRPC DSP skeleton loaded by libggml-hexagon.so via its file URI when the device HTP arch is {int(arch[1:])}; never link with the Android linker"})
 
 licenses = root / 'common-jni/src/main/assets/licenses/whisper-hexagon'
 licenses.mkdir(parents=True, exist_ok=True)
@@ -174,8 +188,9 @@ record = {
     'sourceSetSha256': source_digest,
     'sources': sources,
     'binaries': binaries,
-    'dspSkeleton': {'name': 'libggml-htp-v69.so', 'sha256': sha(htp_target),
-                    'format': 'ELF32 little-endian DYN EM_QDSP6', 'machine': DSP_MACHINE},
+    'htpArchitectures': list(HTP_ARCHS),
+    'dspSkeleton': dsp_skeletons['v69'],
+    'dspSkeletons': dsp_skeletons,
     'selection': 'AUTO tries Hexagon NPU -> Vulkan -> CPU on ARM64; missing library, failed initialization or failed inference falls back; explicit npu/vulkan/cpu keep force semantics; test-only HEARTH_WHISPER_ACCELERATION env or debug.hearth.whisper_acceleration property overrides.',
     'coexistence': 'One shared libggml*.so family (llama.cpp Hexagon tree with transcribe compat + session-release patches) is linked by both Whisper Hexagon and Cohere NPU, so one ggml-hexagon registry and one HTP session/VTCM exist per process; the HTP session is released when the last HTP backend is freed. Loaded RTLD_LOCAL; plugin exports only hearth_whisper_hexagon_api_v1; libggml*.so have unique SONAMEs and are never linked by the statically linked Vulkan DSO.',
 }

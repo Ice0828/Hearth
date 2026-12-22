@@ -16,6 +16,7 @@ on:
       - 'scripts/ming/**'
       - 'scripts/speech/run-expansion-tests.sh'
       - 'scripts/native_abis.py'
+      - 'scripts/htp_skeletons.py'
       - 'scripts/test_native_abis.py'
 permissions:
   contents: read

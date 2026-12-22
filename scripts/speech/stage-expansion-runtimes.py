@@ -14,6 +14,7 @@ from pathlib import Path
 repo = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(repo / 'scripts'))
 from native_abis import source_set_digest, update_checksums, verify_elf
+from htp_skeletons import HTP_ARCHS, HTP_SKELETON_FORMAT, dsp_skeleton_name
 work = Path(os.environ.get('HEARTH_SPEECH_EXPANSION_BUILD_DIR', repo / 'build/speech-expansion'))
 source = Path(os.environ.get('HEARTH_TRANSCRIBE_SOURCE', work / 'src/transcribe.cpp'))
 ndk = Path(os.environ.get('ANDROID_NDK_HOME', Path.home() / 'Library/Android/sdk/ndk/27.0.12077973'))
@@ -67,11 +68,17 @@ for compute in ('cpu', 'vulkan', 'npu'):
         'ggmlRevision':revision})
 assert snapshots[0] == snapshots[1] == snapshots[2], 'CPU/GPU/NPU were not compiled from identical current inputs'
 assert ggml_revisions['cpu'] == ggml_revisions['vulkan'], 'CPU and Vulkan must share the pinned transcribe.cpp ggml tree'
-skeleton = work / 'android-npu/lib/libggml-htp-v69.so'
-skeleton_data = skeleton.read_bytes()
-verify_dsp_elf(skeleton_data)
-dsp_skeleton = {'abi':'arm64-v8a','file':skeleton.name,'machine':DSP_MACHINE,
-    'bytes':len(skeleton_data),'sha256':hashlib.sha256(skeleton_data).hexdigest()}
+dsp_skeletons = {}
+for arch in HTP_ARCHS:
+    skeleton_name = dsp_skeleton_name(arch)
+    skeleton = work / 'android-npu/lib' / skeleton_name
+    assert skeleton.is_file(), f'Missing HTP DSP skeleton: {skeleton}'
+    skeleton_data = skeleton.read_bytes()
+    verify_dsp_elf(skeleton_data)
+    dsp_skeletons[arch] = {'arch':arch,'name':skeleton_name,'file':skeleton_name,
+        'abi':'arm64-v8a','bytes':len(skeleton_data),
+        'sha256':hashlib.sha256(skeleton_data).hexdigest(),
+        'format':HTP_SKELETON_FORMAT,'machine':DSP_MACHINE}
 assets = repo / 'common-jni/src/main/assets/licenses/speech-expansion'
 assets.mkdir(parents=True,exist_ok=True)
 for relative in ('LICENSE','ggml/LICENSE','ggml/UPSTREAM','src/third_party/miniz/LICENSE','src/third_party/miniz/UPSTREAM'):
@@ -92,7 +99,8 @@ assert ggml_revision == ggml_revisions['cpu']
 assert ggml_revisions['npu'] == 'fe27d4cb406fb5a92b4cb9b243fdc4f4d09816ee'
 metadata = {'abi':2,'architectures':['arm64-v8a'],'sourceRepo':'https://github.com/handy-computer/transcribe.cpp',
     'sourceRevision':pin,'vendoredGgmlUpstreamRevision':ggml_revision,'ggmlRevisions':ggml_revisions,
-    'adapterSources':snapshots[0],'artifacts':artifacts,'dspSkeleton':dsp_skeleton,'publicExports':sorted(expected_exports),
+    'adapterSources':snapshots[0],'artifacts':artifacts,'htpArchitectures':list(HTP_ARCHS),
+    'dspSkeleton':dsp_skeletons['v69'],'dspSkeletons':dsp_skeletons,'publicExports':sorted(expected_exports),
     'backends':['cohere_asr','cohere_v2','funasr_mlt_nano','voxtral_realtime'],
     'selection':'CPU default never loads GPU plugin; explicit Vulkan verifies primary backend, frontend remains CPU; explicit Cohere Transcribe 2 NPU links the shared unified ggml 1.2.0 Hexagon HTP libraries (one registry and HTP session per process, CPU fallback named in execution info); Voxtral bounded windowed partials',
     'shaderCompiler':{'sha256':hashlib.sha256(glslc.read_bytes()).hexdigest(),'version':subprocess.check_output([str(glslc),'--version'],text=True).strip()},
@@ -102,10 +110,13 @@ metadata = {'abi':2,'architectures':['arm64-v8a'],'sourceRepo':'https://github.c
 libroot = repo / 'common-jni/src/main/jniLibs'
 for artifact in artifacts:
     shutil.copy2(work / ('android-' + artifact['acceleration']) / 'lib' / artifact['file'],libroot / artifact['abi'] / artifact['file'])
-shutil.copy2(skeleton, libroot / dsp_skeleton['abi'] / dsp_skeleton['file'])
+for item in dsp_skeletons.values():
+    target = libroot / item['abi'] / item['file']
+    shutil.copy2(work / 'android-npu/lib' / item['file'], target)
+    target.chmod(0o755)
 (assets / 'runtime-build.json').write_text(json.dumps(metadata,indent=2)+'\n')
 (assets / 'README.txt').write_text('Hearth multilingual native speech. No model weights or network clients. ARM64 CPU, optional explicit Vulkan and Cohere Transcribe 2 NPU.\n'
-    'The NPU runtime links the shared unified libggml*.so family from the whisper-hexagon build (one ggml-hexagon registry and one HTP session per process; it shares the single staged libggml-htp-v69.so DSP skeleton).\n'
+    'The NPU runtime links the shared unified libggml*.so family from the whisper-hexagon build (one ggml-hexagon registry and one HTP session per process; it shares the staged libggml-htp-v<arch>.so DSP skeletons for Hexagon v69, v73, v75, v79, v81 and v85).\n'
     'Cohere Arabic, Transcribe 2 (Nano or full), and Fun-ASR: bounded finals. Optional NVIDIA Nemotron 3 speaker labels with Nano. Voxtral: bounded windowed partials.\n'
     'Primary runtime backend is checked; this does not claim every graph operation executes on GPU. Frontends remain CPU.\n'
     'Not measured on the owner phone. Exact source, recipe, compiler, ABI and artifact hashes: runtime-build.json.\n')
