@@ -298,7 +298,7 @@ class CloudTranslationProtocolTest {
         assertNull(CloudTranslationProtocol.builtInLanguages(TextTranslationProvider.LIBRETRANSLATE))
     }
 
-    @Test fun autoSourceOmitsProviderSourceFieldsAndRejectsCapabilityMismatch() {
+    @Test fun autoSourceUsesEachProvidersWireFormat() {
         val caps = CloudTranslationLanguages(mapOf("fr" to "fr", "en" to "en"), mapOf("en" to "en", "ar" to "ar"))
         val google = CloudTranslationProtocol.translateAutoRequest(connection(TextTranslationProvider.GOOGLE), "Bonjour", "en", caps)
         assertFalse(JSONObject(body(google)).has("source"))
@@ -315,7 +315,26 @@ class CloudTranslationProtocolTest {
             connection(TextTranslationProvider.AZURE_FREE, key = ""), "Bonjour", "en", caps)
         assertNull(azureFree.url.queryParameter("from"))
 
-        rejects { CloudTranslationProtocol.translateAutoRequest(connection(TextTranslationProvider.DEEPL), "Bonjour", "en", caps) }
-        rejects { CloudTranslationProtocol.translateAutoRequest(connection(TextTranslationProvider.LIBRETRANSLATE), "Bonjour", "en", caps) }
+        val deepL = CloudTranslationProtocol.translateAutoRequest(connection(TextTranslationProvider.DEEPL), "Bonjour", "en", caps)
+        assertFalse(JSONObject(body(deepL)).has("source_lang"))
+
+        val libre = CloudTranslationProtocol.translateAutoRequest(connection(TextTranslationProvider.LIBRETRANSLATE), "Bonjour", "en", caps)
+        assertEquals("auto", JSONObject(body(libre)).getString("source"))
+        assertEquals("en", JSONObject(body(libre)).getString("target"))
+    }
+
+    @Test fun explicitSourceUsesItsExactWireCodeForEveryCloudProvider() {
+        val caps = CloudTranslationLanguages(mapOf("fr" to "fr-CA"), mapOf("en" to "en"))
+        for (provider in TextTranslationProvider.entries) {
+            val conn = connection(provider, key = if (provider.keyless) "" else "test-secret")
+            val request = CloudTranslationProtocol.translateRequest(conn, "Bonjour", "fr", "en", caps)
+            val source = when (provider) {
+                TextTranslationProvider.GOOGLE, TextTranslationProvider.LIBRETRANSLATE -> JSONObject(body(request)).getString("source")
+                TextTranslationProvider.AZURE, TextTranslationProvider.AZURE_FREE -> request.url.queryParameter("from")
+                TextTranslationProvider.DEEPL -> JSONObject(body(request)).getString("source_lang")
+                TextTranslationProvider.GOOGLE_FREE -> request.url.queryParameter("sl")
+            }
+            assertEquals(provider.name, "fr-CA", source)
+        }
     }
 }

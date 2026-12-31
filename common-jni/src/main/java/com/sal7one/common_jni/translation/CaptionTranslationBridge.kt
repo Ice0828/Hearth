@@ -63,7 +63,8 @@ class CaptionTranslationBridge(
                 var completed = false
                 try {
                     check(clock() - maxOf(request.at, preparedAt) < maxAgeMs) { "Translation queue is behind; this line stays CC only" }
-                    val source = TranslationSourceEvidence.resolve(request.source, request.text, to, directions)
+                    val source = TranslationSourceEvidence.resolve(request.source, request.text, to, directions,
+                        allowScriptInference = !active.supportsAutoSource)
                     check(source != null || active.supportsAutoSource) {
                         "Source language is unknown or mixed. Choose the spoken language to enable local translation; CC continues"
                     }

@@ -45,9 +45,14 @@ internal class CaptionTranslationSetupException(
     cause: Throwable? = null,
 ) : Exception(message, cause)
 
-/** These callbacks do not supply a reliable detected source. A verified fixed model still counts as known. */
+/** Whisper publishes a session-level observation for the UI. Cloud providers can detect each caption's source. */
+internal fun CaptionOverlayConfig.whisperNeedsSpokenLanguage(spoken: String): Boolean =
+    engine == CaptionEngineChoice.WHISPER && spoken == "auto" &&
+        ConversationTranslationSettings.provider(textTranslationProviderId)?.autoSource != true
+
+/** Other speech adapters keep their existing source restrictions. */
 internal fun captionRequiresKnownTranslationSource(engine: CaptionEngineChoice, cloudMode: CloudConfigStore.SttMode): Boolean =
-    engine in setOf(CaptionEngineChoice.WHISPER, CaptionEngineChoice.VOSK, CaptionEngineChoice.TRANSCRIBEPSY,
+    engine in setOf(CaptionEngineChoice.VOSK, CaptionEngineChoice.TRANSCRIBEPSY,
         CaptionEngineChoice.OMNILINGUAL, CaptionEngineChoice.VOXTRAL, CaptionEngineChoice.PHONON) ||
         engine == CaptionEngineChoice.CLOUD && cloudMode != CloudConfigStore.SttMode.STREAMING_SONIOX
 
@@ -66,7 +71,8 @@ internal suspend fun checkCaptionTranslationSetup(
         CaptionTranslationRoute.TEXT_TRANSLATOR -> {
             val resolvedModel = model ?: captionLanguageModel(context, config)
             val spoken = CaptionLanguages.effectiveSource(config, cloudMode, resolvedModel)
-            if (spoken == "auto" && captionRequiresKnownTranslationSource(config.engine, cloudMode)) {
+            if (config.whisperNeedsSpokenLanguage(spoken) ||
+                (spoken == "auto" && captionRequiresKnownTranslationSource(config.engine, cloudMode))) {
                 if (config.engine == CaptionEngineChoice.CLOUD && cloudMode == CloudConfigStore.SttMode.STREAMING_ASSEMBLYAI) {
                     throw CaptionTranslationSetupException(
                         CaptionTranslationBlocker.ENGINE_UNSUPPORTED,

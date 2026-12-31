@@ -74,6 +74,24 @@ class CaptionPresentationTest {
         assertEquals("Original", CaptionPresentation.line(line.copy(translation = null), config.copy(display = CaptionDisplay.BOTH)).text)
     }
 
+    @Test fun whisperAutoShowsOriginalWhenItsTextTranslatorFailsInTranslatedOnlyMode() {
+        val selected = config.copy(engine = CaptionEngineChoice.WHISPER, textTranslationProviderId = "libretranslate")
+        val line = CaptionLine("Original CC")
+        val content = empty.copy(history = listOf(line))
+        val pending = CaptionEngineController.State(dictationLanguage = DictationLanguage("auto", true, false))
+        assertTrue(CaptionLiveText.paragraphs(content, CaptionPresentation.forOverlay(selected, pending)).isEmpty())
+
+        for (failed in listOf(pending.copy(translationNotice = "Connection is missing"), pending.copy(translationStatus = "HTTP 429"))) {
+            val fallback = CaptionPresentation.forOverlay(selected, failed)
+            assertEquals("Original CC", CaptionLiveText.paragraphs(content, fallback).single().text)
+            assertEquals("Original CC", tvCaptionText(content, fallback))
+            assertEquals("Original CC", CaptionPresentation.copyText(content, fallback))
+            assertFalse(selected.showOriginalWhileTranslating)
+            val explicit = failed.copy(dictationLanguage = DictationLanguage("en", true, true))
+            assertTrue(CaptionPresentation.line(line, CaptionPresentation.forOverlay(selected, explicit)).empty)
+        }
+    }
+
     @Test fun optedInSourceFinalAndPartialAreReplacedWhenTranslationArrives() {
         val enabled = config.copy(showOriginalWhileTranslating = true)
         for (missing in listOf(null, "", "  ")) {

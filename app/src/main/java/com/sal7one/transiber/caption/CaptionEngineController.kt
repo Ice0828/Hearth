@@ -7,11 +7,13 @@ import com.sal7one.common_jni.engine.SttPcmInput
 import com.sal7one.transiber.byok.ApiKeyStore
 import com.sal7one.transiber.byok.ByokPolicy
 import com.sal7one.transiber.byok.RemoteWhisperEngine
+import com.sal7one.transiber.i18n.uiText
 import com.sal7one.common_jni.engine.vosk.VoskEngine
 import com.sal7one.common_jni.engine.whisper.WhisperAcceleration
 import com.sal7one.common_jni.engine.whisper.WhisperEngine
 import com.sal7one.common_jni.model.LanguageConfig
 import com.sal7one.common_jni.model.SttConfig
+import com.sal7one.transiber.R as UiR
 import com.sal7one.transiber.models.ModelEngineType
 import com.sal7one.transiber.models.ModelRegistry
 import com.sal7one.transiber.model.VoskAssetModelProvider
@@ -525,6 +527,11 @@ class CaptionEngineController(
         val generation = ++translationGeneration
         _state.update { it.copy(translationNotice = null, translationStatus = null, localTranslationMetrics = null) }
         if (activeRoute != CaptionTranslationRoute.TEXT_TRANSLATOR) return
+        // A live picker change can restart recognition without going through Home preflight.
+        if (config.whisperNeedsSpokenLanguage(resolvedSpokenLanguage)) {
+            setTranslationNotice(context.uiText()(UiR.string.caption_spoken_language_required))
+            return
+        }
         if (config.localTranslationModelId.isBlank() && config.textTranslationProviderId in setOf("", "local")) {
             setTranslationNotice("Import and select a local translation model in Models to translate captions.")
             return

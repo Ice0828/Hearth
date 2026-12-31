@@ -4,6 +4,7 @@ import com.sal7one.common_jni.speech.TranslationDirection
 import com.sal7one.common_jni.translation.CaptionTranslationBridge
 import com.sal7one.transiber.byok.ByokPolicy
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
 import okhttp3.*
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.*
@@ -54,6 +55,41 @@ class CloudCaptionBridgeTest {
         try {
             assertTrue(bridge.offer(92, "Bonjour", null))
             assertEquals(92L to "Hello", withTimeout(5000) { output.await() })
+        } finally { bridge.close(); bridge.awaitClosed() }
+    }
+
+    @Test fun libreDetectsAnUnknownCaptionSourceAndPreservesReportedSources() = runBlocking {
+        assumeTrue(ByokPolicy.FEATURE_BYOK)
+        val seen = Channel<String>(2)
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val buffer = okio.Buffer()
+            chain.request().body!!.writeTo(buffer)
+            val body = org.json.JSONObject(buffer.readUtf8())
+            assertEquals("Где станция?", body.getString("q"))
+            assertEquals("en", body.getString("target"))
+            check(seen.trySend(body.getString("source")).isSuccess)
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body("""{"translatedText":"Where is the station?"}""".toResponseBody()).build()
+        }.build()
+        val output = Channel<Pair<Long, String>>(2)
+        val bridge = CaptionTranslationBridge(this, "en", open = {
+            CloudTextTranslator(
+                CloudTranslationConnection(TextTranslationProvider.LIBRETRANSLATE, "https://translate.example", ""),
+                CloudTranslationLanguages(mapOf("ru" to "ru"), mapOf("en" to "en"), mapOf("ru" to setOf("en"))),
+                TranslationHttpTransport(true, client),
+            )
+        }, result = { id, text, _ -> check(output.trySend(id to text).isSuccess) },
+            notice = { if (it != null) output.close(AssertionError(it)) })
+        try {
+            withTimeout(5_000) {
+                // A single advertised Cyrillic source must not replace provider detection.
+                assertTrue(bridge.offer(93, "Где станция?", null))
+                assertEquals(93L to "Where is the station?", output.receive())
+                assertEquals("auto", seen.receive())
+                assertTrue(bridge.offer(94, "Где станция?", "ru"))
+                assertEquals(94L to "Where is the station?", output.receive())
+                assertEquals("ru", seen.receive())
+            }
         } finally { bridge.close(); bridge.awaitClosed() }
     }
 

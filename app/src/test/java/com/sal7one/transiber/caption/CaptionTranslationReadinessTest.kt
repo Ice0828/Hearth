@@ -7,16 +7,22 @@ import com.sal7one.common_jni.model.ModelDigestAlgorithm
 import com.sal7one.common_jni.model.ModelDigestKind
 import com.sal7one.common_jni.model.ModelDigestTrust
 import com.sal7one.common_jni.translation.Ct2Catalog
+import com.sal7one.transiber.byok.ByokPolicy
 import com.sal7one.transiber.byok.CloudConfigStore.SttMode
 import com.sal7one.transiber.models.ModelEngineType
 import com.sal7one.transiber.models.ModelRegistry
 import com.sal7one.transiber.translation.Ct2Package
+import com.sal7one.transiber.translation.CloudTranslationLanguages
+import com.sal7one.transiber.translation.ConversationTranslationSettings
 import com.sal7one.transiber.translation.MarianPackage
+import com.sal7one.transiber.translation.TextTranslationProvider
+import com.sal7one.transiber.translation.TranslationOptions
 import java.io.File
 import java.io.RandomAccessFile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.json.JSONArray
@@ -126,6 +132,39 @@ class CaptionTranslationReadinessTest {
         val vosk = readiness(selected.copy(engine = CaptionEngineChoice.VOSK), model = CaptionLanguageModel("pinned-vosk", fixedSourceLanguage = "en"))
         assertEquals(CaptionTranslationBlocker.TRANSLATOR_NOT_READY, vosk.blocker)
         assertTrue(vosk.detail, vosk.detail.contains("Install"))
+    }
+
+    @Test fun whisperAutoOffersCloudTargetsAndPassesCaptionPreflightBeforeAnySpeech() = runBlocking {
+        assumeTrue(ByokPolicy.FEATURE_BYOK)
+        val provider = TextTranslationProvider.LIBRETRANSLATE
+        val languages = CloudTranslationLanguages(mapOf("zh" to "zh"), mapOf("ar" to "ar"), mapOf("zh" to setOf("ar")))
+        val selected = local(TranslationOptions.ML_KIT).copy(engine = CaptionEngineChoice.WHISPER,
+            streamLanguage = "auto", textTranslationProviderId = provider.id)
+        val model = CaptionLanguageModel("multilingual", whisperVocabulary = 51865)
+        ConversationTranslationSettings.checkAndSave(context, provider, "https://translate.example", "", "") { languages }
+        try {
+            assertTrue(CaptionLanguages.source(selected, SttMode.BATCH, model).accepts("auto"))
+            assertEquals("auto", CaptionLanguages.effectiveSource(selected, SttMode.BATCH, model))
+            assertEquals(setOf("ar"), CaptionLanguages.target(selected, SttMode.BATCH, languages, model).codes)
+            val auto = readiness(selected, model = model)
+            assertTrue(auto.detail, auto.ready)
+            val missingTarget = readiness(selected.copy(target = TranslationTarget.ENGLISH), model = model)
+            assertEquals(CaptionTranslationBlocker.TARGET_UNSUPPORTED, missingTarget.blocker)
+            val invalidPair = readiness(selected.copy(streamLanguage = "en"), model = model)
+            assertEquals(CaptionTranslationBlocker.TARGET_UNSUPPORTED, invalidPair.blocker)
+            val assembly = readiness(selected.copy(engine = CaptionEngineChoice.CLOUD), SttMode.STREAMING_ASSEMBLYAI)
+            assertEquals(CaptionTranslationBlocker.ENGINE_UNSUPPORTED, assembly.blocker)
+            val voxtral = readiness(selected.copy(engine = CaptionEngineChoice.VOXTRAL))
+            assertEquals(CaptionTranslationBlocker.SPOKEN_LANGUAGE_REQUIRED, voxtral.blocker)
+        } finally { ConversationTranslationSettings.forget(context, provider) }
+    }
+
+    @Test fun whisperAutoRequiresSpokenLanguageBeforeCheckingMlKitPacks() = runBlocking {
+        val selected = local(TranslationOptions.ML_KIT).copy(engine = CaptionEngineChoice.WHISPER, streamLanguage = "auto")
+        val model = CaptionLanguageModel("multilingual", whisperVocabulary = 51865)
+        val result = readiness(selected, model = model)
+        assertFalse(result.ready)
+        assertEquals(CaptionTranslationBlocker.SPOKEN_LANGUAGE_REQUIRED, result.blocker)
     }
 
     @Test fun allTextOnlyCloudCallbacksRequireAKnownSourceWhileStructuredSonioxCanReportIt() = runBlocking {
