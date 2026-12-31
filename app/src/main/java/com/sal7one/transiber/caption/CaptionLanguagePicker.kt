@@ -3,6 +3,8 @@ package com.sal7one.transiber.caption
 import com.sal7one.transiber.R as UiR
 import com.sal7one.transiber.i18n.*
 
+import android.content.Context
+import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -30,7 +32,9 @@ import com.sal7one.common_jni.language.LanguageCatalog
 import com.sal7one.transiber.byok.CloudConfigStore
 import com.sal7one.transiber.shortcuts.OverlaySetupVisibility
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 internal fun UiText.dictationLabel(language: DictationLanguage): String {
     val detected = language.detected
@@ -59,13 +63,51 @@ internal fun DictationLanguageRow(
         Column(if (palette == null) Modifier.weight(1f, fill = false) else Modifier) {
             Text(uiText.dictationLabel(language), style = MaterialTheme.typography.labelMedium,
                 color = palette?.onSurface ?: MaterialTheme.colorScheme.onSurface)
-            language.mismatch?.let {
+            if (action == null) language.mismatch?.let {
                 Text(uiText(UiR.string.caption_sounds_like, uiText.languageName(it)),
                     style = MaterialTheme.typography.labelMedium, color = accent)
             }
         }
         if (action != null) Text(change, style = MaterialTheme.typography.labelLarge, color = accent)
     }
+    val suggestion = language.mismatch ?: return
+    if (action == null) return
+    // Separate tap target, below the current language at Home and beside it in the scrolling toolbar.
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var saving by remember(language) { mutableStateOf(false) }
+    TextButton(enabled = !saving, onClick = {
+        saving = true
+        scope.launch {
+            try {
+                if (!saveSuggestion(context, language) &&
+                    CaptionCaptureService.session.value.dictationLanguage === language) action()
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                Toast.makeText(context, e.message ?: e.toString(), Toast.LENGTH_LONG).show()
+            } finally { saving = false }
+        }
+    }) {
+        val name = uiText.languageName(suggestion)
+        Text(uiText(UiR.string.caption_sounds_like, name), style = MaterialTheme.typography.labelMedium, color = accent)
+        Spacer(Modifier.width(8.dp))
+        Text(uiText(UiR.string.caption_switch_suggestion, name), style = MaterialTheme.typography.labelLarge, color = accent)
+    }
+}
+
+/** Like the Home picker, commit first and let the overlay's config collector restart the engine. */
+private suspend fun saveSuggestion(context: Context, language: DictationLanguage): Boolean = withContext(Dispatchers.IO) {
+    var applied = false
+    CaptionConfigStore.update(context) { current ->
+        if (current.engine != CaptionEngineChoice.WHISPER) return@update current
+        val model = captionLanguageModel(context, current)
+        // A tap from an old session must not override a newer choice, even if the codes match.
+        if (CaptionCaptureService.session.value.dictationLanguage !== language) return@update current
+        val next = language.acceptSuggestion(current, model) ?: return@update current
+        applied = true
+        next
+    }
+    applied
 }
 
 /** The app landing page and caption controls both follow the running service. */

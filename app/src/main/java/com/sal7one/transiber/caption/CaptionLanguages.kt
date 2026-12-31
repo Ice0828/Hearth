@@ -35,12 +35,13 @@ data class CaptionLanguageModel(val id: String, val label: String = id, val whis
     /** Present only for a verified language-specific package. Never inferred from its filename. */
     val fixedSourceLanguage: String? = null)
 
-/** Session-only observation. It must never become a translation source or a saved hint. */
+/** Session-only observation. Only a user action may turn a suggestion into a saved hint. */
 data class DictationLanguage(
     val selected: String,
     val canChange: Boolean,
     val checkWhisperLanguage: Boolean,
     val detected: String? = null,
+    private val whisperModelId: String? = null,
 ) {
     val mismatch: String? get() = detected?.takeIf { checkWhisperLanguage && it != selected }
 
@@ -51,14 +52,25 @@ data class DictationLanguage(
             code == "und" || code == "mul") return this
         return copy(detected = code)
     }
+
+    /** Recheck the current model and choice at commit time, including Whisper's vocabulary-specific codes. */
+    internal fun acceptSuggestion(config: CaptionOverlayConfig, model: CaptionLanguageModel): CaptionOverlayConfig? {
+        val code = mismatch?.let(SpeechLanguage::normalize) ?: return null
+        if (!canChange || config.engine != CaptionEngineChoice.WHISPER || model.id != whisperModelId ||
+            !isRememberedSpokenLanguage(code) || code == selected ||
+            CaptionLanguages.effectiveSource(config, SttMode.BATCH, model) != selected) return null
+        val choices = CaptionLanguages.source(config, SttMode.BATCH, model)
+        if (!choices.allowsSelection || !choices.accepts(code)) return null
+        return config.selectSpokenLanguage(code)
+    }
 }
 
 object CaptionLanguages {
     internal fun dictation(config: CaptionOverlayConfig, cloudMode: SttMode, model: CaptionLanguageModel): DictationLanguage {
         val choices = source(config, cloudMode, model)
         val selected = if (choices.codes == setOf("model")) "model" else effectiveSource(config, cloudMode, model)
-        return DictationLanguage(selected, choices.allowsSelection,
-            config.engine == CaptionEngineChoice.WHISPER && choices.allowsSelection && selected != "auto")
+        val check = config.engine == CaptionEngineChoice.WHISPER && choices.allowsSelection && selected != "auto"
+        return DictationLanguage(selected, choices.allowsSelection, check, whisperModelId = model.id.takeIf { check })
     }
 
     val openAiTranslation: CaptionLanguageChoices get() = CaptionLanguageChoices(

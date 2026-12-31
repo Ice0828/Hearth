@@ -10,6 +10,29 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CaptionLanguagesTest {
+    @Test fun whisperSuggestionRechecksTheModelAndNeverReplacesANewerSelection() {
+        val model = CaptionLanguageModel("multilingual", whisperVocabulary = 51865)
+        val config = CaptionOverlayConfig(engine = CaptionEngineChoice.WHISPER, modelId = model.id)
+            .selectSpokenLanguage("fr")
+        val language = CaptionLanguages.dictation(config, SttMode.BATCH, model)
+        val suggestion = language.observe("EN_us")
+        val changed = config.selectSpokenLanguage("en")
+        assertEquals(changed, suggestion.acceptSuggestion(config, model))
+        assertNull(suggestion.acceptSuggestion(changed, model))
+        assertNull(suggestion.acceptSuggestion(config.selectSpokenLanguage("ja"), model))
+        assertNull(suggestion.acceptSuggestion(config.copy(engine = CaptionEngineChoice.COHERE_V2), model))
+        assertNull(suggestion.acceptSuggestion(config, model.copy(id = "other")))
+        assertNull(suggestion.acceptSuggestion(config, model.copy(whisperVocabulary = 51864)))
+        assertNull(suggestion.acceptSuggestion(config, model.copy(whisperVocabulary = null)))
+        for (invalid in listOf("yue", "zz", "auto", "model", "mul", "und", "", "fr_CA")) {
+            assertNull(invalid, language.observe(invalid).acceptSuggestion(config, model))
+        }
+        val v3 = model.copy(whisperVocabulary = 51866)
+        val cantonese = CaptionLanguages.dictation(config, SttMode.BATCH, v3).observe("yue")
+        assertEquals(config.selectSpokenLanguage("yue"), cantonese.acceptSuggestion(config, v3))
+        assertNull(CaptionLanguages.dictation(changed, SttMode.BATCH, model).observe("en").mismatch)
+    }
+
     @Test fun whisperLanguageIsSessionOnlyAndNeverOverridesAnExplicitSelection() {
         val model = CaptionLanguageModel("whisper", whisperVocabulary = 51866)
         val config = CaptionOverlayConfig(engine = CaptionEngineChoice.WHISPER, streamLanguage = "auto")

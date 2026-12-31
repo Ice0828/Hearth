@@ -215,6 +215,7 @@ fun CaptionOverlayWindow(
         context.getSystemService(Context.ACCESSIBILITY_SERVICE) as android.view.accessibility.AccessibilityManager
     }
 
+    LaunchedEffect(cfg.streamLanguage) { held = null }
     LaunchedEffect(cfg.tapThrough, cfg.minimalHeader, cfg.minimalHeaderExpanded, cfg.showSettings) {
         if (cfg.tapThrough || (cfg.minimalHeader && !cfg.minimalHeaderExpanded && !cfg.showSettings)) held = null
     }

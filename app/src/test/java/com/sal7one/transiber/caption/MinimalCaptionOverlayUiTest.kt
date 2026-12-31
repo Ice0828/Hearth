@@ -81,8 +81,9 @@ class MinimalCaptionOverlayUiTest {
         compose.onNodeWithText("Change").assertDoesNotExist()
         compose.onNodeWithText("النص المترجم").performClick()
         compose.onNodeWithText("Dictating in French").assertIsDisplayed()
-        compose.onNodeWithText("Change").assertIsDisplayed()
-        compose.onNodeWithText("Sounds like English").assertIsDisplayed().performClick()
+        compose.onNodeWithText("Sounds like English").assertIsDisplayed()
+        compose.onNodeWithText("Switch to English").assertIsDisplayed()
+        compose.onNodeWithText("Change").assertIsDisplayed().performClick()
         compose.runOnIdle {
             assertEquals(CaptionLanguagePicker.LIVE_SOURCE, config.value.languagePicker)
             assertTrue(config.value.showSettings)
