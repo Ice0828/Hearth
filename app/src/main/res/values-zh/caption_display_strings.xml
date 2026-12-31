@@ -1,5 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="caption_dictating">正在听写：%1$s</string>
+    <string name="caption_detecting_language">正在自动识别语言…</string>
+    <string name="caption_dictating_auto">正在听写：%1$s · 自动识别</string>
+    <string name="caption_sounds_like">听起来像%1$s</string>
+    <string name="caption_switch_suggestion">改为%1$s</string>
+    <string name="caption_change_language">改选</string>
     <string name="caption_waiting_translation">正在等待翻译…</string>
     <string name="caption_original_unavailable">此翻译路径不提供原文字幕。</string>
     <string name="caption_show_original_while_translating">翻译时显示原文</string>

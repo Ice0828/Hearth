@@ -1,5 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="caption_dictating">الإملاء باللغة %1$s</string>
+    <string name="caption_detecting_language">جارٍ اكتشاف اللغة…</string>
+    <string name="caption_dictating_auto">الإملاء باللغة %1$s · تلقائي</string>
+    <string name="caption_sounds_like">تبدو اللغة %1$s</string>
+    <string name="caption_switch_suggestion">التبديل إلى %1$s</string>
+    <string name="caption_change_language">تغيير</string>
     <string name="caption_waiting_translation">في انتظار الترجمة…</string>
     <string name="caption_original_unavailable">مسار الترجمة هذا لا يوفر النص الأصلي للكلام.</string>
     <string name="caption_show_original_while_translating">إظهار النص الأصلي أثناء الترجمة</string>

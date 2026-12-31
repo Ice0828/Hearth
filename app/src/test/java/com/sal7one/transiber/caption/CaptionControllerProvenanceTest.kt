@@ -126,6 +126,25 @@ class CaptionControllerProvenanceTest {
         }
     }
 
+    @Test fun liveLanguageFollowsFinalsAndCloudSourceRevisionsButNeverTargetText() {
+        withController(CaptionTranslationRoute.ORIGINAL) { controller ->
+            val state = ReflectionHelpers.getField<kotlinx.coroutines.flow.MutableStateFlow<CaptionEngineController.State>>(
+                controller, "_state")
+            state.value = CaptionEngineController.State(status = CaptionEngineController.Status.RUNNING,
+                dictationLanguage = DictationLanguage("auto", true, false))
+            call(controller, "promoteFinal", "hello", "en-US", null)
+            assertEquals("en", controller.state.value.dictationLanguage?.detected)
+            call(controller, "promoteFinal", "hola", "es", null)
+            assertEquals("es", controller.state.value.dictationLanguage?.detected)
+            call(controller, "updateCloudCaption", CloudCaptionUpdate(10, 2, "こんにちは", "ja", false, true))
+            call(controller, "updateCloudCaption", CloudCaptionUpdate(10, 1, "stale", "fr", false, true))
+            call(controller, "updateCloudCaption", CloudCaptionUpdate(11, 1, "translation", "ar", true, true))
+            assertEquals("ja", controller.state.value.dictationLanguage?.detected)
+            controller.pauseProcessing()
+            assertNull(controller.state.value.dictationLanguage)
+        }
+    }
+
     @Test fun speakerCaptionPreservesItsSourceRole() {
         withController(CaptionTranslationRoute.ORIGINAL) { controller ->
             call(controller, "promoteFinal", " hello ", "en", 8)

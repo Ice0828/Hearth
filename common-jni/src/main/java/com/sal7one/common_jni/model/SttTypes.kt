@@ -100,7 +100,9 @@ data class SttConfig(
     /** Pinned or TOFU SHA-256 for the app-private model snapshot. */
     val modelSha256: String? = null,
     val whisperAcceleration: com.sal7one.common_jni.engine.whisper.WhisperAcceleration =
-        com.sal7one.common_jni.engine.whisper.WhisperAcceleration.AUTO
+        com.sal7one.common_jni.engine.whisper.WhisperAcceleration.AUTO,
+    /** Check an explicit hint once on a multilingual Whisper caption stream. */
+    val checkWhisperLanguage: Boolean = false,
 ) {
     companion object {
         const val SAMPLE_RATE_16K = 16000
@@ -169,6 +171,7 @@ data class SttConfig(
             .put("debugForceEnglish", debugForceEnglish)
             .put("debugLogging", debugLogging)
             .put("whisperAcceleration", whisperAcceleration.id)
+            .put("checkWhisperLanguage", checkWhisperLanguage)
             .put("audioProcessingMode", audioProcessingMode.name.lowercase())
             .put("streamingChunkDurationMs", streamingChunkDurationMs)
             .put("streamingContextDurationMs", streamingContextDurationMs)

@@ -51,6 +51,9 @@ public:
      * Get detected language from last transcription.
      */
     std::string getDetectedLanguage() const;
+
+    /** Auto cache or a confident first-utterance observation, never a forced hint. */
+    std::string getStreamingLanguage() const;
     
     /**
      * Detect language from audio samples WITHOUT full transcription.

@@ -4,6 +4,7 @@ import com.sal7one.transiber.R as UiR
 import com.sal7one.transiber.i18n.UiMessage
 import com.sal7one.common_jni.language.LanguageCatalog
 import com.sal7one.common_jni.speech.SpeechProfile
+import com.sal7one.common_jni.speech.SpeechLanguage
 import com.sal7one.common_jni.translation.TranslationCatalog
 import com.sal7one.transiber.byok.CloudSpeechLanguages
 import com.sal7one.transiber.byok.CloudConfigStore.SttMode
@@ -34,7 +35,44 @@ data class CaptionLanguageModel(val id: String, val label: String = id, val whis
     /** Present only for a verified language-specific package. Never inferred from its filename. */
     val fixedSourceLanguage: String? = null)
 
+/** Session-only observation. Only a user action may turn a suggestion into a saved hint. */
+data class DictationLanguage(
+    val selected: String,
+    val canChange: Boolean,
+    val checkWhisperLanguage: Boolean,
+    val detected: String? = null,
+    private val whisperModelId: String? = null,
+) {
+    val mismatch: String? get() = detected?.takeIf { checkWhisperLanguage && it != selected }
+
+    internal fun observe(source: String?): DictationLanguage {
+        if (selected != "auto" && (!checkWhisperLanguage || detected != null)) return this
+        val code = source?.let(SpeechLanguage::normalize) ?: return this
+        if (code == detected || code.length !in 2..3 || code.any { it !in 'a'..'z' } ||
+            code == "und" || code == "mul") return this
+        return copy(detected = code)
+    }
+
+    /** Recheck the current model and choice at commit time, including Whisper's vocabulary-specific codes. */
+    internal fun acceptSuggestion(config: CaptionOverlayConfig, model: CaptionLanguageModel): CaptionOverlayConfig? {
+        val code = mismatch?.let(SpeechLanguage::normalize) ?: return null
+        if (!canChange || config.engine != CaptionEngineChoice.WHISPER || model.id != whisperModelId ||
+            !isRememberedSpokenLanguage(code) || code == selected ||
+            CaptionLanguages.effectiveSource(config, SttMode.BATCH, model) != selected) return null
+        val choices = CaptionLanguages.source(config, SttMode.BATCH, model)
+        if (!choices.allowsSelection || !choices.accepts(code)) return null
+        return config.selectSpokenLanguage(code)
+    }
+}
+
 object CaptionLanguages {
+    internal fun dictation(config: CaptionOverlayConfig, cloudMode: SttMode, model: CaptionLanguageModel): DictationLanguage {
+        val choices = source(config, cloudMode, model)
+        val selected = if (choices.codes == setOf("model")) "model" else effectiveSource(config, cloudMode, model)
+        val check = config.engine == CaptionEngineChoice.WHISPER && choices.allowsSelection && selected != "auto"
+        return DictationLanguage(selected, choices.allowsSelection, check, whisperModelId = model.id.takeIf { check })
+    }
+
     val openAiTranslation: CaptionLanguageChoices get() = CaptionLanguageChoices(
         CloudSpeechLanguages.openAiTranslationSuggestions,
         UiMessage(UiR.string.capability_note_ace2e8aaad, "OpenAI checks the requested language when you connect. This list shows language names, not guaranteed model coverage. Search by name or enter a 2–3 letter language code."),
@@ -116,7 +154,7 @@ object CaptionLanguages {
             51864 -> CaptionLanguageChoices(setOf("en"), UiMessage(UiR.string.capability_note_302c201b8d, "%1\$s · English-only model. Spoken language is fixed to English; no detection is needed.", listOf(model.label)),
                 listOf(com.sal7one.common_jni.speech.SpeechSourceLanguage("en", false)))
             51865, 51866 -> hinted(model.label, if (model.whisperVocabulary == 51865) LanguageCatalog.whisperCodes - "yue" else LanguageCatalog.whisperCodes,
-                UiMessage(UiR.string.capability_note_6b9bbaddde, "Choose a language to skip detection, or choose Auto. Coverage comes from this model's vocabulary."))
+                UiMessage(UiR.string.capability_note_6b9bbaddde, "Choose Auto or a language. Whisper checks the first utterance against your choice without changing it."))
             else -> automatic(model.label.ifBlank { "Whisper" }, UiMessage(UiR.string.capability_note_825ace0f79, "Language capabilities are unavailable until a supported model is imported. No language override will be sent."))
         }
         CaptionEngineChoice.CLOUD -> when {

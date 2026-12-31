@@ -5,7 +5,7 @@
     <string name="capability_note_492861ff93">"%1$s · اختر لغة لتجاوز الاختيار التلقائي أو اختر تلقائي. تظهر فقط لغات النموذج وبيئة تشغيله."</string>
     <string name="capability_note_8b97049ba5">"%1$s · يحدد النموذج المثبت لغة الكلام. غيّر النموذج لتغيير اللغة؛ لا يتوفر اكتشاف تلقائي أو فرض لغة."</string>
     <string name="capability_note_302c201b8d">"%1$s · نموذج إنجليزي فقط. لغة الكلام ثابتة ولا تحتاج اكتشافًا."</string>
-    <string name="capability_note_6b9bbaddde" formatted="false">"اختر لغة لتجاوز الاكتشاف أو اختر تلقائي. التغطية من مفردات النموذج."</string>
+    <string name="capability_note_6b9bbaddde" formatted="false">"اختر الاكتشاف التلقائي أو حدّد لغة. يتحقق Whisper من اللغة عند أول عبارة دون تغيير اختيارك."</string>
     <string name="capability_note_825ace0f79" formatted="false">"لا تتوفر بيانات اللغات حتى استيراد نموذج مدعوم. لن يُرسل فرض للغة."</string>
     <string name="capability_note_f03453f699" formatted="false">"اختر تلميح لغة أو تلقائي. يوجّه التلميح التعرف ولا يمنع اللغات الأخرى."</string>
     <string name="capability_note_a9bb5b597d" formatted="false">"اختر تلميح لغة الكلام أو تلقائي. حدد المصدر صراحةً عند استخدام جسر الترجمة المحلي."</string>

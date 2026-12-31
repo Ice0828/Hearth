@@ -131,7 +131,11 @@ enum class CaptionAnchor(val label: String) {
     BOTTOM("Bottom"),
 }
 
-enum class CaptionLanguagePicker { SOURCE, TARGET }
+enum class CaptionLanguagePicker { SOURCE, TARGET, LIVE_SOURCE }
+
+/** A live shortcut returns directly to captions. A settings picker returns to its panel. */
+internal fun CaptionOverlayConfig.closeLanguagePicker() =
+    copy(showSettings = showSettings && languagePicker != CaptionLanguagePicker.LIVE_SOURCE, languagePicker = null)
 
 enum class CaptionFontScale(val label: String, val multiplier: Float) {
     SMALL("Small", 0.8f),

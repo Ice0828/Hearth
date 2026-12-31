@@ -23,6 +23,7 @@ data class CaptionSessionState(
     val paused: Boolean = false,
     val overlayVisible: Boolean = false,
     val error: String? = null,
+    val dictationLanguage: DictationLanguage? = null,
 )
 
 /** Owns one consent, recorder, caption engine and overlay. Commands run on Main. */
@@ -60,6 +61,7 @@ class CaptionCaptureService : Service() {
         scope.launch { overlay.config.collect { if (active) updateNotification() } }
         scope.launch {
             engine.state.collect { state ->
+                if (active && state.dictationLanguage != sessionState.value.dictationLanguage) publishSessionState()
                 if (active && state.status == CaptionEngineController.Status.ERROR && failure == null) {
                     fail(state.error ?: "Caption engine failed")
                 }
@@ -313,7 +315,8 @@ class CaptionCaptureService : Service() {
     }
 
     private fun publishSessionState() {
-        sessionState.value = CaptionSessionState(active, overlay.config.value.paused, active && overlayVisible, failure)
+        sessionState.value = CaptionSessionState(active, overlay.config.value.paused, active && overlayVisible, failure,
+            engine.state.value.dictationLanguage.takeIf { active })
     }
 
     private fun updateNotification() {

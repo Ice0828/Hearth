@@ -111,6 +111,8 @@ fun CaptionHome(
     }
 
     Column(Modifier.fillMaxSize()) {
+        // Keep the running language reachable even when setup was scrolled before starting.
+        if (running) HomeDictationLanguage(Modifier.padding(horizontal = 10.dp))
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             OutlinedButton(onClick = { OverlayControlsActivity.open(context) }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {

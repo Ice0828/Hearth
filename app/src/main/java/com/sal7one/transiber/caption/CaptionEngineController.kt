@@ -249,6 +249,7 @@ class CaptionEngineController(
         // picker: Arabic vs English Vosk, tiny vs base Whisper, ...).
         val availableModels: List<ModelOption> = emptyList(),
         val partialRole: CaptionTextRole = CaptionTextRole.SOURCE,
+        val dictationLanguage: DictationLanguage? = null,
     )
 
     private val scope = externalScope ?: CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -313,6 +314,7 @@ class CaptionEngineController(
         val legacy: SttEngine? = null,
         val speech: com.sal7one.common_jni.speech.LiveSpeechProcessor? = null,
         val htpOwner: NpuHtpOwner? = null,
+        val language: DictationLanguage? = null,
     ) {
         suspend fun release() {
             try {
@@ -421,12 +423,13 @@ class CaptionEngineController(
                     engineHtpOwner = loaded.htpOwner
                     if (preparingTranslation) {
                         // Preserve a preparation error if the translator failed before ASR finished.
-                        _state.update { it.copy(status = Status.RUNNING) }
+                        _state.update { it.copy(status = Status.RUNNING, dictationLanguage = loaded.language) }
                     } else {
                         configureLocalTranslation(config)
                         val notice = withContext(Dispatchers.IO) { translationNoticeFor(config) }
                         if (generation != sessionGeneration) return@withLock
-                        _state.update { it.copy(status = Status.RUNNING, translationNotice = notice ?: it.translationNotice) }
+                        _state.update { it.copy(status = Status.RUNNING, dictationLanguage = loaded.language,
+                            translationNotice = notice ?: it.translationNotice) }
                     }
                     startAudioConsumer()
                     startPolling()
@@ -451,7 +454,7 @@ class CaptionEngineController(
     }
 
     fun reportError(message: String) {
-        _state.update { it.copy(status = Status.ERROR, error = message) }
+        _state.update { it.copy(status = Status.ERROR, error = message, dictationLanguage = null) }
     }
 
     /** A repeated identical notice must not re-render the overlay on every caption. */
@@ -462,6 +465,7 @@ class CaptionEngineController(
     /** Stop processing immediately; the service retains consent for Resume. */
     fun pauseProcessing() {
         ++sessionGeneration
+        _state.update { it.copy(dictationLanguage = null) }
         stopping = true
         audioQueue.cancel()
         stopInternal(promotePending = false)
@@ -596,7 +600,8 @@ class CaptionEngineController(
         activeRoute = captionTranslationRoute(config, cloudMode)
         if (activeRoute in setOf(CaptionTranslationRoute.ENGLISH_PIVOT, CaptionTranslationRoute.ENGLISH_TEXT))
             com.sal7one.transiber.runtime.LocalModelPolicy.requireAllowed(context, "translation")
-        val spokenLanguage = CaptionLanguages.effectiveSource(config, cloudMode, captionLanguageModel(context, config))
+        val language = CaptionLanguages.dictation(config, cloudMode, captionLanguageModel(context, config))
+        val spokenLanguage = language.selected.takeUnless { it == "model" } ?: "auto"
         resolvedSpokenLanguage = spokenLanguage
         if (config.effectiveEngine.speechBackend != null) {
             val models = LocalSpeechModels(java.io.File(context.filesDir, "speech-models"))
@@ -661,7 +666,7 @@ class CaptionEngineController(
                 engineNotice = fallbackNotice,
                 availableModels = modelOptions,
             ) }
-            return@withContext LoadedCaptionEngine(speech = processor, htpOwner = resolvedOwner)
+            return@withContext LoadedCaptionEngine(speech = processor, htpOwner = resolvedOwner, language = language)
         }
         // ── NETWORK PATH (BYOK) ──────────────────────────────────────────
         // Cloud whisper with the user's own key — play distribution only.
@@ -749,7 +754,7 @@ class CaptionEngineController(
                     engineLabel = providerLabel,
                     availableModels = emptyList(),
                 )
-                return@withContext LoadedCaptionEngine(legacy = streaming)
+                return@withContext LoadedCaptionEngine(legacy = streaming, language = language)
             }
 
             check(!com.sal7one.transiber.byok.cloudSpeechKeyRequired(sttMode,cloudStore.provider(context)) || ApiKeyStore.hasOpenAiKey(context)) { "Cloud STT: API key missing" }
@@ -776,7 +781,7 @@ class CaptionEngineController(
                 engineLabel = "Cloud speech · batch",
                 availableModels = emptyList(),
             )
-            return@withContext LoadedCaptionEngine(legacy = remote)
+            return@withContext LoadedCaptionEngine(legacy = remote, language = language)
         }
 
         val registry = ModelRegistry.getInstance(context)
@@ -839,8 +844,8 @@ class CaptionEngineController(
             // only ~17 % batch throughput).
             numThreads = if (isWhisper) 8 else 2,
             streamingChunkDurationMs = if (isWhisper) 200 else 50,
-            // Pinned stream language skips detection (faster + more accurate;
-            // auto detection is unreliable on short windows, whisper.cpp #445).
+            // The advisory check never changes the language used to decode.
+            checkWhisperLanguage = language.checkWhisperLanguage,
             language = if (spokenLanguage.isNotBlank() &&
                 spokenLanguage != "auto"
             ) {
@@ -887,7 +892,7 @@ class CaptionEngineController(
             engineNotice = notice,
             availableModels = candidates.map { ModelOption(it.id, it.name) },
         )
-        LoadedCaptionEngine(legacy = created, htpOwner = resolvedOwner)
+        LoadedCaptionEngine(legacy = created, htpOwner = resolvedOwner, language = language)
     }
 
     /**
@@ -914,6 +919,22 @@ class CaptionEngineController(
         }
     }
 
+    /** Read the worker's published result only. A wrong hint can suppress all
+     * text, so an explicit check must not depend on a nonempty final. */
+    private fun pollWhisperLanguage(whisper: WhisperEngine): Boolean {
+        val code = try {
+            whisper.streamingLanguage() ?: return false
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) {
+            _state.update { it.copy(engineNotice = listOfNotNull(it.engineNotice,
+                e.message ?: e.toString()).distinct().joinToString(" · ")) }
+            return true
+        }
+        // Keep this observation out of promoteFinal's translation/history path.
+        _state.update { it.copy(dictationLanguage = it.dictationLanguage?.observe(code)) }
+        return true
+    }
+
     private fun startPolling() {
         pollJob?.cancel()
         lastPartial = ""
@@ -926,6 +947,7 @@ class CaptionEngineController(
             var localRevision = -1L
             var lastMetricsNanos: Long? = null
             var reportedDecodeFailures = 0L
+            var whisperLanguageSettled = false
             while (isActive) {
                 val config = currentConfig
                 val speech = localSpeech
@@ -995,7 +1017,14 @@ class CaptionEngineController(
                     // Pause-commit Whisper settles complete utterances at
                     // natural pauses; promote each final exactly once, then
                     // read the live preview for the currently open utterance.
-                    pauseCommitWhisper?.takeCommittedFinals().orEmpty().forEach { promoteFinal(it) }
+                    pauseCommitWhisper?.let { whisper ->
+                        val finals = whisper.takeCommittedFinals()
+                        finals.forEach { promoteFinal(it) }
+                        if (!whisperLanguageSettled &&
+                            (finals.isNotEmpty() || _state.value.dictationLanguage?.checkWhisperLanguage == true)) {
+                            whisperLanguageSettled = pollWhisperLanguage(whisper) || finals.isNotEmpty()
+                        }
+                    }
                     snapshot?.partial ?: current.getPartialTranscript()?.text?.trim().orEmpty()
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) { reportError("Transcription: ${e.message}"); break }
@@ -1195,7 +1224,9 @@ class CaptionEngineController(
             val line = if (update.translated) CaptionLine(original = old?.original.orEmpty(), translation = update.text, id = lineId,
                 primaryRole = old?.primaryRole ?: CaptionTextRole.SOURCE)
                 else CaptionLine(original = update.text, translation = old?.translation, id = lineId, primaryRole = CaptionTextRole.SOURCE)
-            state.copy(history = if (old == null) (state.history + line).takeLast(MAX_HISTORY)
+            state.copy(dictationLanguage = if (update.translated) state.dictationLanguage
+                else state.dictationLanguage?.observe(update.language),
+                history = if (old == null) (state.history + line).takeLast(MAX_HISTORY)
                 else state.history.map { if (it.id == lineId) line else it })
         }
         historyRecorder?.observe(com.sal7one.transiber.caption.history.SavedCaption(
@@ -1223,6 +1254,7 @@ class CaptionEngineController(
         val promotedAtMs = System.currentTimeMillis()
         _state.update { current ->
             current.copy(
+                dictationLanguage = current.dictationLanguage?.observe(sourceLanguage),
                 history = buildList(minOf(current.history.size + 1, MAX_HISTORY)) {
                     val start = (current.history.size + 1 - MAX_HISTORY).coerceAtLeast(0)
                     for (i in start until current.history.size) add(current.history[i])
@@ -1538,7 +1570,11 @@ class CaptionEngineController(
         val oldPoll = pollJob.also { it?.cancel() }
         val oldAudio = audioJob.also { it?.cancel() }
         audioQueue.cancel()
-        _state.update { it.copy(status = Status.LOADING_MODEL) }
+        _state.update { state ->
+            val language = state.dictationLanguage
+            state.copy(status = Status.LOADING_MODEL,
+                dictationLanguage = if (language?.selected == "auto") language.copy(detected = null) else language)
+        }
         clearJob = scope.launch {
             try {
                 oldPoll?.join(); oldAudio?.join()
@@ -1605,7 +1641,7 @@ class CaptionEngineController(
             if (gen != sessionGeneration) return@launch  // a new session took over
             if (cloudAtStop?.awaitingEndOfAudio == true) reportError("Cloud speech timed out while finishing the last caption")
             stopInternal(promotePending = true)
-            _state.update { if (it.status == Status.ERROR) it else it.copy(status = Status.STOPPED) }
+            _state.update { if (it.status == Status.ERROR) it else it.copy(status = Status.STOPPED, dictationLanguage = null) }
             onDrained?.invoke()
         }
     }

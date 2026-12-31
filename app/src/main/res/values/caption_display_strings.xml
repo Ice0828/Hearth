@@ -1,5 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="caption_dictating">Dictating in %1$s</string>
+    <string name="caption_detecting_language">Detecting language…</string>
+    <string name="caption_dictating_auto">Dictating in %1$s · Auto</string>
+    <string name="caption_sounds_like">Sounds like %1$s</string>
+    <string name="caption_switch_suggestion">Switch to %1$s</string>
+    <string name="caption_change_language">Change</string>
     <string name="caption_waiting_translation">Waiting for translation…</string>
     <string name="caption_original_unavailable">This translation route does not provide original captions.</string>
     <string name="caption_show_original_while_translating">Show original while translating</string>

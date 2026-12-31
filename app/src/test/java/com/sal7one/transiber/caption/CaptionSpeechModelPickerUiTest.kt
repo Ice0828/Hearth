@@ -3,12 +3,14 @@ package com.sal7one.transiber.caption
 import android.app.Application
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.Looper
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
 import androidx.lifecycle.Lifecycle
@@ -20,6 +22,7 @@ import com.sal7one.common_jni.speech.SpeechProfile
 import com.sal7one.transiber.R
 import com.sal7one.transiber.byok.CloudConfigStore
 import com.sal7one.transiber.i18n.UiLocaleProvider
+import com.sal7one.transiber.models.ModelRegistry
 import com.sal7one.transiber.preferences.SetupMode
 import com.sal7one.transiber.preferences.SetupModeStore
 import com.sal7one.transiber.preferences.UserPreferences
@@ -30,6 +33,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*
@@ -41,6 +45,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
+import org.robolectric.util.ReflectionHelpers
 
 /** Exact manifest identities only: a native model open would reject these deliberately weightless fixtures. */
 @RunWith(RobolectricTestRunner::class)
@@ -152,6 +157,131 @@ class CaptionSpeechModelPickerUiTest {
         compose.onNodeWithTag("caption-speech-model-menu").assertDoesNotExist()
         compose.onNodeWithTag("caption-speech-model-manage").assertDoesNotExist()
         compose.runOnIdle { assertEquals(0, changes.get()) }
+    }
+
+    @Config(qualifiers = "en-rUS-w400dp-h380dp")
+    @Test fun homeLanguageShortcutPersistsTheSameSpokenSettingAndFollowsSessionEnd() {
+        val session = CaptionCaptureService.session as MutableStateFlow<CaptionSessionState>
+        val running = CaptionCaptureService.running as MutableStateFlow<Boolean>
+        val wasRunning = running.value
+        val previous = session.value
+        previousSetupMode = SetupModeStore.current(context)
+        SetupModeStore.setMode(context, SetupMode.ADVANCED)
+        previousConfig = runBlocking { CaptionConfigStore.config(context).first() }
+        runBlocking {
+            CaptionConfigStore.update(context) { CaptionOverlayConfig(engine = CaptionEngineChoice.AUDAR) }
+        }
+        try {
+            running.value = true
+            session.value = CaptionSessionState(running = true, dictationLanguage = DictationLanguage("auto", true, false))
+            composed = true
+            compose.setContent { MaterialTheme { UiLocaleProvider { if (visible.value) CaptionHome({}, {}, {}) } } }
+            val settings = context.getString(R.string.ui_speech_translation_8002b)
+            compose.waitUntil(5_000) { nodesContaining(settings).isNotEmpty() }
+            compose.onNodeWithText(settings).performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("Change").assertIsDisplayed().performClick()
+            compose.waitUntil(5_000) { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(hasText("English") and hasClickAction()).performClick()
+            compose.waitUntil(5_000) {
+                runBlocking { CaptionConfigStore.config(context).first().streamLanguage == "en" }
+            }
+            compose.runOnIdle {
+                session.value = session.value.copy(dictationLanguage = DictationLanguage("en", true, true, "ja"))
+            }
+            compose.onNodeWithText("Dictating in English").assertExists()
+            compose.onNodeWithText("Sounds like Japanese").assertHasClickAction()
+            compose.onNodeWithText("Change").assertHasClickAction().performClick()
+            compose.waitUntil(5_000) { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
+            compose.runOnIdle { running.value = false; session.value = CaptionSessionState() }
+            compose.onNode(hasSetTextAction()).assertDoesNotExist()
+            compose.onNodeWithText("Change").assertDoesNotExist()
+        } finally { running.value = wasRunning; session.value = previous }
+    }
+
+    @Test fun homeReminderSwitchesAndRestartsWithoutOpeningThePicker() = acceptReminder(fromHome = true)
+
+    @Test fun overlayReminderSwitchesAndRestartsWithoutOpeningThePicker() = acceptReminder(fromHome = false)
+
+    @Test fun unavailableReminderOpensThePickerWithoutChangingTheSavedLanguage() =
+        acceptReminder(fromHome = true, unavailable = true)
+
+    private fun acceptReminder(fromHome: Boolean, unavailable: Boolean = false) {
+        val registry = ModelRegistry.getInstance(context)
+        val source = File.createTempFile("whisper-suggestion", ".bin", context.cacheDir)
+        val file = try {
+            // Real registry and vocabulary lookup, no native weights.
+            val bytes = java.nio.ByteBuffer.allocate(1024 * 1024 + 64).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            source.writeBytes(bytes.putInt(0x67676d6c).putInt(51865).array())
+            runBlocking { checkNotNull(registry.registerModel(source.absolutePath)) }
+        } finally { source.delete() }
+        val session = CaptionCaptureService.session as MutableStateFlow<CaptionSessionState>
+        val previous = session.value
+        val engine = CaptionEngineController(context)
+        val overlay = CaptionOverlayController(context, engine)
+        // Stop at the real restart boundary so the fixture is never handed to native inference.
+        val load = ReflectionHelpers.getField<Mutex>(engine, "loadMutex")
+        assertTrue(load.tryLock())
+        try {
+            previousConfig = runBlocking { CaptionConfigStore.config(context).first() }
+            val current = runBlocking {
+                CaptionConfigStore.update(context) {
+                    CaptionOverlayConfig(modelId = file.id, minimalHeader = false).selectSpokenLanguage("fr")
+                }
+                CaptionConfigStore.config(context).first()
+            }
+            val language = CaptionLanguages.dictation(current, CloudConfigStore.SttMode.BATCH,
+                captionLanguageModel(context, current)).observe("EN_us")
+            ReflectionHelpers.setField(engine, "currentConfig", current)
+            val state = ReflectionHelpers.getField<MutableStateFlow<CaptionEngineController.State>>(engine, "_state")
+            state.value = CaptionEngineController.State(status = CaptionEngineController.Status.RUNNING,
+                dictationLanguage = language)
+            session.value = CaptionSessionState(running = true, dictationLanguage = language)
+            if (fromHome) {
+                composed = true
+                compose.setContent { MaterialTheme { UiLocaleProvider {
+                    if (visible.value) HomeDictationLanguage(Modifier.testTag("home"))
+                } } }
+            }
+            compose.runOnUiThread { overlay.show() }
+            compose.waitUntil(5_000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                overlay.config.value.modelId == file.id
+            }
+            assertNull(engine.state.value.error)
+            val suggestion = hasText("Sounds like English") and hasText("Switch to English")
+            val button = if (fromHome) suggestion and hasAnyAncestor(hasTestTag("home")) else suggestion
+            compose.onNode(button).assertIsDisplayed().assertHasClickAction()
+            assertEquals("fr", engine.currentConfig.streamLanguage)
+            if (unavailable) assertTrue(File(file.path).delete())
+            compose.onNode(button).performClick()
+            if (unavailable) {
+                compose.waitUntil(5_000) {
+                    shadowOf(Looper.getMainLooper()).idle()
+                    compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty()
+                }
+                assertEquals(current, runBlocking { CaptionConfigStore.config(context).first() })
+                assertEquals(0L, ReflectionHelpers.getField<Long>(engine, "sessionGeneration"))
+                return
+            }
+            compose.waitUntil(5_000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                engine.state.value.status == CaptionEngineController.Status.LOADING_MODEL
+            }
+            val saved = runBlocking { CaptionConfigStore.config(context).first() }
+            assertEquals(current.selectSpokenLanguage("en"), saved)
+            assertEquals("en", engine.currentConfig.streamLanguage)
+            assertNull(engine.state.value.dictationLanguage)
+            assertEquals(1L, ReflectionHelpers.getField<Long>(engine, "sessionGeneration"))
+            assertFalse(overlay.config.value.showSettings)
+            assertNull(overlay.config.value.languagePicker)
+            compose.onNode(hasSetTextAction()).assertDoesNotExist()
+            compose.runOnIdle { session.value = session.value.copy(dictationLanguage = null) }
+            compose.onNodeWithText("Sounds like English").assertDoesNotExist()
+        } finally {
+            compose.runOnUiThread { overlay.destroy(); engine.shutdown(); session.value = previous }
+            load.unlock()
+            runBlocking { engine.awaitReleased(); registry.unregisterModel(file.id, deleteFiles = true) }
+        }
     }
 
     @Test fun cohereOverlayRepairsSavedAutoAndOnlyOffersExplicitLanguages() {

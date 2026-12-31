@@ -16,6 +16,8 @@ class WhisperAccelerationTest {
 
     @Test fun streamingDefaultsCarryWhisperPauseCommitBoundsAndPauseKey() {
         val streaming = SttConfig.forStreaming()
+        assertTrue(streaming.toJson().contains("\"checkWhisperLanguage\":false"))
+        assertTrue(streaming.copy(checkWhisperLanguage = true).toJson().contains("\"checkWhisperLanguage\":true"))
         assertEquals(8000, streaming.maxSegmentLengthMs)
         assertEquals(-45.0f, streaming.silenceThresholdDb, 0.0f)
         assertEquals(400, streaming.vadPauseMs)

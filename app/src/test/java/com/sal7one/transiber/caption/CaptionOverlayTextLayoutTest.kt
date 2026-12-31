@@ -58,6 +58,26 @@ class CaptionOverlayTextLayoutTest {
         }
     }
 
+    @Test fun liveLanguageOpensSourceChoicesAndReturnsToCaptions() {
+        config.value = config.value.copy(engine = CaptionEngineChoice.AUDAR, minimalHeader = false, tapThrough = false)
+        val automatic = DictationLanguage("auto", true, false)
+        state.value = state.value.copy(dictationLanguage = automatic)
+        show()
+        compose.onNodeWithText("Detecting language…").assertIsDisplayed()
+        compose.runOnIdle { state.value = state.value.copy(dictationLanguage = automatic.observe("ar")) }
+        compose.onNodeWithText("Dictating in Arabic · Auto", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("Change").performClick()
+        compose.onNode(hasText("English") and hasClickAction()).performClick()
+        compose.runOnIdle {
+            assertEquals("en", config.value.streamLanguage)
+            assertEquals("en", config.value.rememberedSpokenLanguage)
+            assertNull(config.value.languagePicker)
+            assertFalse(config.value.showSettings)
+            config.value = config.value.copy(minimalHeader = true)
+        }
+        compose.onNodeWithText("Change").assertDoesNotExist()
+    }
+
     @Test fun shortUtterancesContinueOnOneFullWidthLiveLineInsteadOfCreatingVerticalRows() {
         state.value=state.value.copy(history=listOf(CaptionLine("One."),CaptionLine("Two.")),partial="Three.")
         show()

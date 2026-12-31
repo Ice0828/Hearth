@@ -5,6 +5,7 @@
 #include "../../whisper/whisper_runtime_api.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cassert>
 #include <chrono>
 #include <condition_variable>
@@ -53,6 +54,8 @@ struct CallRecord {
 };
 
 std::mutex stubMutex;
+std::atomic<int> languageChecks{0};
+float japaneseProbability = 0.95f;
 std::condition_variable stubCv;
 std::deque<std::vector<StubSeg>> promoteQueue;
 std::deque<std::vector<StubSeg>> utteranceQueue;
@@ -277,13 +280,15 @@ whisper_token_data whisper_full_get_token_data(whisper_context*, int, int) {
     return token;
 }
 int whisper_lang_id(const char* language) { return std::string(language) == "en" ? 0 : -1; }
-int whisper_lang_max_id() { return 0; }
-const char* whisper_lang_str(int) { return "en"; }
+int whisper_lang_max_id() { return 1; }
+const char* whisper_lang_str(int id) { return id == 1 ? "ja" : "en"; }
 int whisper_model_type(whisper_context*) { return 0; }
 int whisper_pcm_to_mel(whisper_context*, const float*, int, int) { return 0; }
 int whisper_lang_auto_detect(whisper_context*, int, int, float* probabilities) {
-    probabilities[0] = 1;
-    return 0;
+    ++languageChecks;
+    if (japaneseProbability < 0) return -6;
+    probabilities[1] = japaneseProbability;
+    return 1;
 }
 whisper_token whisper_token_lang(whisper_context*, int) { return 0; }
 }
@@ -291,6 +296,67 @@ whisper_token whisper_token_lang(whisper_context*, int) { return 0; }
 int main() {
     const ModelFile model;
     const std::vector<float> silence22s(16000 * 22, 0.1f);
+
+    // Only the first explicit utterance may use the optional LID pass.
+    // Check the real worker and queue, including restart after a bad hint.
+    {
+        resetStub();
+        stt::WhisperEngine engine;
+        auto config = model.pauseConfig();
+        const auto speak = [&] {
+            std::vector<float> audio = tone(1000);
+            append(audio, tone(600, 0.0f));
+            queueUtterance({{0, 80, "hello"}});
+            check(engine.pushAudioFloat(audio.data(), audio.size(), 16000) == 0);
+            check(collectCommitted(engine, 1) == std::vector<std::string>{"hello"});
+            check(engine.takeCommittedFinal().empty());
+        };
+        check(engine.initialize(config));
+        speak();
+        check(engine.getStreamingLanguage().empty() && languageChecks == 0);
+        config.checkWhisperLanguage = true;
+        check(engine.initialize(config));
+        check(engine.getStreamingLanguage().empty());
+        speak();
+        check(engine.getStreamingLanguage() == "ja" && languageChecks == 1);
+        check(engine.getDetectedLanguage() == "en");
+        speak();
+        check(engine.resetChecked());
+        speak();
+        check(languageChecks == 1);
+        japaneseProbability = 0.89f;
+        check(engine.initialize(config));
+        check(engine.getStreamingLanguage().empty());
+        speak();
+        speak();
+        check(engine.getStreamingLanguage().empty() && languageChecks == 2);
+        japaneseProbability = -1;
+        check(engine.initialize(config));
+        speak();
+        speak();
+        try { engine.getStreamingLanguage(); check(false); }
+        catch (const std::runtime_error& e) { check(std::string(e.what()).find("-6") != std::string::npos); }
+        check(languageChecks == 3);
+        config.language = "auto";
+        check(engine.initialize(config));
+        check(engine.getStreamingLanguage().empty());
+        speak();
+        check(engine.getStreamingLanguage() == "en" && languageChecks == 3);
+        check(engine.resetChecked());
+        check(engine.getStreamingLanguage().empty());
+        // A bad hint can suppress the entire transcript. The observation
+        // must still be readable independently of the committed-text queue.
+        japaneseProbability = 0.90f;
+        config.language = "en";
+        check(engine.initialize(config));
+        std::vector<float> audio = tone(1000);
+        append(audio, tone(600, 0.0f));
+        queueUtterance({});
+        check(engine.pushAudioFloat(audio.data(), audio.size(), 16000) == 0);
+        check(parseTranscript(engine.finalize()).text.empty());
+        check(engine.takeCommittedFinal().empty());
+        check(engine.getStreamingLanguage() == "ja" && languageChecks == 4);
+    }
 
     // 1. Promote/finalize assembly: window clamp, session offset, unified
     //    >50% overlap dedup, and keeping cross-boundary content that only
