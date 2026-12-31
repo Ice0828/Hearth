@@ -471,7 +471,7 @@
     <string name="ui_expand_easy_setup_f2672" formatted="false">"展开快速设置"</string>
     <string name="ui_collapse_easy_setup_6b1ce" formatted="false">"收起快速设置"</string>
     <string name="ui_vosk_imports_do_not_provide_source_language_metadata_to_the_trans_168ba" formatted="false">"导入的 Vosk 模型暂不向翻译引擎提供源语言元数据。此文本翻译阶段请使用其他语音引擎。"</string>
-    <string name="ui_used_by_live_audio_captions_original_speech_text_is_translated_af_7413f" formatted="false">"用于实时语音字幕，在识别后翻译原文。旧版 Whisper/批处理需指定口语语言。更改此项不影响相机或对话的服务商。"</string>
+    <string name="ui_used_by_live_audio_captions_original_speech_text_is_translated_af_7413f" formatted="false">"用于实时语音字幕，在识别后翻译原文。支持自动检测的云端翻译器可以根据原文识别口语语言。更改此项不影响相机或对话的服务商。"</string>
     <string name="ui_1_s_existing_route_97965">"%1$s · 现有路径"</string>
     <string name="ui_speech_provider_existing_route_39ee3" formatted="false">"语音服务商或现有路径"</string>
     <string name="ui_google_translate_on_device_download_the_spoken_and_target_languag_235e1" formatted="false">"设备端 Google 翻译。请通过 Wi-Fi 下载源语言和目标语言包。已包含英语。ML Kit 在应用存储中管理语言包；下载文件夹设置仅用于模型文件。"</string>

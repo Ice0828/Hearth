@@ -471,7 +471,7 @@
     <string name="ui_expand_easy_setup_f2672" formatted="false">"Expand Easy setup"</string>
     <string name="ui_collapse_easy_setup_6b1ce" formatted="false">"Collapse Easy setup"</string>
     <string name="ui_vosk_imports_do_not_provide_source_language_metadata_to_the_trans_168ba" formatted="false">"Vosk imports do not provide source-language metadata to the translator yet. Use another speech engine for this text-translation stage."</string>
-    <string name="ui_used_by_live_audio_captions_original_speech_text_is_translated_af_7413f" formatted="false">"Used by live audio captions. Original speech text is translated after recognition. Legacy Whisper/batch needs an explicit spoken language for this text stage. Changing this does not change the camera or conversation provider."</string>
+    <string name="ui_used_by_live_audio_captions_original_speech_text_is_translated_af_7413f" formatted="false">"Used by live audio captions. Original speech text is translated after recognition. Supported cloud translators can detect the spoken language from the transcript. Changing this does not change the camera or conversation provider."</string>
     <string name="ui_1_s_existing_route_97965">"%1$s · existing route"</string>
     <string name="ui_speech_provider_existing_route_39ee3" formatted="false">"Speech provider / existing route"</string>
     <string name="ui_google_translate_on_device_download_the_spoken_and_target_languag_235e1" formatted="false">"Google Translate · on-device. Download the spoken and target language packs on Wi-Fi. English is included. ML Kit manages its own packs in app storage; the download-folder setting applies to model files."</string>
