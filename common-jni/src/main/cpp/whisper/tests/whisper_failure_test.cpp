@@ -205,6 +205,9 @@ int main() {
         stt::EngineConfig parsed;
         std::string error;
         check(stt::parseConfig("{}", parsed, &error) && parsed.whisperAcceleration == "cpu");
+        check(!parsed.checkWhisperLanguage);
+        check(stt::parseConfig(R"({"checkWhisperLanguage":true})", parsed, &error) && parsed.checkWhisperLanguage);
+        check(!stt::parseConfig(R"({"checkWhisperLanguage":"true"})", parsed, &error));
         check(stt::parseConfig(R"({"whisperAcceleration":"vulkan"})", parsed, &error));
         check(parsed.whisperAcceleration == "vulkan");
         check(stt::parseConfig(R"({"whisperAcceleration":"auto"})", parsed, &error));

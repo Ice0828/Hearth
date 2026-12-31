@@ -154,6 +154,35 @@ class CaptionSpeechModelPickerUiTest {
         compose.runOnIdle { assertEquals(0, changes.get()) }
     }
 
+    @Test fun homeLanguageShortcutPersistsTheSameSpokenSettingAndFollowsSessionEnd() {
+        val session = CaptionCaptureService.session as MutableStateFlow<CaptionSessionState>
+        val previous = session.value
+        previousConfig = runBlocking { CaptionConfigStore.config(context).first() }
+        runBlocking {
+            CaptionConfigStore.update(context) { CaptionOverlayConfig(engine = CaptionEngineChoice.AUDAR) }
+        }
+        try {
+            session.value = CaptionSessionState(running = true, dictationLanguage = DictationLanguage("auto", true, false))
+            composed = true
+            compose.setContent { MaterialTheme { UiLocaleProvider { if (visible.value) HomeDictationLanguage() } } }
+            compose.onNodeWithText("Change").performClick()
+            compose.waitUntil(5_000) { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(hasText("English") and hasClickAction()).performClick()
+            compose.waitUntil(5_000) {
+                runBlocking { CaptionConfigStore.config(context).first().streamLanguage == "en" }
+            }
+            compose.runOnIdle {
+                session.value = session.value.copy(dictationLanguage = DictationLanguage("en", true, true, "ja"))
+            }
+            compose.onNodeWithText("Dictating in English").assertExists()
+            compose.onNodeWithText("Sounds like Japanese").assertHasClickAction().performClick()
+            compose.waitUntil(5_000) { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
+            compose.runOnIdle { session.value = CaptionSessionState() }
+            compose.onNode(hasSetTextAction()).assertDoesNotExist()
+            compose.onNodeWithText("Change").assertDoesNotExist()
+        } finally { session.value = previous }
+    }
+
     @Test fun cohereOverlayRepairsSavedAutoAndOnlyOffersExplicitLanguages() {
         val saved = MutableStateFlow(CaptionOverlayConfig(engine = CaptionEngineChoice.COHERE_V2,
             streamLanguage = "auto", mode = CaptionMode.TRANSLATE, target = TranslationTarget.ENGLISH,

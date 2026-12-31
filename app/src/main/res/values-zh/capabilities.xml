@@ -5,7 +5,7 @@
     <string name="capability_note_492861ff93">"%1$s · 指定语言可跳过自动检测，也可选择自动。仅列出此模型和运行时支持的语言。"</string>
     <string name="capability_note_8b97049ba5">"%1$s · 已安装模型决定口语语言。更换模型才能更换语言；不支持自动检测或覆盖语言。"</string>
     <string name="capability_note_302c201b8d">"%1$s · 仅英语模型。口语语言固定为英语，无需检测。"</string>
-    <string name="capability_note_6b9bbaddde" formatted="false">"指定语言可跳过检测，或选择自动。覆盖范围来自模型词表。"</string>
+    <string name="capability_note_6b9bbaddde" formatted="false">"选择自动识别或指定语言。Whisper 会用第一段语音核对所选语言，不会自动改选。"</string>
     <string name="capability_note_825ace0f79" formatted="false">"导入支持的模型前无法确定语言能力，不会发送语言覆盖设置。"</string>
     <string name="capability_note_f03453f699" formatted="false">"选择语言提示或自动。提示引导识别，但不排除其他语言。"</string>
     <string name="capability_note_a9bb5b597d" formatted="false">"选择口语语言提示或自动。使用本地翻译桥接时请明确指定源语言。"</string>

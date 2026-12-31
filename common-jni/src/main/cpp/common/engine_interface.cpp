@@ -120,7 +120,7 @@ bool parseConfig(const std::string& json, EngineConfig& config, std::string* err
     static const std::vector<std::string> allowedKeys = {
         "modelPath", "modelSha256", "whisperAcceleration", "sampleRate", "language", "enableTimestamps", "numThreads",
         "translate", "noSpeechThreshold", "suppressBlank", "suppressNonSpeechTokens",
-        "debugForceEnglish", "debugLogging", "audioProcessingMode",
+        "debugForceEnglish", "debugLogging", "audioProcessingMode", "checkWhisperLanguage",
         "streamingChunkDurationMs", "streamingContextDurationMs",
         "chunkDurationMs", "contextDurationMs",
         "enableVad", "maxSegmentLengthMs", "vadPauseMs", "silenceThresholdDb", "verbose"
@@ -132,6 +132,7 @@ bool parseConfig(const std::string& json, EngineConfig& config, std::string* err
         !readInt(root, "sampleRate", candidate.sampleRate, 8000, 192000, error) ||
         !readString(root, "language", candidate.language, 64, error) ||
         !readString(root, "whisperAcceleration", candidate.whisperAcceleration, 16, error) ||
+        !readBool(root, "checkWhisperLanguage", candidate.checkWhisperLanguage, error) ||
         !readBool(root, "enableTimestamps", candidate.enableTimestamps, error) ||
         !readInt(root, "numThreads", candidate.numThreads, 1, 8, error) ||
         !readBool(root, "translate", candidate.translateToEnglish, error) ||

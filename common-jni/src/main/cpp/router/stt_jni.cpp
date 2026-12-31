@@ -275,6 +275,27 @@ Java_com_sal7one_common_1jni_engine_whisper_WhisperEngine_nativeGetPartialWhispe
 }
 
 JNIEXPORT jstring JNICALL
+Java_com_sal7one_common_1jni_engine_whisper_WhisperEngine_nativeGetStreamingLanguage(
+    JNIEnv* env, jobject, jlong handle
+) {
+#if WITH_WHISPER
+    JNI_TRY_CATCH_BEGIN
+    auto lease = EngineRouter::getInstance().getEngine(handle, EngineType::WHISPER);
+    auto* engine = lease ? dynamic_cast<stt::WhisperEngine*>(lease.operator->()) : nullptr;
+    if (!engine) {
+        jni::throwIllegalStateException(env, "Invalid Whisper handle");
+        return nullptr;
+    }
+    const auto code = engine->getStreamingLanguage();
+    return code.empty() ? nullptr : jni::utf8ToJString(env, code);
+    JNI_TRY_CATCH_END(env, nullptr)
+#else
+    (void)handle;
+    return nullptr;
+#endif
+}
+
+JNIEXPORT jstring JNICALL
 Java_com_sal7one_common_1jni_engine_whisper_WhisperEngine_nativeTakeCommittedWhisper(
     JNIEnv* env, jobject, jlong handle
 ) {

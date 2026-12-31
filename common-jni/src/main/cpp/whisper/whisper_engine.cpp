@@ -463,6 +463,10 @@ namespace stt {
         std::mutex partialMutex;             // publishedPartial + language cache + final notices
         std::string publishedPartial;
         std::string languageCache;
+        // A transcript clear resets the auto cache, but is not a new engine start.
+        bool languageCheckAttempted = false;
+        std::string checkedLanguage;
+        std::string languageCheckError;
         std::deque<std::string> finalNotices;
 
         std::chrono::steady_clock::time_point lastVoiceAt{};
@@ -649,6 +653,9 @@ namespace stt {
                 publishedPartial.clear();
                 finalNotices.clear();
                 languageCache.clear();
+                languageCheckAttempted = false;
+                checkedLanguage.clear();
+                languageCheckError.clear();
             }
         }
 
@@ -1942,6 +1949,27 @@ namespace stt {
                 text += seg.text;
             }
 
+            // The worker still owns ctx and whisper_full's mel, and we have
+            // copied every segment. Never run a second decode on the audio
+            // producer or overwrite the language used for transcription.
+            if (utteranceCommit && !isAutoLang && config.checkWhisperLanguage &&
+                !languageCheckAttempted && !checkCancelled(true)) {
+                languageCheckAttempted = true;
+                std::vector<float> probabilities(api->whisper_lang_max_id() + 1);
+                clearCoreError();
+                const int id = api->whisper_lang_auto_detect(ctx, 0, config.numThreads, probabilities.data());
+                const char* code = id >= 0 && static_cast<size_t>(id) < probabilities.size()
+                    ? api->whisper_lang_str(id) : nullptr;
+                std::lock_guard<std::mutex> lock(partialMutex);
+                if (!code) {
+                    languageCheckError = "Whisper language check failed (" + std::to_string(id) + ")";
+                    const auto detail = coreErrorText();
+                    if (!detail.empty()) languageCheckError += ": " + detail;
+                } else if (probabilities[id] >= 0.90f) {
+                    checkedLanguage = code;
+                }
+            }
+
             auto end = std::chrono::steady_clock::now();
             auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count();
             auto us = std::chrono::duration_cast<std::chrono::microseconds>(end - start).count();
@@ -2485,6 +2513,12 @@ std::string WhisperEngine::getDetectedLanguage() const {
     return impl_->detectedLang;
 }
 
+std::string WhisperEngine::getStreamingLanguage() const {
+    std::lock_guard<std::mutex> lock(impl_->partialMutex);
+    if (!impl_->languageCheckError.empty()) throw std::runtime_error(impl_->languageCheckError);
+    return impl_->languageCache.empty() ? impl_->checkedLanguage : impl_->languageCache;
+}
+
 std::string WhisperEngine::detectLanguageOnly(const int16_t* samples, int count, int sampleRate) {
     // Validate inputs BEFORE acquiring lock
     if (!samples || count <= 0) {
@@ -2631,6 +2665,7 @@ int WhisperEngine::getModelType() const { return -1; }
 std::string WhisperEngine::getVersion() { return "not available"; }
 bool WhisperEngine::isAvailable() { return false; }
 std::string WhisperEngine::detectLanguageOnly(const int16_t*, int, int) { return ""; }
+std::string WhisperEngine::getStreamingLanguage() const { return ""; }
 
 #endif
 

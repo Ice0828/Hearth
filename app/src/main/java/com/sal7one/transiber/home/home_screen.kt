@@ -2,6 +2,7 @@ package com.sal7one.transiber.home
 
 import com.sal7one.transiber.R as UiR
 import com.sal7one.transiber.i18n.rememberUiText
+import com.sal7one.transiber.caption.HomeDictationLanguage
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
@@ -51,6 +52,7 @@ internal fun HomeScreen(onCaptions: () -> Unit, onTalk: (Boolean) -> Unit,
     }
     Column(Modifier.fillMaxSize()) {
         HomeEasySetupEntry(onSetup = onSetup)
+        HomeDictationLanguage(Modifier.padding(horizontal = 14.dp))
         HorizontalPager(state = pager, contentPadding = PaddingValues(horizontal = 30.dp), pageSpacing = 14.dp,
             key = { HomeService.entries[it].id }, verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.weight(1f).fillMaxWidth(), beyondViewportPageCount = 1) { index ->

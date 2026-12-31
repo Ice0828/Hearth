@@ -3,6 +3,7 @@ package com.sal7one.transiber.caption
 import com.sal7one.transiber.R as UiR
 import com.sal7one.transiber.i18n.*
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -23,8 +24,82 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sal7one.common_jni.language.LanguageCatalog
 import com.sal7one.transiber.byok.CloudConfigStore
+import com.sal7one.transiber.shortcuts.OverlaySetupVisibility
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+
+internal fun UiText.dictationLabel(language: DictationLanguage): String {
+    val detected = language.detected
+    return when {
+        language.selected != "auto" -> this(UiR.string.caption_dictating, languageName(language.selected))
+        detected == null -> this(UiR.string.caption_detecting_language)
+        else -> this(UiR.string.caption_dictating_auto, languageName(detected))
+    }
+}
+
+@Composable
+internal fun DictationLanguageRow(
+    language: DictationLanguage,
+    palette: OverlayPalette? = null,
+    onChange: (() -> Unit)? = null,
+) {
+    val uiText = rememberUiText()
+    val change = uiText(UiR.string.caption_change_language)
+    val action = onChange?.takeIf { language.canChange }
+    val clickable = if (action != null) Modifier.clickable(onClickLabel = change, role = Role.Button, onClick = action)
+        .heightIn(min = 48.dp) else Modifier
+    val accent = palette?.accent ?: MaterialTheme.colorScheme.primary
+    Row(clickable.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        // The overlay's history toolbar scrolls horizontally and has unbounded width.
+        Column(if (palette == null) Modifier.weight(1f, fill = false) else Modifier) {
+            Text(uiText.dictationLabel(language), style = MaterialTheme.typography.labelMedium,
+                color = palette?.onSurface ?: MaterialTheme.colorScheme.onSurface)
+            language.mismatch?.let {
+                Text(uiText(UiR.string.caption_sounds_like, uiText.languageName(it)),
+                    style = MaterialTheme.typography.labelMedium, color = accent)
+            }
+        }
+        if (action != null) Text(change, style = MaterialTheme.typography.labelLarge, color = accent)
+    }
+}
+
+/** The app landing page and caption controls both follow the running service. */
+@Composable
+internal fun HomeDictationLanguage(modifier: Modifier = Modifier) {
+    val session by CaptionCaptureService.session.collectAsStateWithLifecycle()
+    val language = session.dictationLanguage ?: return
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var picker by rememberSaveable { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    Column(modifier) {
+        DictationLanguageRow(language) { picker = true }
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    }
+    if (picker) {
+        LifecycleResumeEffect(Unit) {
+            val visibility = OverlaySetupVisibility.acquire()
+            onPauseOrDispose { visibility.close() }
+        }
+        val config by remember(context) { CaptionConfigStore.config(context) }.collectAsStateWithLifecycle(null)
+        config?.let { current ->
+            CaptionSourceLanguagePickerDialog(current, onChange = { transform ->
+                scope.launch {
+                    try {
+                        CaptionConfigStore.update(context, transform)
+                        error = null
+                    } catch (e: CancellationException) { throw e }
+                    catch (e: Exception) { error = e.message ?: e.toString() }
+                }
+            }, onDismiss = { picker = false })
+        }
+    }
+}
 
 /** Shared app entry points; overlay supplies its own in-window presentation callback. */
 @Composable

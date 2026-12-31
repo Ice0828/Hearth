@@ -10,6 +10,66 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CaptionLanguagesTest {
+    @Test fun whisperLanguageIsSessionOnlyAndNeverOverridesAnExplicitSelection() {
+        val model = CaptionLanguageModel("whisper", whisperVocabulary = 51866)
+        val config = CaptionOverlayConfig(engine = CaptionEngineChoice.WHISPER, streamLanguage = "auto")
+        fun start(cfg: CaptionOverlayConfig) = CaptionLanguages.dictation(cfg, SttMode.BATCH, model)
+        val pending = start(config)
+        assertEquals("auto", pending.selected)
+        assertTrue(pending.canChange)
+        assertFalse(pending.checkWhisperLanguage)
+        assertNull(pending.detected)
+        listOf(null, "", "auto", "und", "mul", "multi", "model", "??").forEach {
+            assertSame(pending, pending.observe(it))
+        }
+        val automatic = pending.observe("ja")
+        assertEquals("ja", automatic.detected)
+        assertNull(automatic.mismatch)
+        assertNull(start(config).detected)
+
+        val explicit = config.selectSpokenLanguage("en")
+        val selected = start(explicit)
+        assertTrue(selected.checkWhisperLanguage)
+        assertNull(selected.observe("en-US").mismatch)
+        val warning = selected.observe("Japanese")
+        assertEquals("ja", warning.mismatch)
+        assertEquals("en", warning.selected)
+        assertSame(warning, warning.observe("ar"))
+        assertNull(selected.observe("en").observe("ja").mismatch)
+        val picker = explicit.copy(showSettings = true, languagePicker = CaptionLanguagePicker.LIVE_SOURCE)
+        val changed = picker.selectSpokenLanguage("ja").closeLanguagePicker()
+        assertFalse(changed.showSettings)
+        assertNull(changed.languagePicker)
+        assertEquals("ja", changed.rememberedSpokenLanguage)
+        assertEquals("ja", start(changed).selected)
+        assertNull(start(changed).mismatch)
+        assertTrue(picker.copy(languagePicker = CaptionLanguagePicker.SOURCE).closeLanguagePicker().showSettings)
+        val englishOnly = CaptionLanguages.dictation(changed, SttMode.BATCH, model.copy(whisperVocabulary = 51864))
+        assertEquals(DictationLanguage("en", false, false), englishOnly.observe("ja"))
+    }
+
+    @Test fun liveLanguageUsesOnlyTheEnginesActualSourceCapabilities() {
+        fun start(engine: CaptionEngineChoice, model: String = "", source: String = "auto") =
+            CaptionLanguages.dictation(CaptionOverlayConfig(engine = engine, streamLanguage = source),
+                SttMode.BATCH, CaptionLanguageModel(model))
+        val cohere = start(CaptionEngineChoice.COHERE_V2, source = "en")
+        assertEquals(DictationLanguage("en", true, false), cohere.observe("ja"))
+        assertNotEquals("auto", start(CaptionEngineChoice.COHERE_V2).selected)
+        assertEquals(DictationLanguage("ja", false, false),
+            start(CaptionEngineChoice.MOONSHINE, SpeechProfile.MOONSHINE_TINY_JA.id, "en"))
+        assertEquals(DictationLanguage("en", false, false),
+            start(CaptionEngineChoice.PHONON, SpeechProfile.PHONON_2.id, "ja"))
+        for (engine in listOf(CaptionEngineChoice.NEMOTRON, CaptionEngineChoice.AUDAR,
+            CaptionEngineChoice.OWSM, CaptionEngineChoice.FUNASR_MLT, CaptionEngineChoice.VOXTRAL,
+            CaptionEngineChoice.CLOUD)) {
+            val language = start(engine).observe("en-US")
+            assertEquals("en", language.detected)
+            assertEquals("ar", language.observe("ar").detected)
+            assertSame(language, language.observe(null))
+            assertNull(language.mismatch)
+        }
+    }
+
     @Test fun phononLanguageChoicesFollowTheActualCheckpointAndNeverPretendToForceTheDecoder() {
         val config = CaptionOverlayConfig(engine = CaptionEngineChoice.PHONON, streamLanguage = "auto")
         val old = CaptionLanguageModel(SpeechProfile.PHONON_2.id)

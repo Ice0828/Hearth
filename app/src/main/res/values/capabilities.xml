@@ -5,7 +5,7 @@
     <string name="capability_note_492861ff93">"%1$s · Choose a language to bypass automatic language selection, or choose Auto. Only languages supported by this model and runtime are listed."</string>
     <string name="capability_note_8b97049ba5">"%1$s · The installed model fixes the spoken language. Change the model to change language; automatic detection and language overrides are unavailable."</string>
     <string name="capability_note_302c201b8d">"%1$s · English-only model. Spoken language is fixed to English; no detection is needed."</string>
-    <string name="capability_note_6b9bbaddde" formatted="false">"Choose a language to skip detection, or choose Auto. Coverage comes from this model\'s vocabulary."</string>
+    <string name="capability_note_6b9bbaddde" formatted="false">"Choose Auto or a language. Whisper checks the first utterance against your choice without changing it."</string>
     <string name="capability_note_825ace0f79" formatted="false">"Language capabilities are unavailable until a supported model is imported. No language override will be sent."</string>
     <string name="capability_note_f03453f699" formatted="false">"Select a language hint, or Auto. A hint guides recognition; it does not prohibit other languages."</string>
     <string name="capability_note_a9bb5b597d" formatted="false">"Select a spoken-language hint, or Auto. Select a source explicitly when using the local translation bridge."</string>

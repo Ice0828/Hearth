@@ -97,6 +97,7 @@ struct EngineConfig {
     
     // Explicit optional runtime; CPU never probes Vulkan on TVs/older devices.
     std::string whisperAcceleration = "cpu";
+    bool checkWhisperLanguage = false;
 
     // Whisper-specific (ignored by other engines)
     bool enableTimestamps = true;

@@ -94,6 +94,7 @@ class WhisperEngine : DirectPcmSttEngine, CancellableSttEngine {
     ): Int
     private external fun nativeGetPartialWhisper(handle: Long): String?
     private external fun nativeTakeCommittedWhisper(handle: Long): String?
+    private external fun nativeGetStreamingLanguage(handle: Long): String?
     private external fun nativeFinalizeWhisper(handle: Long): String?
     private external fun nativeResetWhisper(handle: Long): Boolean
     private external fun nativeTranscribeBatchWhisper(handle: Long, samples: ShortArray, count: Int, sampleRate: Int): String?
@@ -253,6 +254,10 @@ class WhisperEngine : DirectPcmSttEngine, CancellableSttEngine {
         get() = _currentConfig?.let { config ->
             config.enableVad && config.audioProcessingMode == AudioProcessingMode.STREAMING
         } == true
+
+    /** Published by the decode worker. Reading this does not run inference or dequeue text. */
+    fun streamingLanguage(): String? =
+        if (_isInitialized && nativeHandle != 0L) nativeGetStreamingLanguage(nativeHandle) else null
 
     /** Drain pause-commit utterance texts committed since the last poll, in order. */
     fun takeCommittedFinals(): List<String> {

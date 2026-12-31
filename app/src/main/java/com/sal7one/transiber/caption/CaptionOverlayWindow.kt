@@ -259,6 +259,7 @@ fun CaptionOverlayWindow(
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (cfg.showSettings && cfg.languagePicker != null) {
                 val which = cfg.languagePicker
+                val sourcePicker = which != CaptionLanguagePicker.TARGET
                 val cloudMode = com.sal7one.transiber.byok.CloudConfigStore.sttMode(LocalContext.current)
                 MaterialTheme(colorScheme = if (cfg.theme == CaptionTheme.LIGHT) androidx.compose.material3.lightColorScheme()
                     else androidx.compose.material3.darkColorScheme()) {
@@ -266,16 +267,16 @@ fun CaptionOverlayWindow(
                         val languageModel = rememberCaptionLanguageModel(cfg)
                         val sourceChoices = CaptionLanguages.source(cfg, cloudMode, languageModel)
                         LanguagePickerContent(
-                            title = if (which == CaptionLanguagePicker.SOURCE) uiText(UiR.string.ui_spoken_language_cc_c652a) else uiText(UiR.string.ui_translate_to_a1ba6),
-                            choices = if (which == CaptionLanguagePicker.SOURCE) sourceChoices else com.sal7one.transiber.translation.captionTranslationChoices(cfg, cloudMode),
-                            selected = if (which == CaptionLanguagePicker.SOURCE) {
+                            title = if (sourcePicker) uiText(UiR.string.ui_spoken_language_cc_c652a) else uiText(UiR.string.ui_translate_to_a1ba6),
+                            choices = if (sourcePicker) sourceChoices else com.sal7one.transiber.translation.captionTranslationChoices(cfg, cloudMode),
+                            selected = if (sourcePicker) {
                                 if (sourceChoices.codes == setOf("model")) "model" else CaptionLanguages.effectiveSource(cfg, cloudMode, languageModel)
                             } else cfg.target.languageTag,
                             onSelect = { code -> onConfigChange {
-                                if (which == CaptionLanguagePicker.SOURCE) it.selectSpokenLanguage(code).copy(languagePicker = null)
-                                else it.copy(target = TranslationTarget.of(code), languagePicker = null)
+                                if (sourcePicker) it.selectSpokenLanguage(code).closeLanguagePicker()
+                                else it.copy(target = TranslationTarget.of(code)).closeLanguagePicker()
                             } },
-                            onDismiss = { onConfigChange { it.copy(languagePicker = null) } },
+                            onDismiss = { onConfigChange { it.closeLanguagePicker() } },
                             searchable = false,
                         )
                     }
@@ -297,7 +298,16 @@ fun CaptionOverlayWindow(
                 )
             } else {
                 Column {
+                    if (cfg.tapThrough && !cfg.minimalHeader) state.dictationLanguage?.let {
+                        DictationLanguageRow(it, palette)
+                    }
                     if (controlsVisible) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+                        if (!cfg.minimalHeader) state.dictationLanguage?.let { language ->
+                            DictationLanguageRow(language, palette) {
+                                held = null
+                                onConfigChange { it.copy(showSettings = true, languagePicker = CaptionLanguagePicker.LIVE_SOURCE) }
+                            }
+                        }
                         TextButton(onClick = {
                             held = if (held == null) live else null
                         }) {
