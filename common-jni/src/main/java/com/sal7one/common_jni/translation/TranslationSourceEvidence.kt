@@ -4,9 +4,14 @@ import com.sal7one.common_jni.speech.TranslationDirection
 
 /** Recover a missing ASR language only when the chosen translator and caption script agree. */
 internal object TranslationSourceEvidence {
-    fun resolve(source: String?, text: String, target: String, directions: Set<TranslationDirection>): String? {
+    fun resolve(
+        source: String?, text: String, target: String, directions: Set<TranslationDirection>,
+        allowScriptInference: Boolean = true,
+    ): String? {
         val reported = source?.let(TranslationLanguages::normalize)
         if (reported != null && reported !in setOf("", "auto", "und", "mul")) return reported
+        // A server's limited list of language pairs is not evidence of the caption's language.
+        if (!allowScriptInference) return null
         val scripts = text.codePoints().toArray().asSequence()
             .filter(Character::isLetter)
             .map(Character.UnicodeScript::of).toList()

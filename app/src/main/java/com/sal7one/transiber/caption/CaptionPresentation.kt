@@ -18,6 +18,14 @@ internal enum class CaptionEmptyText { LISTENING, WAITING_TRANSLATION, ORIGINAL_
 
 /** Phone, TV and clipboard share the display choice and optional temporary source captions. */
 internal object CaptionPresentation {
+    /** Keep a failed Whisper Auto text-translation session readable, including in translated-only mode. */
+    fun forOverlay(config: CaptionOverlayConfig, state: CaptionEngineController.State): CaptionOverlayConfig =
+        if (config.mode == CaptionMode.TRANSLATE && config.engine == CaptionEngineChoice.WHISPER &&
+            config.textTranslationProviderId.isNotBlank() && state.dictationLanguage?.selected == "auto" &&
+            (state.translationNotice != null || state.translationStatus != null)) {
+            config.copy(showOriginalWhileTranslating = true)
+        } else config
+
     fun display(config: CaptionOverlayConfig): CaptionDisplay =
         if (config.mode == CaptionMode.CAPTIONS) CaptionDisplay.ORIGINAL else config.display
 

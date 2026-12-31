@@ -21,16 +21,18 @@ import java.util.Locale
  */
 enum class TextTranslationProvider(
     val id: String, val label: String, val defaultEndpoint: String, val sourceUrl: String,
-    val keyless: Boolean = false, val autoSource: Boolean = false,
+    val keyless: Boolean = false,
+    /** Accepts a translation request before the spoken language is known. */
+    val autoSource: Boolean = false,
 ) {
     GOOGLE("google", "Google Cloud Translation", "https://translation.googleapis.com/language/translate/v2",
         "https://docs.cloud.google.com/translate/docs/basic/translating-text", autoSource = true),
     AZURE("azure", "Microsoft Azure Translator", "https://api.cognitive.microsofttranslator.com",
         "https://learn.microsoft.com/en-us/azure/ai-services/translator/text-translation/reference/v3/reference", autoSource = true),
     DEEPL("deepl", "DeepL", "https://api-free.deepl.com/v2",
-        "https://developers.deepl.com/api-reference/translate/request-translation"),
+        "https://developers.deepl.com/api-reference/translate/request-translation", autoSource = true),
     LIBRETRANSLATE("libretranslate", "LibreTranslate", "https://libretranslate.com",
-        "https://docs.libretranslate.com/guides/api_usage/"),
+        "https://docs.libretranslate.com/guides/api_usage/", autoSource = true),
     GOOGLE_FREE("google-free", "Google Translate (free)", "https://translate.googleapis.com",
         "https://translate.googleapis.com/translate_a/single", keyless = true, autoSource = true),
     AZURE_FREE("azure-free", "Microsoft Translator (free)", "https://api-edge.cognitive.microsofttranslator.com",
@@ -119,9 +121,8 @@ object CloudTranslationProtocol {
         translateTextRequest(connection, listOf(text), source, target, languages)
 
     /**
-     * Omit the provider's source field so Google/Microsoft detect it from the text.
-     * Google's free endpoint uses `sl=auto`; Microsoft's edge endpoint rejects
-     * `from=auto` and only detects when `from` is absent.
+     * LibreTranslate requires `source=auto` and Google's free endpoint uses `sl=auto`.
+     * The other providers detect when the source is absent (Edge rejects `from=auto`).
      */
     fun translateAutoRequest(connection: CloudTranslationConnection, text: String, target: String,
                              languages: CloudTranslationLanguages? = null): Request {
@@ -186,11 +187,12 @@ object CloudTranslationProtocol {
             }
             TextTranslationProvider.DEEPL -> {
                 request.url(child(url, "translate"))
-                body = JSONObject().put("text", JSONArray(texts)).put("source_lang", from).put("target_lang", to).toString()
+                body = JSONObject().put("text", JSONArray(texts)).put("target_lang", to)
+                    .apply { if (from != null) put("source_lang", from) }.toString()
             }
             TextTranslationProvider.LIBRETRANSLATE -> {
                 request.url(child(url, "translate"))
-                body = JSONObject().put("q", texts.single()).put("source", from).put("target", to).put("format", "text")
+                body = JSONObject().put("q", texts.single()).put("source", from ?: "auto").put("target", to).put("format", "text")
                     .apply { if (connection.key.isNotBlank()) put("api_key", connection.key.trim()) }.toString()
             }
             TextTranslationProvider.GOOGLE_FREE -> {

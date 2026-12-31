@@ -179,6 +179,7 @@ fun CaptionOverlayWindow(
 
     val cfg by config.collectAsStateWithLifecycle()
     val state by engineState.collectAsStateWithLifecycle()
+    val captionConfig = CaptionPresentation.forOverlay(cfg, state)
     val context = LocalContext.current
     val television = remember(context) { TvControls.isTvDevice(context) }
     val liveHistory = remember(state.history) { state.history.takeLast(CaptionReading.MAX_HISTORY) }
@@ -189,7 +190,7 @@ fun CaptionOverlayWindow(
         val content = live
         // Keep real errors visible, without rendering the phone's status/control chrome.
         // A transient translation status must never push the caption text off the TV.
-        val caption = tvCaptionText(content, cfg)
+        val caption = tvCaptionText(content, captionConfig)
         val message = state.error ?: state.historyError?.let { uiText(UiR.string.caption_history_error, it) }
             ?: caption.ifBlank { state.translationStatus ?: state.engineNotice ?: state.translationNotice ?: "" }
         TvOverlayText(message, cfg, Modifier.fillMaxWidth().height(availableHeightDp.coerceAtLeast(1f).dp))
@@ -317,7 +318,7 @@ fun CaptionOverlayWindow(
                         }
                         if (held != null) {
                             TextButton(onClick = {
-                                val text = CaptionPresentation.copyText(content, cfg)
+                                val text = CaptionPresentation.copyText(content, captionConfig)
                                 clipboard.setText(AnnotatedString(text))
                             }) { Text(uiText(UiR.string.ui_copy_text_06a76), color = palette.accent) }
                         }
@@ -326,8 +327,8 @@ fun CaptionOverlayWindow(
                         onClickLabel = uiText(UiR.string.caption_show_controls),
                     ) { onHeaderVisibilityChange(true) } else Modifier
                     Box(Modifier.weight(1f).fillMaxWidth().then(reveal)) {
-                        if (minimalReading) CaptionBody(cfg, state, content, false, palette, bodyScroll, minimal = true)
-                        else SelectionContainer { CaptionBody(cfg, state, content, held != null, palette, bodyScroll) }
+                        if (minimalReading) CaptionBody(captionConfig, state, content, false, palette, bodyScroll, minimal = true)
+                        else SelectionContainer { CaptionBody(captionConfig, state, content, held != null, palette, bodyScroll) }
                     }
                 }
             }

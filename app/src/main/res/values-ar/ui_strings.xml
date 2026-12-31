@@ -471,7 +471,7 @@
     <string name="ui_expand_easy_setup_f2672" formatted="false">"توسيع الإعداد السريع"</string>
     <string name="ui_collapse_easy_setup_6b1ce" formatted="false">"طي الإعداد السريع"</string>
     <string name="ui_vosk_imports_do_not_provide_source_language_metadata_to_the_trans_168ba" formatted="false">"لا توفر نماذج Vosk المستوردة بيانات لغة المصدر للمترجم بعد. استخدم محرك كلام آخر لهذه الترجمة النصية."</string>
-    <string name="ui_used_by_live_audio_captions_original_speech_text_is_translated_af_7413f" formatted="false">"يُستخدم في النص الصوتي المباشر لترجمة الكلام بعد التعرف عليه. يتطلب Whisper القديم والمعالجة المجمّعة لغة كلام محددة. لا يغيّر هذا الاختيار مزوّد الكاميرا أو المحادثة."</string>
+    <string name="ui_used_by_live_audio_captions_original_speech_text_is_translated_af_7413f" formatted="false">"يُستخدم في النص الصوتي المباشر لترجمة الكلام بعد التعرف عليه. يمكن لمزوّدي الترجمة السحابية الذين يدعمون الاكتشاف التلقائي تحديد لغة الكلام من النص. لا يغيّر هذا الاختيار مزوّد الكاميرا أو المحادثة."</string>
     <string name="ui_1_s_existing_route_97965">"%1$s · المسار الحالي"</string>
     <string name="ui_speech_provider_existing_route_39ee3" formatted="false">"مزوّد الكلام أو المسار الحالي"</string>
     <string name="ui_google_translate_on_device_download_the_spoken_and_target_languag_235e1" formatted="false">"ترجمة Google على الجهاز. نزّل حزمتي الكلام والترجمة عبر Wi-Fi. الإنجليزية مضمّنة. يدير ML Kit حزمه في مساحة التطبيق؛ إعداد مجلد التنزيل يخص ملفات النماذج."</string>
