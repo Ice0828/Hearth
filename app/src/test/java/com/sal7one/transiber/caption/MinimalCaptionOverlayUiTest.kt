@@ -74,6 +74,34 @@ class MinimalCaptionOverlayUiTest {
         compose.runOnIdle { assertEquals(64, overlayHeightPx(320, 1f, config.value)) }
     }
 
+    @Test fun tappingCompactCaptionsRevealsTheLiveLanguageAndItsPicker() {
+        config.value = config.value.copy(engine = CaptionEngineChoice.WHISPER, streamLanguage = "fr", minimalHeightDp = 120)
+        state.value = state.value.copy(dictationLanguage = DictationLanguage("fr", true, true, "en"))
+        showOverlay()
+        compose.onNodeWithText("Change").assertDoesNotExist()
+        compose.onNodeWithText("النص المترجم").performClick()
+        compose.onNodeWithText("Dictating in French").assertIsDisplayed()
+        compose.onNodeWithText("Change").assertIsDisplayed()
+        compose.onNodeWithText("Sounds like English").assertIsDisplayed().performClick()
+        compose.runOnIdle {
+            assertEquals(CaptionLanguagePicker.LIVE_SOURCE, config.value.languagePicker)
+            assertTrue(config.value.showSettings)
+        }
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.ui_back_without_changing_language_4e429))
+            .assertIsDisplayed().performClick()
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.caption_hide_controls)).performClick()
+        compose.onNodeWithText("Change").assertDoesNotExist()
+        compose.runOnIdle {
+            assertFalse(config.value.showSettings)
+            assertEquals(120, overlayHeightPx(320, 1f, config.value))
+            config.value = config.value.copy(mode = CaptionMode.CAPTIONS, streamLanguage = "auto")
+            state.value = state.value.copy(dictationLanguage = DictationLanguage("auto", true, false, "en"))
+        }
+        compose.onNodeWithText("Original speech").performClick()
+        compose.onNodeWithText("Dictating in English · Auto").assertIsDisplayed()
+        compose.onNodeWithText("Sounds like English").assertDoesNotExist()
+    }
+
     @Test fun settingsRemainOpenAndClosingThemRestoresTheCompactViewport() {
         showOverlay()
         compose.onNodeWithText("النص المترجم").performClick()

@@ -302,7 +302,8 @@ fun CaptionOverlayWindow(
                         DictationLanguageRow(it, palette)
                     }
                     if (controlsVisible) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-                        if (!cfg.minimalHeader) state.dictationLanguage?.let { language ->
+                        // The compact overlay reveals this same toolbar when the user taps the captions.
+                        state.dictationLanguage?.let { language ->
                             DictationLanguageRow(language, palette) {
                                 held = null
                                 onConfigChange { it.copy(showSettings = true, languagePicker = CaptionLanguagePicker.LIVE_SOURCE) }

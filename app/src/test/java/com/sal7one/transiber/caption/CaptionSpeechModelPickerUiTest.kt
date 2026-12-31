@@ -154,18 +154,27 @@ class CaptionSpeechModelPickerUiTest {
         compose.runOnIdle { assertEquals(0, changes.get()) }
     }
 
+    @Config(qualifiers = "en-rUS-w400dp-h380dp")
     @Test fun homeLanguageShortcutPersistsTheSameSpokenSettingAndFollowsSessionEnd() {
         val session = CaptionCaptureService.session as MutableStateFlow<CaptionSessionState>
+        val running = CaptionCaptureService.running as MutableStateFlow<Boolean>
+        val wasRunning = running.value
         val previous = session.value
+        previousSetupMode = SetupModeStore.current(context)
+        SetupModeStore.setMode(context, SetupMode.ADVANCED)
         previousConfig = runBlocking { CaptionConfigStore.config(context).first() }
         runBlocking {
             CaptionConfigStore.update(context) { CaptionOverlayConfig(engine = CaptionEngineChoice.AUDAR) }
         }
         try {
+            running.value = true
             session.value = CaptionSessionState(running = true, dictationLanguage = DictationLanguage("auto", true, false))
             composed = true
-            compose.setContent { MaterialTheme { UiLocaleProvider { if (visible.value) HomeDictationLanguage() } } }
-            compose.onNodeWithText("Change").performClick()
+            compose.setContent { MaterialTheme { UiLocaleProvider { if (visible.value) CaptionHome({}, {}, {}) } } }
+            val settings = context.getString(R.string.ui_speech_translation_8002b)
+            compose.waitUntil(5_000) { nodesContaining(settings).isNotEmpty() }
+            compose.onNodeWithText(settings).performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("Change").assertIsDisplayed().performClick()
             compose.waitUntil(5_000) { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
             compose.onNode(hasText("English") and hasClickAction()).performClick()
             compose.waitUntil(5_000) {
@@ -177,10 +186,10 @@ class CaptionSpeechModelPickerUiTest {
             compose.onNodeWithText("Dictating in English").assertExists()
             compose.onNodeWithText("Sounds like Japanese").assertHasClickAction().performClick()
             compose.waitUntil(5_000) { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
-            compose.runOnIdle { session.value = CaptionSessionState() }
+            compose.runOnIdle { running.value = false; session.value = CaptionSessionState() }
             compose.onNode(hasSetTextAction()).assertDoesNotExist()
             compose.onNodeWithText("Change").assertDoesNotExist()
-        } finally { session.value = previous }
+        } finally { running.value = wasRunning; session.value = previous }
     }
 
     @Test fun cohereOverlayRepairsSavedAutoAndOnlyOffersExplicitLanguages() {
