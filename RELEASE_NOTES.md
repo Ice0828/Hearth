@@ -37,6 +37,16 @@ gone, so it cannot be updated in place:
 
 - Google's free endpoint now retries with the `at` client when `gtx` returns
   HTTP 302 or 429.
+- Whisper `Auto` now works with supported cloud caption translators that detect
+  the source from the transcript (Google Cloud, Azure, DeepL, LibreTranslate and
+  their keyless/free variants): translation setup no longer demands an explicit
+  Whisper spoken language for those translators.
+- Cloud auto-source requests are generated correctly: DeepL omits `source_lang`,
+  LibreTranslate sends `source=auto`, and providers that detect the source when
+  it is absent keep doing that. A translator's limited language-pair list is no
+  longer mistaken for evidence of the caption's language.
+- The cloud caption translation Auto-source guidance text was corrected to
+  describe transcript-based detection instead of asking for a spoken language.
 
 ## Live captions reliability
 
@@ -182,6 +192,17 @@ gone, so it cannot be updated in place:
   from a translator that is not installed, an unsupported language pair or an
   unsupported speech path. The 「设置翻译」 sheet on Home now holds the
   spoken/target language fields and the translator chooser in one place.
+- While live captions are running, the live dictation language is visible on
+  Home, in the caption controls toolbar and when compact captions expand:
+  `Dictating in <language>` for an explicit choice, and `Detecting language…` /
+  `Dictating in <language> · Auto` for Auto. `Change` opens the spoken-language
+  picker directly.
+- For Whisper with an explicit spoken-language choice, the first utterance is
+  checked once against that choice without changing the decode language. When
+  the confident result differs, the UI offers `Sounds like <language>` /
+  `Switch to <language>`; accepting it saves the detected spoken language and
+  restarts recognition. Auto keeps using Whisper's own detection, and the
+  Whisper capability note now explains this check.
 
 ## Build and CI
 
